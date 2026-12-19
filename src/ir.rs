@@ -1,0 +1,202 @@
+//! Checked, backend-independent intermediate representation. Type parameters
+//! survive this phase and can be instantiated by a native or future backend.
+use crate::Pos;
+use std::fmt;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Ty {
+    Int,
+    Float,
+    Bool,
+    Text,
+    Unit,
+    Param(Generic),
+    List(Box<Ty>),
+    Array(Box<Ty>, usize),
+    Map(Box<Ty>, Box<Ty>),
+    Named(String, Vec<Ty>),
+}
+impl fmt::Display for Ty {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Int => write!(f, "Int"),
+            Self::Float => write!(f, "Float"),
+            Self::Bool => write!(f, "Bool"),
+            Self::Text => write!(f, "String"),
+            Self::Unit => write!(f, "Unit"),
+            Self::Param(n) => f.write_str(&n.name),
+            Self::List(t) => write!(f, "List<{t}>"),
+            Self::Array(t, n) => write!(f, "Array<{t}, {n}>"),
+            Self::Map(k, v) => write!(f, "Map<{k}, {v}>"),
+            Self::Named(n, args) => {
+                f.write_str(n)?;
+                if !args.is_empty() {
+                    write!(
+                        f,
+                        "<{}>",
+                        args.iter()
+                            .map(ToString::to_string)
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    )?;
+                }
+                Ok(())
+            }
+        }
+    }
+}
+impl Ty {
+    pub fn option(t: Ty) -> Self {
+        Self::Named("Option".into(), vec![t])
+    }
+    pub fn result(t: Ty, e: Ty) -> Self {
+        Self::Named("Result".into(), vec![t, e])
+    }
+    pub fn scalar(&self) -> bool {
+        matches!(self, Self::Int | Self::Float | Self::Bool | Self::Text)
+    }
+    pub fn item(&self) -> Option<&Ty> {
+        match self {
+            Self::Array(t, _) | Self::List(t) => Some(t),
+            _ => None,
+        }
+    }
+    pub fn as_named(&self, name: &str) -> Option<&[Ty]> {
+        match self {
+            Self::Named(n, args) if n == name => Some(args),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Generic {
+    pub name: String,
+    pub key: bool,
+}
+impl From<&str> for Generic {
+    fn from(name: &str) -> Self {
+        Self {
+            name: name.into(),
+            key: false,
+        }
+    }
+}
+pub struct Program {
+    pub types: Vec<Data>,
+    pub functions: Vec<Function>,
+    pub tests: Vec<(String, Block)>,
+}
+#[derive(Clone)]
+pub struct Data {
+    pub name: String,
+    pub params: Vec<Generic>,
+    pub shape: Shape,
+}
+#[derive(Clone)]
+pub enum Shape {
+    Record(Vec<(String, Ty)>),
+    Enum(Vec<(String, Vec<Ty>)>),
+}
+#[derive(Clone)]
+pub struct Signature {
+    pub name: String,
+    pub generics: Vec<Generic>,
+    pub params: Vec<(String, Ty)>,
+    pub result: Ty,
+    pub effects: Vec<Effect>,
+}
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Effect {
+    Console,
+    Clock,
+}
+impl Effect {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Console => "Console",
+            Self::Clock => "Clock",
+        }
+    }
+}
+pub struct Function {
+    pub sig: Signature,
+    pub body: Block,
+}
+pub type Block = Vec<Stmt>;
+pub enum Stmt {
+    Let(String, bool, Expr),
+    Set(String, Expr),
+    Return(Expr),
+    If(Expr, Block, Block),
+    While(Expr, Block),
+    For(String, Expr, Option<Expr>, Block),
+    Eval(Expr),
+}
+pub struct Expr {
+    pub at: Pos,
+    pub ty: Ty,
+    pub kind: Kind,
+}
+pub enum Kind {
+    Int(i64),
+    Float(f64),
+    Bool(bool),
+    Text(String),
+    Var(String),
+    Field(Box<Expr>, String),
+    Join(Vec<Expr>),
+    Call(String, Vec<Ty>, Vec<Expr>),
+    Record(Vec<(String, Expr)>),
+    Variant(String, Vec<Expr>),
+    Op(Op, Vec<Expr>),
+    Unary(String, Box<Expr>),
+    Binary(Box<Expr>, String, Box<Expr>),
+    Items(Vec<Expr>),
+    Repeat(Box<Expr>, usize),
+    Map(Vec<(Expr, Expr)>),
+    Match(Box<Expr>, Vec<Arm>),
+    Try(Box<Expr>),
+}
+#[derive(Clone, Copy)]
+pub enum Op {
+    Print,
+    Input,
+    Clock,
+    Len,
+    Str,
+    Assert,
+    AssertEq,
+    Get,
+    Set,
+    Push,
+    Put,
+    Remove,
+    Contains,
+    Keys,
+    Values,
+    UnwrapOr,
+    IsSome,
+    IsOk,
+    ParseInt,
+    Trim,
+    Split,
+}
+pub struct Arm {
+    pub pattern: Pattern,
+    pub body: ArmBody,
+}
+pub enum Pattern {
+    Wildcard,
+    Bool(bool),
+    Variant(String, Vec<String>),
+}
+pub enum ArmBody {
+    Value(Expr),
+    Block(Block, bool),
+}
+impl Expr {
+    pub fn returns(&self) -> bool {
+        matches!(&self.kind,Kind::Match(_,arms) if arms.iter().all(|arm|matches!(arm.body,ArmBody::Block(_,true))))
+    }
+}

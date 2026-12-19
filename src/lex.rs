@@ -16,10 +16,14 @@ pub struct Token {
     pub value: String,
 }
 
-pub fn tokens(source: &str) -> Result<Vec<Token>> {
+pub fn tokens(source: &str, file: usize) -> Result<Vec<Token>> {
     let mut stream = source.chars().peekable();
     let mut tokens = Vec::new();
-    let mut pos = Pos { line: 1, column: 1 };
+    let mut pos = Pos {
+        file,
+        line: 1,
+        column: 1,
+    };
     while let Some(c) = stream.next() {
         let at = pos;
         pos.column += 1;
@@ -76,6 +80,7 @@ pub fn tokens(source: &str) -> Result<Vec<Token>> {
                         '\r' | '\n' => return Err(at.error("E001", "use \\n inside strings")),
                         '\\' => {
                             let escape = Pos {
+                                file,
                                 line: pos.line,
                                 column: pos.column - 1,
                             };
@@ -97,7 +102,8 @@ pub fn tokens(source: &str) -> Result<Vec<Token>> {
             _ => {
                 if matches!(
                     (c, stream.peek()),
-                    ('-', Some('>'))
+                    ('-' | '=', Some('>'))
+                        | (':', Some(':'))
                         | ('=' | '!' | '<' | '>', Some('='))
                         | ('&', Some('&'))
                         | ('|', Some('|'))
@@ -105,7 +111,7 @@ pub fn tokens(source: &str) -> Result<Vec<Token>> {
                 ) {
                     value.push(stream.next().unwrap());
                     pos.column += 1;
-                } else if !"(){}:,.=+-*/%!<>;".contains(c) {
+                } else if !"(){}[]:,.=+-*/%!<>;?".contains(c) {
                     return Err(at.error("E003", format!("unexpected character {c:?}")));
                 }
                 Tag::Symbol

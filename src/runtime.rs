@@ -189,3 +189,12 @@ impl Runtime {
         }
     }
 }
+
+fn sequence_get<T: Clone>(items: &[T], index: i64) -> Option<T> {
+    items.get(usize::try_from(index).ok()?).cloned()
+}
+
+fn sequence_set<T, C: AsMut<[T]>>(mut items: C, index: i64, value: T) -> Option<C> {
+    *items.as_mut().get_mut(usize::try_from(index).ok()?)? = value;
+    Some(items)
+}

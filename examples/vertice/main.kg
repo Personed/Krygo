@@ -1,0 +1,39 @@
+import championship
+import commands
+
+// The journal contains only accepted state changes. Feed it back to resume.
+fn main() uses Console {
+    var profile = fresh()
+    var journal: List<String> = []
+    var running = true
+    print("Vértice | 0 Troféu Litoral | 1 Copa Noturna | 2 Mundial Vértice")
+    print("start <copa> <carro> <semente> | race <copa> <evento> <pista> <ms> <ordem> | table <copa> | save | end")
+    while running {
+        let line = trim(input())
+        if line == "end" {
+            running = false
+        } else if line == "save" {
+            print("BEGIN VERTICE 1")
+            for saved in journal { print(saved) }
+            print("END VERTICE 1")
+        } else if line != "" {
+            match parse_command(line) {
+                Err(message) => { print("Erro | {message}") }
+                Ok(command) => {
+                    match apply(profile, command) {
+                        Err(message) => { print("Erro | {message}") }
+                        Ok(updated) => {
+                            let changes = match command { Table(_) => false, _ => true }
+                            if changes { journal = push(journal, line) }
+                            let payout = updated.credits - profile.credits
+                            if payout > 0 { print("Prêmio | +{payout} créditos") }
+                            profile = updated
+                            show(profile, cup_id(command))
+                        }
+                    }
+                }
+            }
+        }
+    }
+    print("Saldo final | {profile.credits} créditos")
+}

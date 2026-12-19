@@ -1,6 +1,17 @@
 # Primeiros passos com Krygo
 
-A Krygo compila arquivos `.kg` para executáveis nativos. Nesta primeira versão, o compilador verifica tipos e efeitos, traduz o programa para Rust e usa o `rustc` para gerar o executável. Você precisa de Rust 1.80 ou mais recente, Cargo e um linker nativo para compilar.
+A Krygo compila arquivos `.kg` para executáveis nativos. O compilador verifica tipos e efeitos, constrói uma representação intermediária tipada e a traduz para Rust. A CLI usa o `rustc` para gerar o executável. Você precisa de Rust 1.80 ou mais recente, Cargo e um linker nativo para compilar.
+
+## Novidades da versão 0.2.0
+
+A linguagem agora tem listas, arrays de tamanho fixo, mapas ordenados, funções e tipos genéricos, enums, `match`, `Option` e `Result`. O operador `?` propaga uma ausência ou um erro. As declarações `import` e `pub` permitem dividir um projeto em módulos.
+
+Para testar os três campeonatos, consulte o [guia do Vértice](../examples/vertice/README.md). O exemplo inclui pontuação, créditos por colocação, desempate, configurações fixas e retomada de uma temporada.
+
+```sh
+krygo run examples/collections.kg
+krygo test examples/vertice/main.kg
+```
 
 ## Rode um exemplo
 

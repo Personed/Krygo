@@ -1,0 +1,158 @@
+import calendar
+
+// Every operation returns a new value. The caller commits a change only on Ok.
+pub enum Status { Finished, Dnf }
+pub struct Finish { id: String, status: Status }
+pub struct Round { event: String, track: Int, elapsed: Int, grid: List<Finish>, place: Int, paid: Int }
+pub struct Season { cup: Cup, locked: Entry, drivers: Map<String, Pilot>, history: List<Round> }
+pub struct Profile {
+    seasons: Map<Int, Season>,
+    medals: Map<Int, Int>,
+    credits: Int,
+    paid: Map<String, Bool>
+}
+pub struct Score { pilot: Pilot, points: Int, wins: Int, last: Int }
+
+pub fn fresh() -> Profile {
+    return Profile(seasons: {}, medals: {}, credits: 0, paid: {})
+}
+
+pub fn require<T>(item: Option<T>, message: String) -> Result<T, String> {
+    return match item { Some(value) => Ok(value), None => Err(message) }
+}
+
+pub fn enroll(db: Profile, id: Int, car: Int, seed: Int, tune: List<Int>, restart: Bool) -> Result<Profile, String> {
+    let cup = calendar(id)?
+    if contains(db.seasons, id) && !restart { return Err("Inscrição existente. Use restart para recomeçar") }
+    let locked = entry(car, seed, tune)?
+    let season = Season(cup: cup, locked: locked, drivers: roster(cup, locked), history: [])
+    return Ok(Profile(seasons: put(db.seasons, id, season), medals: db.medals, credits: db.credits, paid: db.paid))
+}
+
+pub fn reward(place: Int) -> Int {
+    let prizes: Array<Int, 8> = [5000, 3350, 2350, 1700, 1250, 925, 650, 400]
+    if place < 1 { return 0 }
+    return prizes[place - 1].unwrap_or(0)
+}
+
+pub fn points(place: Int, status: Status) -> Int {
+    let scale: Array<Int, 8> = [25, 18, 15, 12, 10, 8, 6, 4]
+    if place < 1 { return 0 }
+    return match status {
+        Finished => scale[place - 1].unwrap_or(0),
+        Dnf => 0
+    }
+}
+
+pub fn validate(season: Season, grid: List<Finish>) -> Result<Int, String> {
+    if len(grid) != 8 { return Err("A etapa requer oito pilotos") }
+    var seen: Map<String, Bool> = {}
+    var place = 0
+    var tail = false
+    for finish in grid {
+        let id = finish.id
+        if !contains(season.drivers, id) { return Err("Piloto desconhecido") }
+        if contains(seen, id) { return Err("Piloto duplicado") }
+        if finish.status == Dnf { tail = true }
+        if tail && finish.status == Finished { return Err("Abandonos devem ficar no fim da classificação") }
+        if id == "me" && finish.status == Finished { place = len(seen) + 1 }
+        seen = put(seen, id, true)
+    }
+    if place == 0 { return Err("Abandono do jogador. Repita a etapa") }
+    return Ok(place)
+}
+
+pub fn ahead(a: Score, b: Score) -> Bool {
+    if a.points != b.points { return a.points > b.points }
+    if a.wins != b.wins { return a.wins > b.wins }
+    return a.last < b.last
+}
+
+// The history is the single source of truth. Last is one-based and unique.
+pub fn standings(season: Season) -> List<Score> {
+    var totals: Map<String, Score> = {}
+    for round in season.history {
+        var place = 0
+        for finish in round.grid {
+            place = place + 1
+            let id = finish.id
+            match season.drivers[id] {
+                Some(pilot) => {
+                    let zero = Score(pilot: pilot, points: 0, wins: 0, last: 0)
+                    let previous = totals[id].unwrap_or(zero)
+                    let win = match place == 1 && finish.status == Finished { true => 1, false => 0 }
+                    let row = Score(
+                        pilot: pilot,
+                        points: previous.points + points(place, finish.status),
+                        wins: previous.wins + win,
+                        last: place
+                    )
+                    totals = put(totals, id, row)
+                }
+                None => { assert(false) }
+            }
+        }
+    }
+    var ranked: Map<Int, Score> = {}
+    let rows = values(totals)
+    for row in rows {
+        var position = 1
+        for other in rows {
+            if ahead(other, row) { position = position + 1 }
+        }
+        ranked = put(ranked, position, row)
+    }
+    return values(ranked)
+}
+
+pub fn position(rows: List<Score>, id: String) -> Option<Int> {
+    var index = 0
+    for row in rows {
+        index = index + 1
+        if row.pilot.id == id { return Some(index) }
+    }
+    return None
+}
+
+pub fn next_track(season: Season) -> Option<Int> {
+    return season.cup.tracks[len(season.history)]
+}
+
+pub fn settle(db: Profile, id: Int, event: String, track: Int, elapsed: Int, grid: List<Finish>) -> Result<Profile, String> {
+    if trim(event) == "" || len(event) > 100 || event != trim(event) { return Err("Identificador de etapa inválido") }
+    if contains(db.paid, event) { return Err("Etapa já paga") }
+    if elapsed <= 0 { return Err("Tempo de chegada inválido") }
+    let season = require(db.seasons[id], "Campeonato não iniciado")?
+    let expected = require(next_track(season), "Campeonato encerrado")?
+    if expected != track { return Err("Pista fora do calendário") }
+    let place = validate(season, grid)?
+    let cash = reward(place)
+    let round = Round(event: event, track: track, elapsed: elapsed, grid: grid, place: place, paid: cash)
+    let updated = Season(
+        cup: season.cup, locked: season.locked, drivers: season.drivers, history: push(season.history, round)
+    )
+    var medals = db.medals
+    if !next_track(updated).is_some() {
+        let final = require(position(standings(updated), "me"), "Jogador ausente")?
+        if final < medals[id].unwrap_or(9) { medals = put(medals, id, final) }
+    }
+    return Ok(Profile(
+        credits: db.credits + cash,
+        medals: medals,
+        seasons: put(db.seasons, id, updated),
+        paid: put(db.paid, event, true)
+    ))
+}
+
+test "points and credits are separate, with zero points for DNFs" {
+    let scores = [25, 18, 15, 12, 10, 8, 6, 4]
+    let prizes = [5000, 3350, 2350, 1700, 1250, 925, 650, 400]
+    for i in 0..8 {
+        assert_eq(points(i + 1, Finished), scores[i].unwrap_or(-1))
+        assert_eq(points(i + 1, Dnf), 0)
+        assert_eq(reward(i + 1), prizes[i].unwrap_or(-1))
+    }
+    assert_eq(reward(0), 0)
+    assert_eq(reward(9), 0)
+    assert_eq(points(9, Finished), 0)
+}

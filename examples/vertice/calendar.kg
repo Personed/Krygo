@@ -1,0 +1,83 @@
+// Vértice cup definitions. Track IDs are stable across the three calendars.
+pub struct Cup { title: String, tracks: List<Int>, laps: Int, difficulty: Int }
+pub struct Entry { car: Int, tune: List<Int>, seed: Int }
+pub struct Pilot { id: String, name: String, car: Int }
+
+pub fn calendar(id: Int) -> Result<Cup, String> {
+    if id == 0 { return Ok(Cup(title: "Troféu Litoral", tracks: [0, 6, 4], laps: 1, difficulty: 0)) }
+    if id == 1 { return Ok(Cup(title: "Copa Noturna", tracks: [1, 7, 6, 2], laps: 2, difficulty: 1)) }
+    if id == 2 { return Ok(Cup(title: "Mundial Vértice", tracks: [3, 0, 5, 4, 1], laps: 2, difficulty: 2)) }
+    return Err("Campeonato desconhecido")
+}
+
+pub fn track_name(id: Int) -> String {
+    let tracks: Array<String, 8> = [
+        "Costa Azul", "Tokyo Loop", "Monte Akari", "Red Canyon",
+        "Baía Carioca", "Alpes de Gelo", "Porto Leste", "Silver Hills"
+    ]
+    return tracks[id].unwrap_or("Pista desconhecida")
+}
+
+pub fn stock() -> List<Int> {
+    return [0, 0, 0, 0, 0, 0, 0, 1, 0]
+}
+
+pub fn entry(car: Int, seed: Int, tune: List<Int>) -> Result<Entry, String> {
+    if car < 0 || car > 11 { return Err("Carro inválido") }
+    if seed < 0 || seed > 1000000 { return Err("Semente inválida") }
+    // Five part levels, paint, wheel, wing and differential bias.
+    let limit: Array<Int, 9> = [4, 4, 4, 4, 4, 7, 3, 2, 2]
+    if len(tune) != len(limit) { return Err("A configuração requer nove valores") }
+    for i in 0..len(tune) {
+        let low = match i == 8 { true => -2, false => 0 }
+        let v = tune[i].unwrap_or(-3)
+        if v < low || v > limit[i].unwrap_or(-1) { return Err("Ajuste fora do limite") }
+    }
+    return Ok(Entry(car: car, seed: seed, tune: tune))
+}
+
+// Reproduce the same random draw sequence the race engine uses for drivers.
+fn draw(state: Int) -> Int {
+    return (1664525 * state + 1013904223) % 4294967296
+}
+
+pub fn roster(cup: Cup, player: Entry) -> Map<String, Pilot> {
+    let names = ["Reiko", "Dante", "Yuki", "Valen", "Gael", "Mina", "Otto", "Rafa", "Elisa", "Noah", "Iris", "Bruno"]
+    let speeds = [244, 236, 258, 251, 264, 270, 282, 287, 276, 309, 318, 328]
+    let speed = speeds[player.car].unwrap_or(244) + 7 * player.tune[0].unwrap_or(0) + 2 * player.tune[1].unwrap_or(0)
+    var pool: List<Int> = []
+    for i in 0..len(speeds) {
+        let candidate = speeds[i].unwrap_or(0)
+        if candidate >= speed - 60 && candidate <= speed + 12 + cup.difficulty * 18 {
+            pool = push(pool, i)
+        }
+    }
+    var drivers = {"me": Pilot(id: "me", name: "Você", car: player.car)}
+    var random = draw(draw(draw(player.seed)))
+    for slot in 0..7 {
+        random = draw(random)
+        let car = pool[random * len(pool) / 4294967296].unwrap_or(11)
+        let name = names[(slot + player.seed) % len(names)].unwrap_or("Piloto")
+        let id = "bot{slot}"
+        drivers = put(drivers, id, Pilot(id: id, name: name, car: car))
+        random = draw(random)
+        if random * 100 > 65 * 4294967296 { random = draw(random) }
+        random = draw(draw(draw(random)))
+    }
+    return drivers
+}
+
+test "calendar order and lap counts" {
+    assert_eq(calendar(0), Ok(Cup(title: "Troféu Litoral", tracks: [0, 6, 4], laps: 1, difficulty: 0)))
+    assert_eq(calendar(1), Ok(Cup(title: "Copa Noturna", tracks: [1, 7, 6, 2], laps: 2, difficulty: 1)))
+    assert_eq(calendar(2), Ok(Cup(title: "Mundial Vértice", tracks: [3, 0, 5, 4, 1], laps: 2, difficulty: 2)))
+    assert(!calendar(3).is_ok())
+}
+
+test "invalid cars and setup values fail before entry" {
+    assert(!entry(12, 1, stock()).is_ok())
+    assert(!entry(0, -1, stock()).is_ok())
+    assert(!entry(0, 3, [1]).is_ok())
+    assert(!entry(0, 3, [5, 0, 0, 0, 0, 0, 0, 1, 0]).is_ok())
+    assert(entry(11, 1, [4, 4, 4, 4, 4, 7, 3, 2, -2]).is_ok())
+}

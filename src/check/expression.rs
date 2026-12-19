@@ -1,110 +1,148 @@
 use super::*;
-
-pub(super) struct Value {
-    pub ty: String,
-    pub code: String,
-}
-fn value(ty: &str, code: String) -> Value {
-    Value {
-        ty: ty.into(),
-        code,
-    }
-}
-fn scalar(at: Pos, ty: &str) -> Result<()> {
-    if !SCALARS.contains(&ty) {
-        return Err(at.error("E050", format!("cannot format {ty}. Choose a scalar field")));
-    }
-    Ok(())
-}
+use ast::Kind as A;
 
 impl Context<'_> {
-    pub(super) fn expect(&self, e: &Expr, ty: &str) -> Result<String> {
-        let v = self.expr(e)?;
-        same(e.at, ty, &v.ty)?;
-        Ok(v.code)
-    }
-    pub(super) fn expr(&self, e: &Expr) -> Result<Value> {
+    pub(super) fn expr(&mut self, e: &ast::Expr, hint: Option<&Ty>) -> Result<Expr> {
         let at = e.at;
-        let loc = format!("{}, {}", at.line, at.column);
-        Ok(match &e.kind {
-            Kind::Int(n) => value("Int", format!("({n}i64)")),
-            Kind::Float(n) => value("Float", format!("({n:?}f64)")),
-            Kind::Bool(b) => value("Bool", b.to_string()),
-            Kind::Text(text) => self.interpolate(at, text)?,
-            Kind::Var(name) => self.variable(name)?,
-            Kind::Field(base, field) => self.field(self.expr(base)?, field)?,
-            Kind::Call(name, args) => self.call(name, args)?,
-            Kind::Unary(op, rhs) => {
-                let v = self.expr(rhs)?;
-                match (op.as_str(), v.ty.as_str()) {
-                    ("-", "Int") => {
-                        value("Int", format!("integer(({}).checked_neg(), {loc})", v.code))
+        let (ty, kind) = match &e.kind {
+            A::Int(n) => (Ty::Int, Kind::Int(*n)),
+            A::Float(n) => (Ty::Float, Kind::Float(*n)),
+            A::Bool(v) => (Ty::Bool, Kind::Bool(*v)),
+            A::Text(s) => (Ty::Text, self.interpolate(at, s)?),
+            A::Var(name) if self.find(name).is_some() => {
+                let b = self.find(name).unwrap();
+                (b.ty.clone(), Kind::Var(name.text.clone()))
+            }
+            A::Var(n) => self.construct_tag(n, &[], &[], hint, true)?,
+            A::Call(name, params, args) => self.call(name, params, args, hint)?,
+            A::Field(base, n) => {
+                let object = self.expr(base, None)?;
+                self.field(object, n)?
+            }
+            A::Unary(op, rhs) => {
+                let right = self.expr(rhs, None)?;
+                match (op.as_str(), &right.ty) {
+                    ("-", &Ty::Int | &Ty::Float) | ("!", &Ty::Bool) => {
+                        (right.ty.clone(), Kind::Unary(op.clone(), Box::new(right)))
                     }
-                    ("-", "Float") | ("!", "Bool") => value(&v.ty, format!("({op}({}))", v.code)),
-                    _ => return Err(at.error("E051", format!("cannot apply {op} to {}", v.ty))),
+                    _ => return Err(at.error("E051", format!("cannot apply {op} to {}", right.ty))),
                 }
             }
-            Kind::Binary(lhs, op, rhs) => {
-                let left = self.expr(lhs)?;
-                let right = self.expr(rhs)?;
-                same(rhs.at, &left.ty, &right.ty)?;
-                let ty = left.ty.as_str();
-                let (l, r) = (&left.code, &right.code);
-                match (op.as_str(), ty) {
-                    ("==" | "!=", t) if t != "Unit" => value("Bool", format!("({l} {op} {r})")),
-                    ("&&" | "||", "Bool")
-                    | ("<" | ">" | "<=" | ">=", "Int" | "Float" | "String") => {
-                        value("Bool", format!("({l} {op} {r})"))
-                    }
-                    ("+", "String") => value("String", format!("({l} + &({r}))")),
-                    ("+" | "-" | "*" | "/" | "%", "Float") => {
-                        value("Float", format!("({l} {op} {r})"))
-                    }
-                    ("+" | "-" | "*" | "/" | "%", "Int") => {
-                        let method = match op.as_str() {
-                            "+" => "add",
-                            "-" => "sub",
-                            "*" => "mul",
-                            "/" => "div",
-                            _ => "rem",
-                        };
-                        value(
-                            "Int",
-                            format!("integer(({l}).checked_{method}({r}), {loc})"),
-                        )
+            A::Binary(l, op, r) => {
+                let left = self.expr(l, None)?;
+                let right = self.expr(r, Some(&left.ty))?;
+                let ty = match (op.as_str(), &left.ty) {
+                    ("==" | "!=", t) if t != &Ty::Unit => Ty::Bool,
+                    ("&&" | "||", Ty::Bool)
+                    | ("<" | ">" | "<=" | ">=", Ty::Int | Ty::Float | Ty::Text) => Ty::Bool,
+                    ("+", Ty::Text) | ("+" | "-" | "*" | "/" | "%", Ty::Int | Ty::Float) => {
+                        left.ty.clone()
                     }
                     _ => {
-                        return Err(
-                            at.error("E051", format!("operator '{op}' is unavailable on {ty}"))
-                        )
+                        return Err(at.error(
+                            "E051",
+                            format!("operator '{op}' is unavailable on {}", left.ty),
+                        ))
                     }
+                };
+                (
+                    ty,
+                    Kind::Binary(Box::new(left), op.clone(), Box::new(right)),
+                )
+            }
+            A::Items(items, repeat) => {
+                let mut item_ty = hint.and_then(Ty::item).cloned();
+                let mut checked = vec![];
+                for item in items {
+                    let value = self.expr(item, item_ty.as_ref())?;
+                    stored(item.at, &value.ty)?;
+                    item_ty = Some(value.ty.clone());
+                    checked.push(value);
+                }
+                let el = Box::new(item_ty.ok_or_else(|| {
+                    at.error("E064", "empty sequence needs a List or Array type")
+                })?);
+                if let Some(n) = repeat {
+                    (
+                        Ty::Array(el, *n),
+                        Kind::Repeat(Box::new(checked.remove(0)), *n),
+                    )
+                } else {
+                    let ty = if matches!(hint, Some(Ty::Array(..))) {
+                        Ty::Array(el, items.len())
+                    } else {
+                        Ty::List(el)
+                    };
+                    (ty, Kind::Items(checked))
                 }
             }
-        })
-    }
-    fn variable(&self, name: &Name) -> Result<Value> {
-        let b = self.lookup(name)?;
-        Ok(value(&b.ty, format!("v_{}.clone()", name.text)))
-    }
-    fn field(&self, base: Value, field: &Name) -> Result<Value> {
-        let ty = record(self.module, &base.ty)
-            .and_then(|fields| fields.iter().find(|(n, _)| n.text == field.text))
-            .ok_or_else(|| {
-                field
-                    .at
-                    .error("E052", format!("{} has no field '{}'", base.ty, field.text))
-            })?;
-        Ok(value(
-            &ty.1.text,
-            format!("({}).field_{}", base.code, field.text),
-        ))
+            A::Map(pairs) => {
+                let mut types = match hint {
+                    Some(Ty::Map(k, v)) => Some((k.clone(), v.clone())),
+                    _ => None,
+                };
+                let mut checked = vec![];
+                for (key, value) in pairs {
+                    let k = self.expr(key, types.as_ref().map(|(k, _)| k.as_ref()))?;
+                    map_key(key.at, &k.ty)?;
+                    let v = self.expr(value, types.as_ref().map(|(_, v)| v.as_ref()))?;
+                    stored(value.at, &v.ty)?;
+                    types = Some((Box::new(k.ty.clone()), Box::new(v.ty.clone())));
+                    checked.push((k, v));
+                }
+                let (k, v) =
+                    types.ok_or_else(|| at.error("E064", "empty map needs Map<Key, Value>"))?;
+                (Ty::Map(k, v), Kind::Map(checked))
+            }
+            A::Index(base, key) => self.get(base, key)?,
+            A::Match(subject, arms) => self.match_expr(at, subject, arms, hint)?,
+            A::Try(inner) => {
+                let v = self.expr(inner, None)?;
+                let output = self.function.map(|f| &f.result);
+                let ty=match (&v.ty,output){
+                    (Ty::Named(n,ts),Some(Ty::Named(ret,rs))) if n==ret && (n=="Option" || n=="Result" && ts[1]==rs[1])=>ts[0].clone(),
+                    _=>return Err(at.error("E069","'?' needs a function returning the same Option or Result family and error type")),
+                };
+                (ty, Kind::Try(Box::new(v)))
+            }
+        };
+        if let Some(expected) = hint {
+            same(at, expected, &ty)?;
+        }
+        Ok(Expr { at, ty, kind })
     }
 
-    // Only simple paths are allowed. No user-supplied text becomes a Rust format string.
-    fn interpolate(&self, at: Pos, s: &str) -> Result<Value> {
-        let mut chars = s.chars().peekable();
+    fn field(&self, base: Expr, name: &Name) -> Result<(Ty, Kind)> {
+        if let Ty::Named(n, ts) = &base.ty {
+            let data = self.table.data(n).unwrap();
+            self.table.access.check(name.at, n)?;
+            if let Shape::Record(fields) = &data.shape {
+                if let Some((_, ty)) = fields.iter().find(|(s, _)| s == &name.text) {
+                    let subst = data
+                        .params
+                        .iter()
+                        .cloned()
+                        .zip(ts.iter().cloned())
+                        .collect();
+                    let ty = substitute(ty, &subst).unwrap();
+                    return Ok((ty, Kind::Field(Box::new(base), name.text.clone())));
+                }
+            }
+        }
+        Err(name
+            .at
+            .error("E052", format!("{} has no field '{}'", base.ty, name.text)))
+    }
+
+    fn interpolate(&self, at: Pos, text: &str) -> Result<Kind> {
+        let mut chars = text.chars().peekable();
         let mut literal = String::new();
-        let mut parts = Vec::new();
+        let mut parts = vec![];
+        let lit = |s| Expr {
+            at,
+            ty: Ty::Text,
+            kind: Kind::Text(s),
+        };
         while let Some(c) = chars.next() {
             match c {
                 '{' | '}' if chars.peek() == Some(&c) => {
@@ -114,8 +152,7 @@ impl Context<'_> {
                 '}' => return Err(at.error("E053", "unmatched '}'. Use '}}' for a literal brace")),
                 '{' => {
                     if !literal.is_empty() {
-                        parts.push(format!("{literal:?}"));
-                        literal.clear();
+                        parts.push(lit(std::mem::take(&mut literal)));
                     }
                     let mut path = String::new();
                     loop {
@@ -135,145 +172,32 @@ impl Context<'_> {
                     if first.text.is_empty() {
                         return Err(at.error("E053", "empty interpolation"));
                     }
-                    let mut v = self.variable(&first)?;
+                    let b = self.find(&first).ok_or_else(|| {
+                        at.error("E032", format!("unknown binding '{}'", first.text))
+                    })?;
+                    let mut v = Expr {
+                        at,
+                        ty: b.ty.clone(),
+                        kind: Kind::Var(first.text),
+                    };
                     for field in names {
-                        v = self.field(v, &field)?;
+                        let (ty, kind) = self.field(v, &field)?;
+                        v = Expr { at, ty, kind };
                     }
-                    scalar(at, &v.ty)?;
-                    parts.push(v.code);
+                    if !v.ty.scalar() {
+                        return Err(at.error("E050", format!("cannot interpolate {}", v.ty)));
+                    }
+                    parts.push(v);
                 }
                 _ => literal.push(c),
             }
         }
         if parts.is_empty() {
-            return Ok(value("String", format!("String::from({literal:?})")));
+            return Ok(Kind::Text(literal));
         }
         if !literal.is_empty() {
-            parts.push(format!("{literal:?}"));
+            parts.push(lit(literal));
         }
-        Ok(value(
-            "String",
-            format!(
-                "format!({:?}, {})",
-                "{}".repeat(parts.len()),
-                parts.join(", ")
-            ),
-        ))
-    }
-
-    fn call(&self, callee: &Name, args: &[(Option<Name>, Expr)]) -> Result<Value> {
-        let at = callee.at;
-        let name = callee.text.as_str();
-        let arity = |wanted: usize| {
-            if wanted == args.len() {
-                Ok(())
-            } else {
-                Err(at.error(
-                    "E054",
-                    format!("{name} expects {wanted} argument(s), found {}", args.len()),
-                ))
-            }
-        };
-        if let Some(fields) = record(self.module, name) {
-            arity(fields.len())?;
-            let mut seen = HashSet::new();
-            let mut code = Vec::new();
-            for (label, e) in args {
-                let field = label
-                    .as_ref()
-                    .ok_or_else(|| e.at.error("E055", "record fields need names"))?;
-                unique(&mut seen, field)?;
-                let (_, ty) = fields
-                    .iter()
-                    .find(|(n, _)| n.text == field.text)
-                    .ok_or_else(|| {
-                        field
-                            .at
-                            .error("E052", format!("{name} has no field '{}'", field.text))
-                    })?;
-                code.push(format!(
-                    "field_{}: {}",
-                    field.text,
-                    self.expect(e, &ty.text)?
-                ));
-            }
-            return Ok(value(
-                name,
-                format!("Record_{name} {{ {} }}", code.join(", ")),
-            ));
-        }
-        if let Some((Some(label), _)) = args.iter().find(|(n, _)| n.is_some()) {
-            return Err(label
-                .at
-                .error("E055", "only record constructors accept named arguments"));
-        }
-        let loc = format!("{}, {}", at.line, at.column);
-        Ok(match name {
-            "input" | "now_ms" => {
-                arity(0)?;
-                if name == "input" {
-                    self.effect(callee, "Console")?;
-                    value("String", "rt.input()".into())
-                } else {
-                    self.effect(callee, "Clock")?;
-                    value("Int", "rt.now_ms()".into())
-                }
-            }
-            "print" | "str" => {
-                arity(1)?;
-                if name == "print" {
-                    self.effect(callee, "Console")?;
-                }
-                let v = self.expr(&args[0].1)?;
-                scalar(args[0].1.at, &v.ty)?;
-                let formatted = format!("({}).to_string()", v.code);
-                if name == "print" {
-                    value("Unit", format!("rt.output({formatted})"))
-                } else {
-                    value("String", formatted)
-                }
-            }
-            "len" => {
-                arity(1)?;
-                let s = self.expect(&args[0].1, "String")?;
-                value("Int", format!("(({s}).chars().count() as i64)"))
-            }
-            "assert" => {
-                arity(1)?;
-                let cond = self.expect(&args[0].1, "Bool")?;
-                value("Unit", format!("check({cond}, {loc})"))
-            }
-            "assert_eq" => {
-                arity(2)?;
-                let left = self.expr(&args[0].1)?;
-                if left.ty == "Unit" {
-                    return Err(at.error("E030", "cannot compare Unit values"));
-                }
-                let right = self.expect(&args[1].1, &left.ty)?;
-                value("Unit", format!("check_eq({}, {right}, {loc})", left.code))
-            }
-            _ => {
-                let f = self
-                    .module
-                    .functions
-                    .iter()
-                    .find(|f| f.name.text == name)
-                    .ok_or_else(|| {
-                        at.error("E056", format!("unknown function or record '{name}'"))
-                    })?;
-                arity(f.params.len())?;
-                for effect in &f.effects {
-                    self.effect(callee, &effect.text)?;
-                }
-                let mut inputs = vec![String::from("rt")];
-                for ((_, arg), (_, ty)) in args.iter().zip(&f.params) {
-                    inputs.push(self.expect(arg, &ty.text)?);
-                }
-                value(
-                    result_type(f),
-                    format!("function_{name}({})", inputs.join(", ")),
-                )
-            }
-        })
+        Ok(Kind::Join(parts))
     }
 }

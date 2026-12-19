@@ -1,6 +1,6 @@
 # The Krygo language
 
-This page describes the implemented subset in 0.1.0-alpha.1. Each UTF-8 `.kg` file defines one module. Top-level items are functions, records and tests. They can refer to later declarations.
+Each UTF-8 `.kg` file defines one module. Top-level items include imports, functions, records, enums and tests. They can refer to later declarations. For the 0.2 additions, see [collections, generics and matching](collections.md).
 
 ## Values
 
@@ -30,11 +30,11 @@ test "named fields" {
 }
 ```
 
-Record fields are immutable. Supply each field once by name, in any order. Two record types remain distinct even if their fields match. Recursive records have no finite layout in this version.
+Record fields are immutable. Supply each field once by name, in any order. Two record types remain distinct even if their fields match. Direct by-value cycles are rejected. A list or map can break a size cycle.
 
 ## Names and strings
 
-Identifiers start with an ASCII letter or underscore and continue with letters, digits or underscores. Names are case sensitive. The keywords are `fn`, `uses`, `let`, `var`, `if`, `else`, `while`, `for`, `in`, `return`, `true`, `false`, `struct` and `test`. Use `//` for line comments. A semicolon after a statement is optional. Spaces and line breaks separate tokens.
+Identifiers start with an ASCII letter or underscore and continue with letters, digits or underscores. Names are case sensitive. The keywords are `fn`, `uses`, `let`, `var`, `if`, `else`, `while`, `for`, `in`, `return`, `true`, `false`, `struct`, `test`, `pub`, `import`, `enum` and `match`. Use `//` for line comments. A semicolon after a statement is optional. Spaces and line breaks separate tokens.
 
 Strings support `\n`, `\r`, `\t`, `\"` and `\\`. Interpolate a scalar binding or a field path with `{name}` or `{item.name}`. Double literal braces as `{{` and `}}`. Bind a computed expression to a local before interpolating it.
 
@@ -86,11 +86,11 @@ test "first lap bonus" {
 }
 ```
 
-`for i in start..end` evaluates both integer bounds once and excludes the upper bound. `while condition` repeats while the condition is true. Conditions for `if`, `else if` and `while` must be `Bool`. Only expressions returning `Unit` may stand alone as statements. Test bodies use `test "name" { ... }` and have no effects. The test runner executes them in declaration order.
+`for i in start..end` evaluates both integer bounds once and excludes the upper bound. `while condition` repeats while the condition is true. Conditions for `if`, `else if` and `while` must be `Bool`. Only expressions returning `Unit` may stand alone as statements. Test bodies use `test "name" { ... }` and have no effects. The test runner visits dependencies once, then runs tests in declaration order within each module. Use [collection loops](collections.md) to visit elements or map keys.
 
 ## Operators
 
-In decreasing precedence, field access comes first, then unary `!` and `-`, then the binary groups below. Binary operators associate to the left. Parentheses override precedence. Arguments evaluate left to right.
+In decreasing precedence, postfix field access, indexing and `?` come first, then unary `!` and `-`, then the binary groups below. Binary operators associate to the left. Parentheses override precedence. Arguments evaluate left to right.
 
 | Operators | Operands |
 | --- | --- |
@@ -101,4 +101,4 @@ In decreasing precedence, field access comes first, then unary `!` and `-`, then
 | `&&` | Boolean, short-circuiting |
 | `\|\|` | Boolean, short-circuiting |
 
-The parser reports deeply nested constructs as E013. Source lines and columns start at one. Columns count Unicode scalar values.
+The parser caps expression height and syntactic nesting at 64 and reports E013 for excessive depth. Source lines and columns start at one. Columns count Unicode scalar values.

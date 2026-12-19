@@ -27,3 +27,7 @@ jobs:
       - run: cargo test --locked
       - run: cargo build --release --locked
       - run: cargo run --locked -- test examples/podium.kg
+      - name: Check the optimized compiler on the 0.2 examples
+        run: |
+          cargo run --release --locked -- test examples/collections.kg
+          cargo run --release --locked -- test examples/vertice/main.kg

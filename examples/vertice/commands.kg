@@ -1,0 +1,235 @@
+import calendar
+import championship
+
+pub enum Command {
+    Start(Int, Int, Int, List<Int>, Bool),
+    Race(Int, String, Int, Int, List<Finish>),
+    Table(Int)
+}
+
+fn number(fields: List<String>, i: Int) -> Result<Int, String> {
+    let text = require(fields[i], "Número ausente")?
+    return parse_int(text)
+}
+
+pub fn parse_grid(raw: String) -> Result<List<Finish>, String> {
+    var grid: List<Finish> = []
+    for item in split(raw, ",") {
+        let parts = split(item, ":")
+        let id = parts[0].unwrap_or("")
+        if len(parts) == 1 {
+            grid = push(grid, Finish(id: id, status: Finished))
+        } else if len(parts) == 2 && parts[1] == Some("dnf") {
+            grid = push(grid, Finish(id: id, status: Dnf))
+        } else {
+            return Err("Estado de chegada inválido")
+        }
+    }
+    return Ok(grid)
+}
+
+pub fn parse_command(line: String) -> Result<Command, String> {
+    var fields: List<String> = []
+    for part in split(trim(line), " ") {
+        if part != "" { fields = push(fields, part) }
+    }
+    let op = fields[0].unwrap_or("")
+    let size = len(fields)
+    if (op == "start" || op == "restart") && (size == 4 || size == 5) {
+        var tune = stock()
+        if size == 5 {
+            tune = []
+            for digit in split(fields[4].unwrap_or(""), ",") {
+                tune = push(tune, parse_int(digit)?)
+            }
+        }
+        return Ok(Start(number(fields, 1)?, number(fields, 2)?, number(fields, 3)?, tune, op == "restart"))
+    }
+    if op == "race" && size == 6 {
+        let order = parse_grid(fields[5].unwrap_or(""))?
+        return Ok(Race(number(fields, 1)?, fields[2].unwrap_or(""), number(fields, 3)?, number(fields, 4)?, order))
+    }
+    if op == "table" && size == 2 { return Ok(Table(number(fields, 1)?)) }
+    return Err("Comando inválido. Use start, restart, race, table, save ou end")
+}
+
+pub fn cup_id(command: Command) -> Int {
+    return match command {
+        Start(id, _, _, _, _) => id,
+        Race(id, _, _, _, _) => id,
+        Table(id) => id
+    }
+}
+
+pub fn apply(db: Profile, command: Command) -> Result<Profile, String> {
+    match command {
+        Start(id, car, seed, tune, restart) => { return enroll(db, id, car, seed, tune, restart) }
+        Race(id, event, track, ms, grid) => { return settle(db, id, event, track, ms, grid) }
+        Table(id) => {
+            if !contains(db.seasons, id) { return Err("Campeonato não iniciado") }
+            return Ok(db)
+        }
+    }
+}
+
+pub fn execute(db: Profile, line: String) -> Result<Profile, String> {
+    return apply(db, parse_command(line)?)
+}
+
+pub fn show(db: Profile, id: Int) uses Console {
+    match db.seasons[id] {
+        None => { print("Campeonato não iniciado") }
+        Some(season) => {
+            let count = len(season.history)
+            let total = len(season.cup.tracks)
+            let best = db.medals[id].unwrap_or(0)
+            print("{season.cup.title} | etapas {count}/{total} | créditos {db.credits}")
+            if best > 0 { print("Melhor classificação {best}º") }
+            if count == 0 {
+                for driver in values(season.drivers) {
+                    print("{driver.id} | {driver.name} | carro {driver.car}")
+                }
+            }
+            let board = standings(season)
+            var index = 0
+            for row in board {
+                index = index + 1
+                print("{index}º | {row.pilot.id} | {row.pilot.name} | {row.points} pts | vitórias {row.wins} | última {row.last}")
+            }
+            match next_track(season) {
+                Some(track) => {
+                    let name = track_name(track)
+                    print("Próxima pista {track} | {name} | voltas {season.cup.laps}")
+                }
+                None => {
+                    match board[0] {
+                        Some(champion) => { print("Campeão | {champion.pilot.name}") }
+                        None => { assert(false) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+test "malformed commands are recoverable" {
+    assert(!parse_command("start 0 0").is_ok())
+    assert(!parse_command("start abc 0 8").is_ok())
+    assert(!parse_command("race 1 a 1 51 bot1:speed").is_ok())
+    assert(!parse_command("race 1 a 1 51 bot1:dnf:dnf").is_ok())
+    assert(!parse_command("start 0 0 5 1,x,2").is_ok())
+    assert(!parse_command(" ").is_ok())
+    assert(!execute(fresh(), "table 0").is_ok())
+}
+
+fn commit(db: Profile, line: String) -> Profile {
+    let result = execute(db, line)
+    assert(is_ok(result))
+    return unwrap_or(result, db)
+}
+
+test "an abandoned race, an invalid grid and an unpaid retry" {
+    let initial = commit(fresh(), "start 0 0 7")
+    let valid = "me,bot0,bot1,bot2,bot3,bot4,bot5,bot6"
+    let grids = [
+        "me,bot0,bot1,bot2,bot3,bot4,bot5",
+        "me,bot0,bot1,bot2,bot3,bot4,bot5,bot0",
+        "me,bot0,bot1,bot2,bot3,bot4,bot5,ghost",
+        "bot0,bot1,bot2,bot3,bot4,bot5,bot6,me:dnf",
+        "me,bot0:dnf,bot1,bot2,bot3,bot4,bot5,bot6"
+    ]
+    for grid in grids {
+        assert(!is_ok(execute(initial, "race 0 abc 0 30000 {grid}")))
+    }
+    assert(!is_ok(execute(initial, "race 0 abc 6 30000 {valid}")))
+    assert(!is_ok(execute(initial, "race 0 abc 0 0 {valid}")))
+    assert(!is_ok(execute(initial, "start 0 1 5")))
+    assert_eq(initial.credits, 0)
+    let db = commit(initial, "race 0 abc 0 30000 {valid}")
+    assert_eq(db.credits, 5000)
+    assert_eq(execute(db, "race 0 abc 6 31000 {valid}"), Err("Etapa já paga"))
+    assert_eq(db.medals[0], None)
+    assert_eq(len(db.paid), 1)
+}
+
+test "three victories award 75 points and 15000 credits exactly once" {
+    var db = commit(fresh(), "start 0 0 7")
+    let original = db.seasons[0]
+    let win = "me,bot0,bot1,bot2,bot3,bot4,bot5,bot6:dnf"
+    for track in [0, 6, 4] {
+        db = commit(db, "race 0 win{track} {track} 51234 {win}")
+    }
+    assert_eq(db.credits, 15000)
+    assert_eq(db.medals[0], Some(1))
+    assert_eq(execute(db, "race 0 extra 4 51000 {win}"), Err("Campeonato encerrado"))
+    match original {
+        Some(started) => {
+            let season = db.seasons[0].unwrap_or(started)
+            assert_eq(season.locked, started.locked)
+            assert_eq(season.drivers, started.drivers)
+            assert_eq(len(season.history), 3)
+            assert_eq(next_track(season), None)
+            let table = standings(season)
+            assert_eq(len(table), 8)
+            match table[0] {
+                Some(row) => {
+                    assert_eq(row.pilot.id, "me")
+                    assert_eq(row.wins, 3)
+                    assert_eq(row.points, 75)
+                }
+                None => { assert(false) }
+            }
+            match table[7] {
+                Some(row) => { assert_eq(row.points, 0) }
+                None => { assert(false) }
+            }
+        }
+        None => { assert(false) }
+    }
+    db = commit(db, "restart 0 3 41")
+    assert(!is_ok(execute(db, "race 0 win0 0 1000 {win}")))
+    for track in [0, 6, 4] {
+        db = commit(db, "race 0 last{track} {track} 70000 bot0,bot1,bot2,bot3,bot4,bot5,bot6,me")
+    }
+    assert_eq(db.medals[0], Some(1))
+    assert_eq(db.credits, 16200)
+}
+
+test "equal points use wins and then the more recent finish" {
+    let a = Pilot(id: "me", name: "A", car: 0)
+    let b = Pilot(id: "bot0", name: "B", car: 1)
+    let winner = Score(pilot: a, points: 35, wins: 1, last: 5)
+    let other = Score(pilot: b, points: 35, wins: 0, last: 2)
+    assert(ahead(winner, other))
+    assert(!ahead(other, winner))
+    var db = commit(fresh(), "start 0 0 7")
+    db = commit(db, "race 0 a 0 60800 me,bot0,bot1,bot2,bot3,bot4,bot5,bot6")
+    db = commit(db, "race 0 b 6 60800 bot0,me,bot1,bot2,bot3,bot4,bot5,bot6")
+    match db.seasons[0] {
+        Some(season) => {
+            let board = standings(season)
+            assert_eq(position(board, "bot0"), Some(1))
+            assert_eq(position(board, "me"), Some(2))
+            assert_eq(position(board, "stranger"), None)
+        }
+        None => { assert(false) }
+    }
+}
+
+test "concurrent calendars keep separate history and a shared wallet" {
+    var db = commit(fresh(), "start 1 2 13 4,2,1,0,1,7,1,2,-2")
+    db = commit(db, "start 2 11 251")
+    let grid = "bot0,me,bot1,bot2,bot3,bot4,bot5,bot6"
+    for track in [1, 7, 6, 2] {
+        db = commit(db, "race 1 n{track} {track} 24100 {grid}")
+    }
+    assert_eq(db.medals[1], Some(2))
+    assert_eq(db.medals[2], None)
+    assert_eq(execute(db, "race 2 n1 3 28800 {grid}"), Err("Etapa já paga"))
+    for track in [3, 0, 5, 4, 1] {
+        db = commit(db, "race 2 w{track} {track} 24800 {grid}")
+    }
+    assert_eq(db.medals[2], Some(2))
+    assert_eq(db.credits, 30150)
+    assert_eq(len(db.paid), 9)
+}

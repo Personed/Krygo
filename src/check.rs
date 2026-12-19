@@ -1,12 +1,17 @@
-//! Validate signatures first, then lower each checked body to a Rust function.
-//! All identifiers reaching the backend are ASCII and use distinct prefixes.
-use crate::{ast::*, Pos, Result, Target};
+//! Semantic analysis. All expressions receive a concrete or parameterized type.
+//! The checker never constructs backend source text.
+use crate::{
+    ast::{self, Name},
+    ir::*,
+    Pos, Result, Target,
+};
 use std::collections::{HashMap, HashSet};
-use std::fmt::Write;
-
+mod calls;
 mod expression;
+mod patterns;
+mod types;
+use types::*;
 
-const SCALARS: &[&str] = &["Int", "Float", "Bool", "String"];
 const BUILTINS: &[&str] = &[
     "print",
     "input",
@@ -15,25 +20,33 @@ const BUILTINS: &[&str] = &[
     "str",
     "assert",
     "assert_eq",
+    "get",
+    "set",
+    "put",
+    "push",
+    "keys",
+    "values",
+    "contains",
+    "remove",
+    "is_some",
+    "is_ok",
+    "unwrap_or",
+    "trim",
+    "split",
+    "parse_int",
+    "Some",
+    "None",
+    "Ok",
+    "Err",
 ];
-const START: Pos = Pos { line: 1, column: 1 };
-
-fn rust_type(ty: &str) -> String {
-    match ty {
-        "Int" => "i64".into(),
-        "Float" => "f64".into(),
-        "Bool" => "bool".into(),
-        "String" => "String".into(),
-        "Unit" => "()".into(),
-        _ => format!("Record_{ty}"),
-    }
-}
-fn result_type(f: &Function) -> &str {
-    f.result.as_ref().map_or("Unit", |n| n.text.as_str())
-}
-fn same(at: Pos, expected: &str, got: &str) -> Result<()> {
-    if expected != got {
-        return Err(at.error("E030", format!("expected {expected}, found {got}")));
+const START: Pos = Pos {
+    file: 0,
+    line: 1,
+    column: 1,
+};
+fn same(at: Pos, expected: &Ty, actual: &Ty) -> Result<()> {
+    if expected != actual {
+        return Err(at.error("E030", format!("expected {expected}, found {actual}")));
     }
     Ok(())
 }
@@ -45,200 +58,71 @@ fn unique<'a>(seen: &mut HashSet<&'a str>, name: &'a Name) -> Result<()> {
     }
     Ok(())
 }
-fn record<'a>(module: &'a Module, name: &str) -> Option<&'a Fields> {
-    module
-        .records
-        .iter()
-        .find(|(n, _)| n.text == name)
-        .map(|(_, fields)| fields)
-}
-fn value_type(module: &Module, ty: &Name) -> Result<()> {
-    if !SCALARS.contains(&ty.text.as_str()) && record(module, &ty.text).is_none() {
-        return Err(ty
-            .at
-            .error("E021", format!("unknown value type '{}'", ty.text)));
-    }
-    Ok(())
-}
-fn fields_ok(module: &Module, fields: &Fields) -> Result<()> {
-    let mut seen = HashSet::new();
-    for (name, ty) in fields {
-        unique(&mut seen, name)?;
-        value_type(module, ty)?;
+fn stored(at: Pos, ty: &Ty) -> Result<()> {
+    if *ty == Ty::Unit {
+        return Err(at.error("E034", "cannot store a Unit result"));
     }
     Ok(())
 }
 
-// A by-value record needs finite size. Resolve the dependency graph a layer at a time.
-fn layouts(module: &Module) -> Result<()> {
-    let mut done: HashSet<&str> = SCALARS.iter().copied().collect();
-    let mut pending: Vec<_> = module.records.iter().collect();
-    while !pending.is_empty() {
-        let prev = pending.len();
-        pending.retain(|(name, fields)| {
-            if fields.iter().all(|(_, ty)| done.contains(ty.text.as_str())) {
-                done.insert(&name.text);
-                false
-            } else {
-                true
-            }
-        });
-        if pending.len() == prev {
-            let name = &pending[0].0;
-            return Err(name.at.error(
-                "E022",
-                format!(
-                    "{} depends on a recursive record with no finite size",
-                    name.text
-                ),
-            ));
+pub(crate) fn validate(
+    m: &ast::Module,
+    access: crate::project::Access,
+    target: Target,
+) -> Result<Program> {
+    let table = Symbols::collect(m, access, target)?;
+    let mut functions = Vec::new();
+    for (f, sig) in m.functions.iter().zip(&table.functions) {
+        let mut cx = Context::new(&table, Some(sig));
+        for ((name, _), (_, ty)) in f.params.iter().zip(&sig.params) {
+            cx.bind(name, ty, false)?;
         }
-    }
-    Ok(())
-}
-
-fn signatures(module: &Module, target: Target) -> Result<()> {
-    let mut names: HashSet<&str> = SCALARS.iter().chain(BUILTINS).copied().collect();
-    names.insert("Unit");
-    for (name, fields) in &module.records {
-        if name.text == "main" {
-            return Err(name
-                .at
-                .error("E020", "main is reserved for the entry function"));
-        }
-        unique(&mut names, name)?;
-        fields_ok(module, fields)?;
-    }
-    layouts(module)?;
-    let mut entry = false;
-    for f in &module.functions {
-        unique(&mut names, &f.name)?;
-        fields_ok(module, &f.params)?;
-        if let Some(ty) = &f.result {
-            if ty.text != "Unit" {
-                value_type(module, ty)?;
-            }
-        }
-        let mut effects = HashSet::new();
-        for effect in &f.effects {
-            unique(&mut effects, effect)?;
-            if !matches!(effect.text.as_str(), "Console" | "Clock") {
-                return Err(effect.at.error(
-                    "E023",
-                    format!(
-                        "unknown effect '{}', expected Console or Clock",
-                        effect.text
-                    ),
-                ));
-            }
-        }
-        if f.name.text == "main" {
-            entry = true;
-            if !f.params.is_empty() || result_type(f) != "Unit" {
-                return Err(f
-                    .name
-                    .at
-                    .error("E024", "main takes no arguments and returns Unit"));
-            }
-        }
-    }
-    let mut tests = HashSet::new();
-    for (name, _) in &module.tests {
-        unique(&mut tests, name)?;
-    }
-    if target == Target::Application && !entry {
-        return Err(START.error("E024", "missing entry point fn main()"));
-    }
-    if target == Target::Tests && tests.is_empty() {
-        return Err(START.error("E025", "no tests in this file"));
-    }
-    Ok(())
-}
-
-pub fn generate(module: &Module, target: Target) -> Result<String> {
-    signatures(module, target)?;
-    let mut out = String::new();
-    for (name, fields) in &module.records {
-        writeln!(
-            out,
-            "#[derive(Clone,Debug,PartialEq)] struct Record_{} {{",
-            name.text
-        )
-        .unwrap();
-        for (field, ty) in fields {
-            writeln!(out, "field_{}: {},", field.text, rust_type(&ty.text)).unwrap();
-        }
-        out.push_str("}\n");
-    }
-    for f in &module.functions {
-        let mut cx = Context::new(module, Some(f));
-        write!(out, "fn function_{}(rt: &Runtime", f.name.text).unwrap();
-        for (name, ty) in &f.params {
-            write!(out, ", v_{}: {}", name.text, rust_type(&ty.text)).unwrap();
-            cx.bind(name, &ty.text, false)?;
-        }
-        writeln!(out, ") -> {} {{", rust_type(result_type(f))).unwrap();
-        let returns = cx.body(&f.body, &mut out)?;
-        if result_type(f) != "Unit" && !returns {
+        let (body, returns) = cx.body(&f.body)?;
+        if sig.result != Ty::Unit && !returns {
             return Err(f.name.at.error(
                 "E031",
-                format!(
-                    "{} must return {} on every path",
-                    f.name.text,
-                    result_type(f)
-                ),
+                format!("{} must return {} on every path", sig.name, sig.result),
             ));
         }
-        out.push_str("}\n");
+        functions.push(Function {
+            sig: sig.clone(),
+            body,
+        });
     }
-    let mut runner = String::new();
-    for (i, (name, body)) in module.tests.iter().enumerate() {
-        let mut cx = Context::new(module, None);
-        let mut code = String::new();
-        cx.body(body, &mut code)?;
-        if target == Target::Tests {
-            writeln!(out, "fn test_{i}(rt: &Runtime) {{\n{code}}}").unwrap();
-            writeln!(
-                runner,
-                "println!(\"test {{}}\", {:?}); test_{i}(&rt);",
-                name.text
-            )
-            .unwrap();
-        }
+    let mut tests = vec![];
+    for (name, body) in &m.tests {
+        let mut cx = Context::new(&table, None);
+        tests.push((name.text.clone(), cx.body(body)?.0));
     }
-    if target == Target::Check {
-        return Ok(String::new());
-    }
-    out.push_str("fn main() {\n    let rt = Runtime::start();\n");
-    if target == Target::Tests {
-        out.push_str(&runner);
-        writeln!(out, "println!(\"{} passed\");", module.tests.len()).unwrap();
-    } else {
-        out.push_str("    function_main(&rt);\n");
-    }
-    out.push_str("    rt.finish();\n}\n");
-    Ok(format!("{}\n{out}", include_str!("runtime.rs")))
+    Ok(Program {
+        types: table.data.into_iter().skip(2).collect(),
+        functions,
+        tests,
+    })
 }
 
 struct Binding {
-    ty: String,
+    ty: Ty,
     mutable: bool,
 }
-
 struct Context<'a> {
-    module: &'a Module,
-    function: Option<&'a Function>,
+    table: &'a Symbols,
+    function: Option<&'a Signature>,
     scopes: Vec<HashMap<String, Binding>>,
 }
 impl<'a> Context<'a> {
-    fn new(module: &'a Module, function: Option<&'a Function>) -> Self {
+    fn new(table: &'a Symbols, function: Option<&'a Signature>) -> Self {
         Self {
-            module,
+            table,
             function,
             scopes: vec![HashMap::new()],
         }
     }
-    fn bind(&mut self, name: &Name, ty: &str, mutable: bool) -> Result<()> {
+    fn resolve(&self, s: &ast::Spec) -> Result<Ty> {
+        self.table
+            .resolve(s, self.function.map_or(&[], |f| &f.generics))
+    }
+    fn bind(&mut self, name: &Name, ty: &Ty, mutable: bool) -> Result<()> {
         let scope = self.scopes.last_mut().unwrap();
         if scope.contains_key(&name.text) {
             return Err(name.at.error(
@@ -249,129 +133,123 @@ impl<'a> Context<'a> {
         scope.insert(
             name.text.clone(),
             Binding {
-                ty: ty.into(),
+                ty: ty.clone(),
                 mutable,
             },
         );
         Ok(())
     }
-    fn lookup(&self, name: &Name) -> Result<&Binding> {
-        self.scopes
-            .iter()
-            .rev()
-            .find_map(|s| s.get(&name.text))
-            .ok_or_else(|| {
-                name.at
-                    .error("E032", format!("unknown binding '{}'", name.text))
-            })
+    fn find(&self, name: &Name) -> Option<&Binding> {
+        self.scopes.iter().rev().find_map(|s| s.get(&name.text))
     }
-    fn effect(&self, call: &Name, required: &str) -> Result<()> {
+    fn effect(&self, call: &Name, required: Effect) -> Result<()> {
         match self.function {
-            Some(f) if f.effects.iter().any(|n| n.text == required) => Ok(()),
+            Some(f) if f.effects.contains(&required) => Ok(()),
             Some(f) => {
-                let mut uses: Vec<_> = f.effects.iter().map(|n| n.text.as_str()).collect();
-                uses.push(required);
+                let mut names: Vec<_> = f.effects.iter().map(|e| e.name()).collect();
+                names.push(required.name());
                 Err(call.at.error(
                     "E040",
                     format!(
-                        "{} requires {required}. Declare 'uses {}' on {} or pass the value in",
+                        "{} requires {}. Declare 'uses {}' on {} or pass the value in",
                         call.text,
-                        uses.join(", "),
-                        f.name.text
+                        required.name(),
+                        names.join(", "),
+                        f.name
                     ),
                 ))
             }
             None => Err(call.at.error(
                 "E040",
-                format!("tests are pure. {} requires {required}", call.text),
+                format!("tests are pure. {} requires {}", call.text, required.name()),
             )),
         }
     }
-    fn nested(&mut self, block: &Block, output: &mut String) -> Result<bool> {
+    fn nested(&mut self, block: &ast::Block) -> Result<(Block, bool)> {
         self.scopes.push(HashMap::new());
-        let returns = self.body(block, output)?;
+        let body = self.body(block);
         self.scopes.pop();
-        Ok(returns)
+        body
     }
-    fn body(&mut self, block: &Block, out: &mut String) -> Result<bool> {
+    fn body(&mut self, block: &ast::Block) -> Result<(Block, bool)> {
         let mut returns = false;
-        for stmt in block {
+        let mut out = Vec::new();
+        for s in block {
             if returns {
-                return Err(stmt
-                    .pos()
-                    .error("E033", "unreachable statement after return"));
+                return Err(s.pos().error("E033", "unreachable statement after return"));
             }
-            match stmt {
-                Stmt::Bind {
+            out.push(match s {
+                ast::Stmt::Bind {
                     mutable,
                     name,
                     annotation,
                     value,
                 } => {
-                    let v = self.expr(value)?;
-                    if v.ty == "Unit" {
-                        return Err(name.at.error("E034", "cannot store a Unit result"));
-                    }
-                    if let Some(ty) = annotation {
-                        value_type(self.module, ty)?;
-                        same(value.at, &ty.text, &v.ty)?;
-                    }
-                    self.bind(name, &v.ty, *mutable)?;
-                    let marker = if *mutable { "mut " } else { "" };
-                    writeln!(out, "let {marker}v_{} = {};", name.text, v.code).unwrap();
+                    let ty = annotation.as_ref().map(|a| self.resolve(a)).transpose()?;
+                    let expr = self.expr(value, ty.as_ref())?;
+                    stored(name.at, &expr.ty)?;
+                    self.bind(name, &expr.ty, *mutable)?;
+                    Stmt::Let(name.text.clone(), *mutable, expr)
                 }
-                Stmt::Assign(name, value) => {
-                    let binding = self.lookup(name)?;
-                    if !binding.mutable {
+                ast::Stmt::Assign(name, e) => {
+                    let b = self.find(name).ok_or_else(|| {
+                        name.at
+                            .error("E032", format!("unknown binding '{}'", name.text))
+                    })?;
+                    if !b.mutable {
                         return Err(name.at.error(
                             "E035",
                             format!("'{}' is immutable. Declare a var to reassign it", name.text),
                         ));
                     }
-                    let v = self.expr(value)?;
-                    same(value.at, &binding.ty, &v.ty)?;
-                    writeln!(out, "v_{} = {};", name.text, v.code).unwrap();
+                    let ty = b.ty.clone();
+                    Stmt::Set(name.text.clone(), self.expr(e, Some(&ty))?)
                 }
-                Stmt::Return(at, value) => {
-                    let Some(f) = self.function else {
-                        return Err(at.error("E036", "return is only valid inside a function"));
-                    };
-                    let v = self.expr(value)?;
-                    same(value.at, result_type(f), &v.ty)?;
-                    writeln!(out, "return {};", v.code).unwrap();
+                ast::Stmt::Return(at, e) => {
+                    let f = self.function.ok_or_else(|| {
+                        at.error("E036", "return is only valid inside a function")
+                    })?;
                     returns = true;
+                    Stmt::Return(self.expr(e, Some(&f.result))?)
                 }
-                Stmt::If(cond, yes, no) => {
-                    let v = self.expect(cond, "Bool")?;
-                    writeln!(out, "if {v} {{").unwrap();
-                    let a = self.nested(yes, out)?;
-                    out.push_str("} else {\n");
-                    let b = self.nested(no, out)?;
-                    out.push_str("}\n");
-                    returns = a && b;
+                ast::Stmt::If(cond, yes, no) => {
+                    let c = self.expr(cond, Some(&Ty::Bool))?;
+                    let (a, r) = self.nested(yes)?;
+                    let (b, s) = self.nested(no)?;
+                    returns = r && s;
+                    Stmt::If(c, a, b)
                 }
-                Stmt::While(cond, body) => {
-                    let v = self.expect(cond, "Bool")?;
-                    writeln!(out, "while {v} {{").unwrap();
-                    self.nested(body, out)?;
-                    out.push_str("}\n");
+                ast::Stmt::While(cond, body) => {
+                    Stmt::While(self.expr(cond, Some(&Ty::Bool))?, self.nested(body)?.0)
                 }
-                Stmt::For(name, start, end, body) => {
-                    let a = self.expect(start, "Int")?;
-                    let b = self.expect(end, "Int")?;
-                    writeln!(out, "for v_{} in ({a})..({b}) {{", name.text).unwrap();
+                ast::Stmt::For(name, source, end, body) => {
+                    let first = self.expr(source, end.as_ref().map(|_| &Ty::Int))?;
+                    let last = end
+                        .as_ref()
+                        .map(|e| self.expr(e, Some(&Ty::Int)))
+                        .transpose()?;
+                    let ty = match (&first.ty, &last) {
+                        (Ty::Int, Some(_)) => &Ty::Int,
+                        (Ty::List(t) | Ty::Array(t, _) | Ty::Map(t, _), None) => t.as_ref(),
+                        _ => {
+                            return Err(source
+                                .at
+                                .error("E063", "for expects a list, array, map or integer range"))
+                        }
+                    };
                     self.scopes.push(HashMap::new());
-                    self.bind(name, "Int", false)?;
-                    self.body(body, out)?;
+                    self.bind(name, ty, false)?;
+                    let loop_body = self.body(body)?.0;
                     self.scopes.pop();
-                    out.push_str("}\n");
+                    Stmt::For(name.text.clone(), first, last, loop_body)
                 }
-                Stmt::Do(expr) => {
-                    let code = self.expect(expr, "Unit")?;
-                    writeln!(out, "{code};").unwrap();
+                ast::Stmt::Do(e) => {
+                    let action = self.expr(e, Some(&Ty::Unit))?;
+                    returns = action.returns();
+                    Stmt::Eval(action)
                 }
-            }
+            });
         }
-        Ok(returns)
+        Ok((out, returns))
     }
 }

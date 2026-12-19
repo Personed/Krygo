@@ -1,0 +1,66 @@
+struct Player { name: String, points: Int }
+struct Pair<A, B> { first: A, second: B }
+enum Change<T> { Added(T), Replaced(T, T), Unchanged }
+
+fn first<T>(items: List<T>) -> Option<T> {
+    return items[0]
+}
+
+fn change<T>(before: Option<T>, after: T) -> Change<T> {
+    match before {
+        None => { return Added(after) }
+        Some(old) => {
+            if old == after { return Unchanged }
+            return Replaced(old, after)
+        }
+    }
+}
+
+fn positive(text: String) -> Result<Int, String> {
+    let n = parse_int(trim(text))?
+    if n <= 0 { return Err("expected a positive score") }
+    return Ok(n)
+}
+
+fn main() uses Console {
+    let players = [
+        Player(name: "Gabriel", points: 1500),
+        Player(name: "Lucas", points: 1200)
+    ]
+    var scores: Map<String, Int> = {}
+    for player in players {
+        scores = put(scores, player.name, player.points)
+        print("{player.name} — {player.points}")
+    }
+    let previous = scores["Lucas"]
+    let update = change(previous, 1350)
+    print(match update {
+        Added(n) => "New score {n}",
+        Replaced(old, new) => "Lucas improved from {old} to {new}",
+        Unchanged => "Score unchanged"
+    })
+}
+
+test "array length is fixed and indices are checked" {
+    let payouts: Array<Int, 3> = [25, 18, 15]
+    assert_eq(payouts[0], Some(25))
+    assert_eq(payouts[-1], None)
+    assert_eq(payouts[3], None)
+    assert_eq([0; 3], [0, 0, 0])
+    assert_eq(set(payouts, 3, 7), None)
+}
+
+test "generic records, variants and functions" {
+    let pair = Pair(first: "a", second: [5, 6])
+    assert_eq(first(pair.second), Some(5))
+    assert_eq(first<String>([]), None)
+    assert_eq(change(Some(8), 8), Change::Unchanged)
+    assert_eq(change(None, 42), Change::Added(42))
+    assert_eq(change(Some("old"), "new"), Replaced("old", "new"))
+}
+
+test "Result propagates an integer parsing error" {
+    assert_eq(positive("  17 "), Ok(17))
+    assert_eq(positive("oops"), Err("invalid integer"))
+    assert_eq(positive("-1"), Err("expected a positive score"))
+}

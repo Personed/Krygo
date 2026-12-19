@@ -6,7 +6,7 @@ use crate::{
 
 const RESERVED: &[&str] = &[
     "fn", "uses", "let", "var", "if", "else", "while", "for", "in", "return", "true", "false",
-    "struct", "test",
+    "struct", "test", "enum", "match", "import", "pub",
 ];
 
 pub fn module(tokens: Vec<Token>) -> Result<Module> {
@@ -17,11 +17,21 @@ pub fn module(tokens: Vec<Token>) -> Result<Module> {
     };
     let mut module = Module::default();
     while p.here().tag != Tag::End {
+        if p.take("import") {
+            module.imports.push(p.name()?);
+            p.take(";");
+            continue;
+        }
+        let exported = p.take("pub");
         if p.take("fn") {
             let name = p.name()?;
+            if exported {
+                module.exports.push(name.clone());
+            }
+            let generics = p.generics()?;
             p.expect("(")?;
             let params = p.fields(")")?;
-            let result = if p.take("->") { Some(p.name()?) } else { None };
+            let result = if p.take("->") { Some(p.spec()?) } else { None };
             let mut effects = Vec::new();
             if p.take("uses") {
                 loop {
@@ -33,17 +43,50 @@ pub fn module(tokens: Vec<Token>) -> Result<Module> {
             }
             let body = p.block()?;
             module.functions.push(Function {
+                generics,
                 name,
                 params,
                 result,
                 effects,
                 body,
             });
-        } else if p.take("struct") {
+        } else if p.is("struct") || p.is("enum") {
+            let is_enum = p.bump().value == "enum";
             let name = p.name()?;
+            if exported {
+                module.exports.push(name.clone());
+            }
+            let params = p.generics()?;
             p.expect("{")?;
-            module.records.push((name, p.fields("}")?));
-        } else if p.take("test") {
+            let body = if is_enum {
+                let mut variants = Vec::new();
+                while !p.take("}") {
+                    let tag = p.name()?;
+                    let mut ts = vec![];
+                    if p.take("(") {
+                        while !p.take(")") {
+                            ts.push(p.spec()?);
+                            if !p.take(",") {
+                                p.expect(")")?;
+                                break;
+                            }
+                        }
+                    }
+                    variants.push((tag, ts));
+                    if !p.take(",") {
+                        p.expect("}")?;
+                        break;
+                    }
+                }
+                if variants.is_empty() {
+                    return Err(name.at.error("E016", "enum needs at least one variant"));
+                }
+                Definition::Enum(variants)
+            } else {
+                Definition::Record(p.fields("}")?)
+            };
+            module.data.push(Data { name, params, body });
+        } else if !exported && p.take("test") {
             if p.here().tag != Tag::Text || p.here().value.trim().is_empty() {
                 return Err(p
                     .here()
@@ -59,10 +102,10 @@ pub fn module(tokens: Vec<Token>) -> Result<Module> {
                 p.block()?,
             ));
         } else {
-            return Err(p
-                .here()
-                .at
-                .error("E010", "expected fn, struct or test at module scope"));
+            return Err(p.here().at.error(
+                "E010",
+                "expected import, fn, struct, enum or test at module scope",
+            ));
         }
     }
     Ok(module)
@@ -124,7 +167,7 @@ impl Parser {
         while !self.take(close) {
             let name = self.name()?;
             self.expect(":")?;
-            fields.push((name, self.name()?));
+            fields.push((name, self.spec()?));
             if !self.take(",") {
                 self.expect(close)?;
                 break;
@@ -159,7 +202,7 @@ impl Parser {
         if mutable || self.take("let") {
             let name = self.name()?;
             let annotation = if self.take(":") {
-                Some(self.name()?)
+                Some(self.spec()?)
             } else {
                 None
             };
@@ -194,8 +237,12 @@ impl Parser {
             let name = self.name()?;
             self.expect("in")?;
             let start = self.expr(0)?;
-            self.expect("..")?;
-            Ok(Stmt::For(name, start, self.expr(0)?, self.block()?))
+            let end = if self.take("..") {
+                Some(self.expr(0)?)
+            } else {
+                None
+            };
+            Ok(Stmt::For(name, start, end, self.block()?))
         } else if self.looks_named("=") {
             let name = self.name()?;
             self.bump();
@@ -209,7 +256,6 @@ impl Parser {
     fn expr(&mut self, min: u8) -> Result<Expr> {
         self.enter()?;
         let mut left = self.atom()?;
-        let mut chain = 0;
         while self.here().tag == Tag::Symbol {
             let priority = match self.here().value.as_str() {
                 "||" => 1,
@@ -218,26 +264,33 @@ impl Parser {
                 "<" | "<=" | ">" | ">=" => 4,
                 "+" | "-" => 5,
                 "*" | "/" | "%" => 6,
-                "." => 8,
+                "." | "[" | "?" => 8,
                 _ => break,
             };
             if priority < min {
                 break;
             }
-            chain += 1;
-            if chain > 64 {
-                return Err(self
-                    .here()
-                    .at
-                    .error("E013", "split this expression into smaller bindings"));
-            }
             let op = self.bump();
-            let kind = if priority == 8 {
-                Kind::Field(Box::new(left), self.name()?)
-            } else {
-                Kind::Binary(Box::new(left), op.value, Box::new(self.expr(priority + 1)?))
+            let kind = match op.value.as_str() {
+                "." => {
+                    let field = self.name()?;
+                    if self.take("(") {
+                        let mut args = self.args()?;
+                        args.insert(0, (None, left));
+                        Kind::Call(field, vec![], args)
+                    } else {
+                        Kind::Field(Box::new(left), field)
+                    }
+                }
+                "[" => {
+                    let index = self.expr(0)?;
+                    self.expect("]")?;
+                    Kind::Index(Box::new(left), Box::new(index))
+                }
+                "?" => Kind::Try(Box::new(left)),
+                _ => Kind::Binary(Box::new(left), op.value, Box::new(self.expr(priority + 1)?)),
             };
-            left = Expr { at: op.at, kind };
+            left = Expr::new(op.at, kind)?;
         }
         self.depth -= 1;
         Ok(left)
@@ -282,31 +335,236 @@ impl Parser {
                     Kind::Unary(op, Box::new(self.expr(7)?))
                 }
             }
-            Tag::Word => {
-                let name = self.name()?;
-                if self.take("(") {
-                    let mut args = Vec::new();
-                    while !self.take(")") {
-                        let label = if self.looks_named(":") {
-                            let label = self.name()?;
-                            self.bump();
-                            Some(label)
-                        } else {
-                            None
-                        };
-                        args.push((label, self.expr(0)?));
-                        if !self.take(",") {
-                            self.expect(")")?;
-                            break;
-                        }
+            _ if self.take("[") => {
+                let mut items = Vec::new();
+                let mut repeat = None;
+                while !self.take("]") {
+                    items.push(self.expr(0)?);
+                    if items.len() == 1 && self.take(";") {
+                        repeat = Some(self.size()?);
+                        self.expect("]")?;
+                        break;
                     }
-                    Kind::Call(name, args)
+                    if !self.take(",") {
+                        self.expect("]")?;
+                        break;
+                    }
+                }
+                Kind::Items(items, repeat)
+            }
+            _ if self.take("{") => {
+                let mut pairs = vec![];
+                while !self.take("}") {
+                    let key = self.expr(0)?;
+                    self.expect(":")?;
+                    pairs.push((key, self.expr(0)?));
+                    if !self.take(",") {
+                        self.expect("}")?;
+                        break;
+                    }
+                }
+                Kind::Map(pairs)
+            }
+            _ if self.take("match") => self.match_expr()?,
+            Tag::Word => {
+                let name = self.path()?;
+                let types = if self.type_call() {
+                    self.type_args()?
+                } else {
+                    vec![]
+                };
+                if !types.is_empty() || self.is("(") {
+                    self.expect("(")?;
+                    Kind::Call(name, types, self.args()?)
                 } else {
                     Kind::Var(name)
                 }
             }
             _ => return Err(at.error("E015", "expected an expression")),
         };
-        Ok(Expr { at, kind })
+        Expr::new(at, kind)
+    }
+
+    fn path(&mut self) -> Result<Name> {
+        let mut first = self.name()?;
+        if self.take("::") {
+            first.text.push_str("::");
+            first.text.push_str(&self.name()?.text);
+        }
+        Ok(first)
+    }
+    fn args(&mut self) -> Result<Args> {
+        let mut args = Vec::new();
+        while !self.take(")") {
+            let label = if self.looks_named(":") {
+                let name = self.name()?;
+                self.bump();
+                Some(name)
+            } else {
+                None
+            };
+            args.push((label, self.expr(0)?));
+            if !self.take(",") {
+                self.expect(")")?;
+                break;
+            }
+        }
+        Ok(args)
+    }
+    fn generics(&mut self) -> Result<Vec<Generic>> {
+        let mut names = vec![];
+        if self.take("<") {
+            loop {
+                let name = self.name()?;
+                let key = self.take(":");
+                if key {
+                    self.expect("Key")?;
+                }
+                names.push(Generic { name, key });
+                if !self.take(",") {
+                    break;
+                }
+            }
+            self.expect(">")?;
+        }
+        Ok(names)
+    }
+    // Only treat '<' as a call suffix if balanced type arguments precede '('.
+    fn type_call(&self) -> bool {
+        if !self.is("<") {
+            return false;
+        }
+        let mut depth = 0;
+        for (i, t) in self.tokens.iter().enumerate().skip(self.i) {
+            if matches!(t.tag, Tag::Word | Tag::Integer) {
+                continue;
+            }
+            if t.tag != Tag::Symbol {
+                return false;
+            }
+            match t.value.as_str() {
+                "<" => depth += 1,
+                ">" => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return self.tokens[i + 1].tag == Tag::Symbol
+                            && self.tokens[i + 1].value == "(";
+                    }
+                }
+                "," | "[" | "]" | ";" => {}
+                _ => return false,
+            }
+        }
+        false
+    }
+    fn finish_type(&mut self) -> Result<()> {
+        if self.is(">=") {
+            self.tokens[self.i].value = "=".into();
+            self.tokens[self.i].at.column += 1;
+            Ok(())
+        } else {
+            self.expect(">")
+        }
+    }
+    fn type_args(&mut self) -> Result<Vec<Spec>> {
+        self.expect("<")?;
+        let mut types = vec![self.spec()?];
+        while self.take(",") {
+            types.push(self.spec()?);
+        }
+        self.finish_type()?;
+        Ok(types)
+    }
+    fn size(&mut self) -> Result<usize> {
+        let token = self.bump();
+        if token.tag == Tag::Integer {
+            if let Ok(n) = token.value.parse::<usize>() {
+                if n <= 65536 {
+                    return Ok(n);
+                }
+            }
+        }
+        Err(token
+            .at
+            .error("E017", "expected an array length from 0 to 65536"))
+    }
+    fn spec(&mut self) -> Result<Spec> {
+        self.enter()?;
+        let at = self.here().at;
+        let spec = if self.take("[") {
+            let item = self.spec()?;
+            let size = if self.take(";") {
+                Some(self.size()?)
+            } else {
+                None
+            };
+            self.expect("]")?;
+            let text = if size.is_some() { "Array" } else { "List" }.into();
+            Spec {
+                name: Name { at, text },
+                args: vec![item],
+                size,
+            }
+        } else {
+            let name = self.name()?;
+            let mut size = None;
+            let args = if name.text == "Array" && self.take("<") {
+                let el = self.spec()?;
+                self.expect(",")?;
+                size = Some(self.size()?);
+                self.finish_type()?;
+                vec![el]
+            } else if self.is("<") {
+                self.type_args()?
+            } else {
+                vec![]
+            };
+            Spec { name, args, size }
+        };
+        self.depth -= 1;
+        Ok(spec)
+    }
+    fn match_expr(&mut self) -> Result<Kind> {
+        let subject = self.expr(0)?;
+        self.expect("{")?;
+        let mut arms = vec![];
+        while !self.take("}") {
+            let tag = if self.is("true") || self.is("false") {
+                let tok = self.bump();
+                Name {
+                    at: tok.at,
+                    text: tok.value,
+                }
+            } else {
+                self.path()?
+            };
+            let mut bindings = vec![];
+            if self.take("(") {
+                while !self.take(")") {
+                    bindings.push(self.name()?);
+                    if !self.take(",") {
+                        self.expect(")")?;
+                        break;
+                    }
+                }
+            }
+            self.expect("=>")?;
+            let block = self.is("{");
+            let body = if block {
+                ArmBody::Block(self.block()?)
+            } else {
+                ArmBody::Value(self.expr(0)?)
+            };
+            arms.push(Arm {
+                tag,
+                bindings,
+                body,
+            });
+            if !self.take(",") && !block {
+                self.expect("}")?;
+                break;
+            }
+        }
+        Ok(Kind::Match(Box::new(subject), arms))
     }
 }

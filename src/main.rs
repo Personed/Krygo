@@ -1,6 +1,6 @@
 #![forbid(unsafe_code)]
 
-use krygo::{compile, Target};
+use krygo::{compile_project, Target};
 use std::env::{self, consts::EXE_SUFFIX};
 use std::ffi::OsString;
 use std::fs::{self, DirBuilder, File, OpenOptions};
@@ -16,7 +16,7 @@ Krygo — a native programming language with checked effects
   krygo check [FILE]                Check syntax, types and effects
   krygo run [FILE] [--record LOG]   Compile and run a program
   krygo replay FILE LOG             Reuse inputs and verify output
-  krygo test [FILE]                 Run the file's pure tests
+  krygo test [FILE]                 Run pure tests across all imports
   krygo build [FILE] [-o PATH]      Build an optimized native program
   krygo --version                   Show the compiler version
 
@@ -173,7 +173,22 @@ fn run(args: Vec<OsString>) -> Result<u8> {
         _ => Target::Application,
     };
     let src = fs::read_to_string(file).map_err(|e| path_error(file, e))?;
-    let code = compile(&src, target).map_err(|d| d.render(&file.to_string_lossy(), &src))?;
+    let mut imports = Vec::new();
+    let root = file.file_stem().and_then(|s| s.to_str()).unwrap_or("");
+    let code = compile_project(root, &src, target, |name| {
+        let path = file.with_file_name(format!("{name}.kg"));
+        let text = fs::read_to_string(&path).map_err(|e| path_error(&path, e))?;
+        imports.push((path, text.clone()));
+        Ok(text)
+    })
+    .map_err(|d| {
+        if d.at.file == 0 {
+            d.render(&file.to_string_lossy(), &src)
+        } else {
+            let (path, text) = &imports[d.at.file - 1];
+            d.render(&path.to_string_lossy(), text)
+        }
+    })?;
     if target == Target::Check {
         println!("checked {}", file.display());
         return Ok(0);

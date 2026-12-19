@@ -1,0 +1,6 @@
+start 0 0 7
+race 0 costa 0 69000 me,bot0,bot1,bot2,bot3,bot4,bot5,bot6
+race 0 porto 6 71500 bot0,me,bot1,bot2,bot3,bot4,bot5,bot6:dnf
+race 0 baia 4 66700 me,bot0,bot2,bot1,bot3,bot4,bot5,bot6
+save
+end

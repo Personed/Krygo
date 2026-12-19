@@ -208,3 +208,215 @@ fn check_never_starts_the_backend() {
     p.write("main.kg", "fn main(){print(42)}");
     failed(p.run(&["check"], ""), "main.kg:1:11  error[E040]");
 }
+
+#[test]
+fn generic_enums_and_collections_reach_native_code() {
+    let p = Project::new(include_str!("../examples/collections.kg"));
+    assert!(p.ok(&["test"]).ends_with("3 passed\n"));
+    assert_eq!(
+        p.ok(&["run"]),
+        "Gabriel — 1500\nLucas — 1200\nLucas improved from 1200 to 1350\n"
+    );
+}
+
+#[test]
+fn collections_preserve_values_and_order() {
+    let p = Project::new(
+        r#"
+        fn nth<T>(xs:List<T>, i:Int) -> Option<T> {
+            let item=xs[i]?
+            return Some(item)
+        }
+        fn lookup<V>(m: Map<String,V>, key:String) -> Option<V>{ return m[key] }
+        fn main() uses Console {
+            let words=["a"; 3]
+            let other=set(words,1,"b").unwrap_or(words)
+            assert_eq(words[1],Some("a"))
+            assert_eq(other[1],Some("b"))
+            assert_eq(words[9223372036854775807],None)
+            let empty:[Int;0]=[]
+            assert_eq(empty[-1],None)
+            let list:List<Int>=[]
+            var items=push(list,10)
+            items=items.push(20)
+            assert_eq(items,[10,20])
+            assert_eq(len(list),0)
+            assert_eq(nth(items,1),Some(20))
+            assert_eq(nth(items,-1),None)
+            assert_eq(set(items, 1, 99), Some([10,99]))
+            let index:Map<String,List<Int>>={"z":[0], "a":[], "z":items}
+            assert_eq(lookup(index,"z"),Some([10,20]))
+            assert_eq(lookup(index,"x"),None)
+            assert_eq(keys(index),["a","z"])
+            assert(index.contains("z"))
+            assert(contains(items,20))
+            assert_eq(values(index),[[],[10,20]])
+            let m=remove(index,"a")
+            assert_eq(len(m),1)
+            assert_eq(len(index),2)
+            let b={true:1, false:2}
+            assert_eq(keys(b),[false,true])
+            for key in index {print(key)}
+            var sum=0
+            for item in other {sum=sum+len(item)}
+            assert_eq(sum,3)
+        }
+    "#,
+    );
+    assert_eq!(p.ok(&["run"]), "a\nz\n");
+}
+
+#[test]
+fn explicit_types_variants_and_qualification() {
+    let p = Project::new(
+        r#"
+        enum One<T> { Yes(T), No }
+        enum Two { Yes, No }
+        struct Boxed<T>{item:T}
+        fn pass<T>(item:T)->T {return item}
+        fn select<T>(a: One<T>, b:T) -> T {
+            return match a { One::Yes(v)=>v, One::No=>b }
+        }
+        fn main(){
+            let a=One::Yes<Int>(1)
+            let b:One<Int>=No
+            let c=Two::Yes
+            let d:Result<Boxed<String>,Int>=Ok(Boxed(item:"name"))
+            let box=Boxed<List<Int>>(item:[])
+            assert_eq(len(box.item),0)
+            assert_eq(select(a,9),1)
+            assert_eq(select(b,9),9)
+            assert_eq(pass<Two>(c),Two::Yes)
+            assert_eq(pass(d),Result::Ok(Boxed(item:"name")))
+            let after=match c {Yes=>true, _=>false}
+            assert(after)
+        }
+    "#,
+    );
+    assert_eq!(p.ok(&["run"]), "");
+}
+
+#[test]
+fn effect_order_and_single_evaluation_are_preserved() {
+    let p = Project::new(
+        r#"
+        fn main() uses Console {
+            let a=[input();3]
+            let m={input():input(), input():input()}
+            let missing=match m[input()] {Some(value)=>value,None=>"missing"}
+            print(missing)
+            var v=[input()]
+            v=push(v,input())
+            print(v[1].unwrap_or(""))
+            for x in a { print(x) }
+        }
+    "#,
+    );
+    let live = success(p.run(
+        &["run", "--record", "ordered.ktr"],
+        "A\nkey\nold\nkey\nnew\nkey\nB\nC\n",
+    ));
+    assert_eq!(live, "new\nC\nA\nA\nA\n");
+    assert_eq!(p.ok(&["replay", "main.kg", "ordered.ktr"]), live);
+}
+
+#[test]
+fn diagnostics_reference_the_imported_file() {
+    let p = Project::new("import lib fn main() {run()}");
+    p.write("lib.kg", "pub fn run(){\n    let values=[42, false]\n}");
+    failed(p.run(&["check"], ""), "lib.kg:2:21");
+    p.write("lib.kg", "pub fn run(){} test \"library\" {assert(true)}");
+    assert!(p.ok(&["test"]).contains("1 passed"));
+}
+
+fn vertice() -> Project {
+    let p = Project::new(include_str!("../examples/vertice/main.kg"));
+    p.write(
+        "calendar.kg",
+        include_str!("../examples/vertice/calendar.kg"),
+    );
+    p.write(
+        "championship.kg",
+        include_str!("../examples/vertice/championship.kg"),
+    );
+    p.write(
+        "commands.kg",
+        include_str!("../examples/vertice/commands.kg"),
+    );
+    p
+}
+
+#[test]
+fn championship_runs_the_project_tests_and_replays_a_whole_season() {
+    let p = vertice();
+    assert!(p.ok(&["test"]).ends_with("8 passed\n"));
+    let live = success(p.run(
+        &["run", "--record", "cup.ktr"],
+        include_str!("../examples/vertice/season.txt"),
+    ));
+    for expected in [
+        "bot0 | Rafa | carro 3",
+        "1º | bot0 | Rafa | 43 pts",
+        "1º | me | Você | 68 pts",
+        "Melhor classificação 1º",
+        "Campeão | Você",
+        "Saldo final | 13350 créditos",
+    ] {
+        assert!(live.contains(expected), "{live}");
+    }
+    assert_eq!(live, p.ok(&["replay", "main.kg", "cup.ktr"]));
+}
+
+#[test]
+fn championship_journal_resumes_and_rejects_reused_ids() {
+    let p = vertice();
+    let grid = "me,bot0,bot1,bot2,bot3,bot4,bot5,bot6";
+    let prefix=success(p.run(&["run"],&format!("start 0 0 7\nrace 0 not-a-race 6 5000 {grid}\nrace 0 once 0 51000 {grid}\ntable 0\nsave\nend\n")));
+    let journal = prefix
+        .split_once("BEGIN VERTICE 1\n")
+        .unwrap()
+        .1
+        .split_once("END VERTICE 1\n")
+        .unwrap()
+        .0;
+    assert_eq!(journal.lines().count(), 2);
+    assert!(!journal.contains("not-a-race"));
+    let resumed = success(p.run(
+        &["run"],
+        &format!("{journal}race 0 once 6 52000 {grid}\nrace 0 next 6 53000 {grid}\nend\n"),
+    ));
+    assert!(resumed.contains("Etapa já paga"));
+    assert!(resumed.contains("etapas 2/3"));
+    assert!(resumed.ends_with("Saldo final | 10000 créditos\n"));
+}
+
+#[test]
+fn key_bounds_allow_generic_maps_and_rebinding_preserves_order() {
+    let p = Project::new(
+        r#"
+        struct Registry<K: Key,V>{ items:Map<K,V> }
+        fn lookup<K: Key,V>(r: Registry<K,V>, id:K)->Option<V>{
+            return r.items[id]
+        }
+        fn swap_value<K:Key,V>(xs:Map<K,V>,key:K,v:V)->Map<K,V>{
+            return put(xs,key,v)
+        }
+        fn main(){
+            var scores={"Ada":1}
+            let snapshot=scores
+            scores=put(scores,"Ada",scores["Ada"].unwrap_or(0)+1)
+            assert_eq(lookup(Registry(items:scores),"Ada"),Some(2))
+            assert_eq(snapshot["Ada"],Some(1))
+            scores=remove(scores,keys(scores)[0].unwrap_or(""))
+            assert_eq(len(scores),0)
+            assert_eq(swap_value({true:"yes"},false,"no")[false],Some("no"))
+            let m:Registry<Int,String>=Registry(items:{})
+            assert_eq(lookup(m,2),None)
+            var xs=[1]
+            xs=push(xs,xs[0].unwrap_or(0)+1)
+            assert_eq(xs,[1,2])
+        }
+    "#,
+    );
+    assert_eq!(p.ok(&["run"]), "");
+}
