@@ -1,6 +1,6 @@
 # Krygo 0.7.0 benchmark results
 
-See the [C11 comparison against this release](c11/README.md) for the optimized backend, including allocation counts.
+[C11 build times and binary sizes against 0.7.1](c11-builds/README.md) · [C11 execution and allocation counts against 0.7.0](c11/README.md)
 
 [Source at dc966a4](https://github.com/Personed/Krygo/tree/dc966a48db54fa44bf60b7ad5ea0a96fcf33b7de/benchmarks) · [Method and reproduction](../README.md) · [CI run](https://github.com/Personed/Krygo/actions/runs/50502248492)
 

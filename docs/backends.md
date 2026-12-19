@@ -17,7 +17,7 @@ Build commands require a fresh output path. Run and test use temporary directori
 
 `native` chooses a generator after checking the whole project. On Linux x86-64 it tries direct ELF first for programs without file grants. Only a scalar subset limitation (`E101`) triggers host generation. An explicit `--link` keeps the Linux object and linker path. On Windows and macOS, `native` selects `host`. To continue emitting Linux ELF from another OS as in 0.6, use `--target elf`.
 
-`host` lowers checked Krygo to a single temporary C11 translation unit. It invokes `gcc` on Windows or `cc` on Unix. Set `CC` to a trusted GCC or Clang driver path without shell arguments. Build uses `-O2` and run/test use `-O1`. Generate each binary on its target system. Only the building machine needs the compiler toolchain. A local executable still depends on the target's system libraries.
+`host` lowers checked Krygo to a single temporary C11 translation unit. It invokes `gcc` on Windows or `cc` on Unix. Set `CC` to a trusted GCC or Clang driver path without shell arguments. Build uses `-O2` and run/test use `-O1`. For optimized executables, the linker strips symbols on Linux and Windows (`-s`) and local symbols on macOS (`-Wl,-x`). Run and test retain the usual linker defaults. Generate each binary on its target system. Only the building machine needs the compiler toolchain. A local executable still depends on the target's system libraries.
 
 ```sh
 krygo test examples/collections.kg --target host
@@ -38,11 +38,17 @@ Every expression is evaluated once, in source order. The emitter generates expli
 
 Krygo's [host runtime](../src/backend/host/values.h) traces live frame slots with an iterative mark-and-sweep collector. It clears expired temporaries, checks the allocation threshold at statement and loop boundaries and reclaims unreachable blocks. Scalar-only functions use named C locals so the C compiler can keep them in registers. Functions with managed values use contiguous slots for the collector. The collector starts at 64 KiB and adjusts the next threshold to twice the retained heap plus 64 KiB. Set `KRYGO_MEMORY_STATS=1` for live bytes after final collection, peak allocated object bytes and collection count. These measurements exclude stack frames, static literals, transient I/O buffers and system library allocations.
 
+C functions pass concrete `Int`, `Float` and `Bool` parameters and results as native values. Generic parameters stay tagged. A new binding takes ownership of the slot holding its initializer. When short-lived values expire, the collector only needs the tags of references cleared. Integer and boolean output bypasses the managed heap. On Windows, only programs with file operations include the Win32 file headers. On Linux and macOS, the single-threaded host runtime reads buffered input with `getc_unlocked`.
+
+If both branches adjust the same integer variable by a constant, the emitter selects one offset and checks the addition once. On x86-64, a variable remainder can use 32-bit unsigned division when both operands fit. The runtime checks for zero and signed overflow first. Negative and larger operands keep the signed 64-bit path.
+
 The C11 emitter shares identical string literals across the generated program. These immutable strings live in static storage. Runtime strings still carry an explicit byte length, including when they contain a NUL. Short input lines use a stack buffer. Longer lines are assembled before validation so a multibyte character can cross a chunk boundary. Empty delimiters split at Unicode scalar boundaries.
+
+The [Cargo build script](../build.rs) computes Unicode case ranges once when building the compiler. The emitter includes only the directions a program uses. Range entries store UTF-8 byte offsets and widths, so expansions such as `ß` to `SS` work without a pointer per character. The C11 runtime still converts one scalar at a time. Contextual rules such as Greek final sigma can differ from the Rust backend.
 
 When an indexed lookup or `parse_int` is immediately followed by `unwrap_or`, the host can return the selected value without allocating the intermediate variant. The fallback expression is still evaluated on success. A stored `Option` or `Result` retains its normal representation.
 
-The [paired C11 comparison](../benchmarks/README.md#compare-two-c11-builds) measures allocation calls separately from process timings.
+The [paired C11 comparison](../benchmarks/README.md#compare-two-c11-builds) measures build times, output sizes and runtime on the same host. [Results against 0.7.1](../benchmarks/results/c11-builds/README.md) also include separate allocation measurements on Linux.
 
 ### A first scalar program
 
