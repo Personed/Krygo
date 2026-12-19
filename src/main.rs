@@ -49,14 +49,15 @@ impl Scratch {
             .unwrap_or_default()
             .as_nanos();
         let name = format!("krygo-{}-{stamp}", std::process::id());
-        let mut builder = DirBuilder::new();
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::DirBuilderExt;
-            builder.mode(0o700);
-        }
         let dir = env::temp_dir().join(name);
-        builder.create(&dir).map_err(|e| path_error(&dir, e))?;
+        #[cfg(unix)]
+        let created = {
+            use std::os::unix::fs::DirBuilderExt;
+            DirBuilder::new().mode(0o700).create(&dir)
+        };
+        #[cfg(not(unix))]
+        let created = DirBuilder::new().create(&dir);
+        created.map_err(|e| path_error(&dir, e))?;
         Ok(Self(dir))
     }
     fn build(&self, code: &str, release: bool) -> Result<PathBuf> {
