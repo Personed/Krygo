@@ -49,7 +49,23 @@ krygo run examples/native/foreign.kg --target native --link award.o
 
 A declaração `extern "C"` exige o efeito `Foreign`. O exemplo calcula 6.800 créditos. Código C pode acessar os recursos do processo, então use somente bibliotecas confiáveis. Para chamar Krygo a partir de C, gere o objeto e o cabeçalho com `krygo build examples/native/cup.kg --target object --header cup.h`.
 
-Consulte o [guia dos destinos](backends.md) e a [metodologia dos benchmarks](../benchmarks/README.md). Cada execução de CI inclui as medições no artefato `krygo-benchmarks-linux-x64`.
+Consulte o [guia dos destinos](backends.md) para escolher como gerar o executável.
+
+### Comparar a Krygo com Kotlin, Rust, Python, Go e C++
+
+Veja os [resultados e as amostras brutas](../benchmarks/results/README.md) e a [metodologia](../benchmarks/README.md). A suíte verifica a saída dos programas em uma simulação de corrida, no cálculo recursivo de Fibonacci, na contagem de primos e na leitura de 100 mil registros de voltas em UTF-8.
+
+Em Linux x86-64, instale Rust com Cargo, GCC, G++, Go, Python 3.12, Node.js, JDK 21 e Kotlin com `kotlinc`. Na raiz do repositório, execute
+
+```sh
+cargo build --release --locked
+python3 -m unittest discover -s benchmarks
+python3 benchmarks/run.py --samples 9
+```
+
+O tempo de execução inclui a inicialização de cada processo, inclusive da JVM e do Node.js. A coluna MAD indica a variação típica em torno da mediana. Em `laps`, o destino `native` usa C11 para processar o texto. Nos outros casos, ele gera ELF diretamente. O destino padrão da Krygo continua sendo `rust`.
+
+Para compartilhar uma medição, informe o commit e o ambiente e anexe os arquivos `summary.md` e `samples.json` de `target/benchmarks/`. A CI publica os dois no artefato `krygo-benchmarks-linux-x64`.
 
 ## Recursos da versão 0.5.0
 
