@@ -51,7 +51,7 @@ These are end-to-end CLI measurements. They do not estimate steady-state JVM thr
 
 ## Compare two C11 builds
 
-[Krygo 0.9.0 packages, editor and backend results](results/v0.9/README.md) · [Native execution after #6](results/native-runtime/README.md) · [Krygo 0.8.0 native and C11 results](results/v0.8/README.md) · [Builds, strings and GC](results/text-gc/README.md) · [Collection updates](results/collections/README.md) · [Results against 0.7.1](results/c11-builds/README.md) · [Earlier comparison with 0.7.0](results/c11/README.md) · [Comparison script](compare_host.py) · [Mixed UTF-8 workload](host/utf8.kg)
+[Incremental edits and compiler size since 0.9.0](results/incremental/README.md) · [Krygo 0.9.0 packages, editor and backend results](results/v0.9/README.md) · [Native execution after #6](results/native-runtime/README.md) · [Krygo 0.8.0 native and C11 results](results/v0.8/README.md) · [Builds, strings and GC](results/text-gc/README.md) · [Collection updates](results/collections/README.md) · [Results against 0.7.1](results/c11-builds/README.md) · [Earlier comparison with 0.7.0](results/c11/README.md) · [Comparison script](compare_host.py) · [Mixed UTF-8 workload](host/utf8.kg)
 
 Use Git, Python 3.12, Cargo, stable Rust and a C compiler in a clean checkout. Choose GCC on Linux, Apple Clang on macOS or MinGW-w64 GCC on Windows. The Linux x86-64 diagnostics require a GNU-compatible linker with `--wrap`. Use `python` in place of `python3` on Windows.
 

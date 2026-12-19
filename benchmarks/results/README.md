@@ -2,6 +2,7 @@
 
 | Comparison | Workloads | Reports |
 | --- | --- | --- |
+| Incremental checks and compiler size since 0.9.0 | Transitive edits, unsaved buffers, compiler rebuilds, C11 and native programs | [Three platforms, diagnostics and raw samples](incremental/README.md) |
 | Krygo 0.9.0 vs 0.8.0 | 24 packages, incremental checking, project symbols, ten C11 and four native cases | [Three systems, two baselines and raw samples](v0.9/README.md) |
 | Native execution after #6 | Four scalar programs on Windows x86-64, macOS ARM64 and Linux x86-64 | [Paired timings, C11 controls and verification](native-runtime/README.md) |
 | Krygo 0.8.0 after #5 and #4 | Direct Windows PE, macOS Mach-O and Linux ELF, function calls and C11 collections | [Two rounds on four hosts, raw samples and verification](v0.8/README.md) |
@@ -10,7 +11,7 @@
 | C11 build times and executable sizes against 0.7.1 | Numeric programs, lap records and Unicode labels | [Build and size measurements](c11-builds/README.md) |
 | C11 execution and allocator calls against 0.7.0 | Scalar operations and UTF-8 handling | [Runtime measurements](c11/README.md) |
 
-[Latest cross-language report](v0.9/ci-suite/summary.md) · [Raw samples](v0.9/ci-suite/samples.json) · [Run the benchmarks](../README.md)
+[Latest cross-language report](incremental/ci-suite/summary.md) · [Raw samples](incremental/ci-suite/samples.json) · [Run the benchmarks](../README.md)
 
 ## Krygo 0.7.0 benchmark results
 

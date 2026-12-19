@@ -30,6 +30,8 @@ This is [a complete program](examples/session.kg). The greeting has no external 
 
 Run `krygo check --incremental target/checks` before and after editing a function. If only function or test bodies change, Krygo checks the edited modules and reuses the remaining bodies. Changes to declarations or imports trigger a full check. See [cache behavior and diagnostics](docs/tooling.md#incremental-checks).
 
+On a 49-module project, checking after a transitive function edit took **56.8% less time on Linux**, **46.1% less on Windows** and **36.8% less on macOS** than 0.9.0. The release CLI shrank by 28.9% to 42.2%. [See the raw samples, cache cost and compiler rebuild times](benchmarks/results/incremental/README.md).
+
 ## Krygo 0.9.0 · Packages and development tools
 
 Find the [scoring library](docs/projects.md#package-registry) with `krygo search championship` and install it with `krygo add scoring`. Compatible version ranges share one pin. Inspect the offline graph with `krygo tree --json`. Commit the manifest and lock together.

@@ -5,7 +5,7 @@
 - Recheck edited modules when only function or test bodies change. Keep checking all declarations, fall back to full discovery after interface edits and preserve JSON diagnostics for unsaved buffers.
 - Borrow tokens from the source and discard intermediate code after validation. Reuse the resolved project root while checking every import path.
 - Build a smaller release compiler with size optimization and link-time optimization. Internal panics abort the release CLI. Ordinary Krygo errors still return diagnostics.
-- Compare both incremental caches on the same edits and record compiler and cache sizes.
+- Compare [incremental edits, compiler size and cache costs](benchmarks/results/incremental/README.md) against 0.9.0.
 
 ## 0.9.0 · December 19, 2026
 
