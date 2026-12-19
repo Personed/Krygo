@@ -93,6 +93,24 @@ fn borrow(e: &Expr) -> String {
     }
 }
 
+// Parameters are immutable. Pass concrete records and collections by
+// reference, but clone at value uses (returning or saving an input).
+// Generic functions retain their value ABI even when instantiated with
+// a collection. The checker records all inferred type arguments on calls.
+fn shared_parameter(t: &Ty, generic: bool) -> &'static str {
+    if !generic && matches!(t, Ty::List(_) | Ty::Map(..) | Ty::Named(..)) {
+        "&"
+    } else {
+        ""
+    }
+}
+
+// Workers own their input. Borrow only inside the worker after transfer.
+fn worker(items: &Expr, name: &str) -> String {
+    let prefix = shared_parameter(items.ty.item().expect("checked worker input"), false);
+    format!("|ctx,item|function_{name}(ctx,{prefix}item)")
+}
+
 fn expr(e: &Expr) -> String {
     let loc = format!("{}, {}", e.at.line, e.at.column);
     match &e.kind {
@@ -108,7 +126,13 @@ fn expr(e: &Expr) -> String {
         ),
         Kind::Call(n, ts, args) => {
             let mut inputs = vec!["rt".to_string()];
-            inputs.extend(values(args));
+            inputs.extend(args.iter().map(|arg| {
+                if shared_parameter(&arg.ty, !ts.is_empty()).is_empty() {
+                    expr(arg)
+                } else {
+                    borrow(arg)
+                }
+            }));
             format!("function_{n}{}({})", arguments(ts), inputs.join(", "))
         }
         Kind::Spawn(n, ts, args) => {
@@ -117,7 +141,8 @@ fn expr(e: &Expr) -> String {
             let mut params = vec!["worker".to_owned()];
             for (i, arg) in args.iter().enumerate() {
                 write!(code, "let capture_{i}={};", expr(arg)).unwrap();
-                params.push(format!("capture_{i}"));
+                let prefix = shared_parameter(&arg.ty, !ts.is_empty());
+                params.push(format!("{prefix}capture_{i}"));
             }
             write!(
                 code,
@@ -128,13 +153,20 @@ fn expr(e: &Expr) -> String {
             .unwrap();
             code
         }
-        Kind::ParallelMap(items, n) => format!("parallel_map({},function_{n})", expr(items)),
+        Kind::ParallelMap(items, n) => {
+            format!("parallel_map({},{})", expr(items), worker(items, n))
+        }
         Kind::Batch(items, limit, n, fallible) => {
             let op = if *fallible { "try_map" } else { "batch" };
-            format!("rt.task_{op}({},{},function_{n})", expr(items), expr(limit))
+            format!(
+                "rt.task_{op}({},{},{})",
+                expr(items),
+                expr(limit),
+                worker(items, n)
+            )
         }
         Kind::Serve(addr, count, n) => format!(
-            "rt.serve({},{},|ctx,req|function_{n}(ctx,req).into())",
+            "rt.serve({},{},|ctx,req|function_{n}(ctx,&req).into())",
             expr(addr),
             expr(count)
         ),
@@ -416,7 +448,8 @@ pub(crate) fn rust(program: &Program, target: Target, sources: Vec<&str>) -> Str
         )
         .unwrap();
         for (name, t) in &s.params {
-            write!(out, ", v_{name}: {}", ty(t)).unwrap();
+            let prefix = shared_parameter(t, !s.generics.is_empty());
+            write!(out, ", v_{name}: {prefix}{}", ty(t)).unwrap();
         }
         writeln!(out, ") -> {} {}", ty(&s.result), block(&f.body)).unwrap();
     }

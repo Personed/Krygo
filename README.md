@@ -28,7 +28,7 @@ This is [a complete program](examples/session.kg). The greeting has no external 
 
 ## Development builds compared with 0.9.1
 
-All ten programs compiled in less time with the default Rust backend. The median reduction per program was **19.9% on Linux, 15.9% on Windows and 16.3% on macOS**. Updating one list element can now avoid copying the whole list. The biggest gains were in telemetry and list updates. The race simulation took longer. [Compare build and execution times, native code, C11 and raw samples](benchmarks/results/builds-and-runtime/README.md).
+In the [first comparison](benchmarks/results/builds-and-runtime/README.md), all ten programs compiled in less time with the default Rust backend. The median reduction per program was **19.9% on Linux, 15.9% on Windows and 16.3% on macOS**. Updating one list element can now avoid copying the whole list. The biggest gains were in telemetry and list updates. The race simulation took longer. [PR #10](https://github.com/Personed/Krygo/pull/10) adds results for the Vértice championship after reducing copies across function calls.
 
 ## Krygo 0.9.1 · Faster incremental checks and a smaller compiler
 

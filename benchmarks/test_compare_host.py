@@ -1,5 +1,6 @@
 """Checks for the portable runner and paired build reports."""
 from pathlib import Path
+import hashlib
 import subprocess
 import unittest
 from unittest.mock import patch
@@ -8,6 +9,25 @@ import compare_host as host
 
 
 class HostComparison(unittest.TestCase):
+    def test_championship_matches_fixed_180_seasons(self):
+        data = host.vertice.championship()
+        self.assertEqual(data.count(b"race "), 720)
+        self.assertEqual(data.count(b"restart "), 180)
+        self.assertTrue(data.endswith(b"end\n"))
+        self.assertEqual(hashlib.sha256(data).hexdigest(),
+                         "371df4b95475fc9f10856ede9f2e2c327a9fa3bbde24d041ee269779de9845a2")
+
+    @patch.object(host, "LINUX_STATS", False)
+    def test_championship_checks_the_full_transcript(self):
+        answer = host.vertice.digest("Prêmio\nlast\n")
+        args = (Path("."), Path("app"), "vertice", "before", answer, Path(__file__))
+        with patch.object(host.subprocess, "run") as run:
+            run.return_value = subprocess.CompletedProcess([], 0, "Prêmio\r\nlast\r\n".encode())
+            self.assertIsNone(host.timed_run(*args)[1])
+            run.return_value = subprocess.CompletedProcess([], 0, "Prêmio\n".encode())
+            with self.assertRaises(ValueError):
+                host.timed_run(*args)
+
     def test_native_checksums_and_comparison(self):
         n = 6_000_000
         self.assertEqual(str(3 * n * (n - 1) // 2 + 5 * n), host.NATIVE_CASES["calls"])

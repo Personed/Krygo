@@ -3,6 +3,7 @@
 ## Unreleased
 
 - The default Rust backend skips unused file, JSON and HTTP modules, borrows text arguments and shares a replay parser. Updating one item with `xs = set(xs, i, value).unwrap_or(xs)` now preserves earlier snapshots without copying the full sequence twice per update.
+- Non-generic Rust functions borrow list, map, record and enum arguments. Returning a value or sending it to a task still preserves a snapshot. Compare the Vértice terminal over 180 seasons with `--with-vertice`.
 - Write completed executable images directly to new output files. Reduce branches in x86-64 and ARM64 loops and use a narrower x86-64 divide for nonnegative operands that fit in 32 bits. C11 reuses separator positions in short records and checks integer bounds while parsing.
 - [Compare compilation and execution against 0.9.1](benchmarks/results/builds-and-runtime/README.md) on Linux, Windows and macOS. The paired runner now accepts `--with-rust` to include the default backend.
 

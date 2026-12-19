@@ -59,7 +59,7 @@ Use Git, Python 3.12, Cargo, stable Rust and a C compiler in a clean checkout. C
 cargo fetch --locked
 git worktree add --detach ../krygo-091 v0.9.1
 cargo fetch --locked --manifest-path ../krygo-091/Cargo.toml
-python3 -X utf8 benchmarks/compare_host.py --with-rust --baseline ../krygo-091
+python3 -X utf8 benchmarks/compare_host.py --with-rust --with-vertice --baseline ../krygo-091
 ```
 
 The example uses [0.9.1](https://github.com/Personed/Krygo/releases/tag/v0.9.1) as the baseline. Choose another commit to change the baseline. The runner builds both compilers offline in release mode. For longer runs, append `--build-samples 12 --samples 60`.
@@ -77,6 +77,8 @@ Each compiler builds ten programs with `--target host`. The four cases above are
 
 With `--with-rust`, both compilers also build all ten programs with the default Rust backend. The runner checks the same answers, times the full build including rustc and linking, and writes `rust/summary.md` and `rust/samples.json` under the output directory. The separate C11 allocation counters do not apply to Rust.
 
+With `--with-vertice`, a separate Rust report in `vertice/` measures the [Vértice terminal](../examples/vertice/main.kg). The [input generator](vertice.py) follows the [championship test](../tests/championship.rs) for 180 seasons and 720 races. Each run must match the full 0.9.1 transcript after normalizing CRLF to LF. This project uses the same six build and twenty execution samples per compiler and stays separate from the ten smaller programs.
+
 The runner also compares `--target native` on `race`, `fib`, `primes` and [calls](calls/main.kg). The last case invokes a checked scoring helper 6,000,000 times and must print `54000021000000`. Both revisions in the example generate native machine code directly on Windows x86-64, macOS ARM64 and Linux x86-64. Revisions before #6 used C11 for native builds on Windows and macOS. Consider build cost, file size and execution separately.
 
 The C11 cases include allocation, garbage collection and process startup. Lists grow incrementally. Driver IDs repeat, so most map writes replace an existing score. Random insertion into a large ordered map can still require moving a suffix of the table.
@@ -85,7 +87,7 @@ The runner discards the first build and the first execution of each program. Bot
 
 By default, each version gets six builds and 20 process launches per case. The runner writes the C11 report and samples to `target/host-comparison` and the native report and samples to its `native/` subdirectory. Use `--out` to choose another directory. Linux uses [the timing helper](measure.c). On Windows and macOS the Python timer includes process creation, output capture and exit. Compare versions within one system.
 
-On pull requests, CI compares the proposed merge with its base using `--with-rust`. Download `krygo-c11-Windows-X64`, `krygo-c11-macOS-ARM64` or the `c11/` directory inside `krygo-benchmarks-linux-x64`.
+On pull requests, CI compares the proposed merge with its base using `--with-rust --with-vertice`. Download `krygo-c11-Windows-X64`, `krygo-c11-macOS-ARM64` or the `c11/` directory inside `krygo-benchmarks-linux-x64`.
 
 Linux x86-64 allocation measurements use a separate build with [GNU linker wrappers](host/allocations.c). The counters cover calls from the generated executable to `malloc`, `calloc` and `realloc`, including temporary buffers. They exclude calls made inside shared libraries. A resize counts its full requested size. The sum of all requested bytes over the run can greatly exceed the peak managed heap reported by `KRYGO_MEMORY_STATS`. Neither metric measures total process RSS.
 

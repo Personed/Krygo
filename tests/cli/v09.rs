@@ -120,3 +120,41 @@ fn rust_reuses_only_self_updates_and_preserves_eager_arguments() {
     );
     assert_eq!(p.ok(&["run"]), "0\n5\n-1\n9\n7\n99\n");
 }
+
+#[test]
+fn borrowed_parameters_keep_value_semantics_and_workers_own_inputs() {
+    let p = Project::new(
+        r#"
+        import std::task
+        import std::text
+        struct Row { items: List<String>, tag: String }
+        fn id<T>(v: T) -> T { return v }
+        fn keep(row: Row) -> Row { return row }
+        fn duplicate(values: List<String>) -> List<String> { return values }
+        fn label(values: List<String>) -> String { return text::join(values, ":") }
+        fn count(row: Row) -> Int { return len(row.items) }
+        fn read(row: Row) -> Result<Int, String> { return Ok(count(row)) }
+        fn lookup(rows: Map<Int, Row>, fallback: Row) -> Row {
+            return rows[1].unwrap_or(fallback)
+        }
+        fn main() uses Console {
+            var x = Row(items: ["a","b"], tag: "first")
+            let db = {1: x}
+            let old = keep(x)
+            let job = task::spawn(count(x))
+            let generic = task::spawn(id(x))
+            x = Row(items: ["c"], tag: "second")
+            assert_eq(lookup(db, x), old)
+            assert_eq(task::join(job), 2)
+            assert_eq(task::join(generic), old)
+            assert_eq(id(old), keep(old))
+            assert_eq(duplicate(old.items), ["a","b"])
+            assert_eq(task::map([old, x], count), [2, 1])
+            assert_eq(task::batch([x, old], 2, count), [1, 2])
+            assert_eq(task::try_map([old, x], 1, read), Ok([2, 1]))
+            print(label(keep(old).items))
+        }
+    "#,
+    );
+    assert_eq!(p.ok(&["run"]), "a:b\n");
+}

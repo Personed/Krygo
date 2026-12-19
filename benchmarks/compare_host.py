@@ -12,6 +12,7 @@ from tempfile import TemporaryDirectory
 from time import perf_counter_ns
 
 import compare_tools
+import vertice
 from run import CASES, HERE, ROOT, check, environment, lap_data, measure
 
 HOST = HERE / "host"
@@ -64,6 +65,20 @@ def diagnostics(build, stdin, answer):
 
 
 def timed_run(work, binary, case, label, answer, stdin):
+    if case == "vertice":
+        # Read the complete UTF-8 transcript and validate it outside timing.
+        cmd = [work / "measure", binary] if LINUX_STATS else [binary]
+        with stdin.open("rb") as stream:
+            start = perf_counter_ns()
+            result = subprocess.run(cmd, stdin=stream, capture_output=True, check=True, timeout=150)
+            elapsed = perf_counter_ns() - start
+        rss = None
+        if LINUX_STATS:
+            elapsed, rss = map(int, result.stderr.split())
+        output = result.stdout.decode("utf-8").replace("\r\n", "\n")
+        if vertice.digest(output) != answer or elapsed <= 0 or (rss is not None and rss < 0):
+            raise ValueError(f"Invalid championship output or timing for {label}")
+        return elapsed, rss
     if LINUX_STATS:
         return measure(case, label, [work / "measure", binary], answer, stdin)
     with stdin.open("rb") as stream:
@@ -76,9 +91,13 @@ def timed_run(work, binary, case, label, answer, stdin):
 
 
 def compare(work, compilers, case, answer, samples, build_samples, target="host"):
-    src = HOST / f"{case}.kg" if case in HOST_CASES else HERE / case / "main.kg"
     stdin = work / "input"
-    stdin.write_bytes(lap_data() if case == "laps" else b"")
+    if case == "vertice":
+        src = ROOT / "examples/vertice/main.kg"
+        stdin.write_bytes(vertice.championship())
+    else:
+        src = HOST / f"{case}.kg" if case in HOST_CASES else HERE / case / "main.kg"
+        stdin.write_bytes(lap_data() if case == "laps" else b"")
     builds, rows = {}, {}
     for label, cli in compilers.items():
         check([cli, "test", src, "--target", target])
@@ -116,6 +135,8 @@ def table(data):
     target = data.get("target", "host")
     title = {"native": "Native executable comparison", "host": "C11 backend comparison",
              "rust": "Default Rust backend comparison"}[target]
+    if data["rows"] and data["rows"][0]["workload"] == "vertice":
+        title = "Vértice championship with Rust · 180 seasons and 720 races"
     lines = [f"# {title}", "",
              f"Baseline `{data['baseline']}`",
              "", f"Candidate `{env['revision']}`", "",
@@ -178,6 +199,8 @@ def main():
     parser.add_argument("--skip-tools", action="store_true", help="only compare backends")
     parser.add_argument("--with-rust", action="store_true",
                         help="also compare the default Rust backend on the ten C11 inputs")
+    parser.add_argument("--with-vertice", action="store_true",
+                        help="time the Vértice terminal separately with the default Rust backend")
     parser.add_argument("--samples", type=int, default=20)
     parser.add_argument("--build-samples", type=int, default=6)
     parser.add_argument("--out", type=Path, default=ROOT / "target/host-comparison")
@@ -205,6 +228,8 @@ def main():
         suites = [("host", WORKLOADS, args.out), ("native", NATIVE_CASES, args.out / "native")]
         if args.with_rust:
             suites.append(("rust", WORKLOADS, args.out / "rust"))
+        if args.with_vertice:
+            suites.append(("rust", {"vertice": vertice.TRANSCRIPT}, args.out / "vertice"))
         for target, cases, dest in suites:
             suite = dict(data, target=target, rows=[], linux_stats=LINUX_STATS and target == "host")
             for case, answer in cases.items():

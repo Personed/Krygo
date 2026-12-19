@@ -106,8 +106,8 @@ jobs:
         if: github.event_name == 'pull_request' && runner.os != 'Linux'
         shell: bash
         run: |
-          python -X utf8 benchmarks/compare_host.py --with-rust --baseline target/host-base
-          cat target/host-comparison/{,native/,rust/}summary.md >> "$GITHUB_STEP_SUMMARY"
+          python -X utf8 benchmarks/compare_host.py --with-rust --with-vertice --baseline target/host-base
+          cat target/host-comparison/{,native/,rust/,vertice/}summary.md >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         if: github.event_name == 'pull_request' && runner.os != 'Linux'
         with:
@@ -160,8 +160,8 @@ jobs:
       - name: Compare C11, native and Rust programs and check C11 allocation counts
         if: github.event_name == 'pull_request'
         run: |
-          python benchmarks/compare_host.py --with-rust --baseline target/host-base --out target/benchmarks/c11
-          cat target/benchmarks/c11/{,native/,rust/}summary.md >> "$GITHUB_STEP_SUMMARY"
+          python benchmarks/compare_host.py --with-rust --with-vertice --baseline target/host-base --out target/benchmarks/c11
+          cat target/benchmarks/c11/{,native/,rust/,vertice/}summary.md >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         with:
           name: krygo-benchmarks-linux-x64

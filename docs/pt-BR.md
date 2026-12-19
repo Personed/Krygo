@@ -6,7 +6,7 @@ Baixe a [versão estável mais recente](https://github.com/Personed/Krygo/releas
 
 ## Versão em desenvolvimento comparada à 0.9.1
 
-Com o backend Rust padrão, os dez programas compilaram em menos tempo nos três sistemas. A redução mediana por programa foi de **19,9% no Linux, 15,9% no Windows e 16,3% no macOS**. Atualizar um elemento pode dispensar a cópia da lista inteira. Os maiores ganhos de execução apareceram na telemetria e nas listas. A simulação de corrida levou mais tempo. Veja os [tempos por programa, os resultados de C11 e código nativo e as amostras originais](../benchmarks/results/builds-and-runtime/README.md).
+Na primeira comparação com o backend Rust padrão, os dez programas compilaram em menos tempo nos três sistemas. A redução mediana por programa foi de **19,9% no Linux, 15,9% no Windows e 16,3% no macOS**. Atualizar um elemento pode dispensar a cópia da lista inteira. Os maiores ganhos de execução apareceram na telemetria e nas listas. A simulação de corrida levou mais tempo. Veja os [tempos por programa, os resultados de C11 e código nativo e as amostras originais](../benchmarks/results/builds-and-runtime/README.md). A [PR #10](https://github.com/Personed/Krygo/pull/10) também mede o campeonato do Vértice após reduzir as cópias entre funções.
 
 ## Krygo 0.9.1 · Verificação incremental mais rápida e compilador menor
 
