@@ -270,9 +270,9 @@ def exercise(root):
         assert out.endswith(f"{expected} passed\n") and "live=0 " in stats, (out, stats)
 
     out, stats = run(CLI, "test", ROOT / "tests/host_collections.kg", "--target", "host")
-    assert out.endswith("5 passed\n") and "live=0 " in stats, (out, stats)
+    assert out.endswith("7 passed\n") and "live=0 " in stats, (out, stats)
     mixed_collections(run)
-    for case, expected in [("list", "737130486"), ("map", "81995244")]:
+    for case, expected in [("list", "737130486"), ("map", "81995244"), ("inspect", "368503818")]:
         source = ROOT / "benchmarks/host" / f"{case}.kg"
         out, stats = run(CLI, "run", source, "--target", "host")
         assert out.strip() == expected and "live=0 " in stats, (out, stats)
@@ -310,6 +310,18 @@ def exercise(root):
         'xs = remove(xs, false) assert_eq(len(xs), 1) }')
     run(CLI, "run", "keys.kg", "--target", "host")
 
+    # Only stable keys can be reused. Calls in the fallback and delta
+    # still execute left to right even when the key already exists.
+    (root / "order.kg").write_text("""
+fn trace(n:Int)->Int uses Console {print(n) return n}
+fn main() uses Console {
+    var xs={1:7, 2:9}
+    xs=put(xs, 1, xs[1].unwrap_or(trace(5))+trace(6))
+    xs=put(xs, trace(1), xs[trace(2)].unwrap_or(trace(8))+trace(4))
+    print(xs[1].unwrap_or(0))
+}""")
+    out, _ = run(CLI, "run", "order.kg", "--target", "host")
+    assert out == "5\n6\n1\n2\n8\n4\n13\n", out
     (root / "scalars.kg").write_text(SCALARS, encoding="utf-8")
     scalars, _ = build("scalars.kg", "scalars", "host")
     out, stats = run(scalars, stdin=b"a\x00b\n")

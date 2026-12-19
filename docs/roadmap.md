@@ -2,6 +2,12 @@
 
 Krygo's goal is to keep effects visible as programs grow. For a proposed feature, consider how it reads, how failures are diagnosed and what a recording must contain to replay it. Future milestones are proposals without release dates.
 
+## Implemented in 0.8.0
+
+- [Direct cross-compilation](backends.md#cross-compiling-scalar-programs) produces ELF, PE and Mach-O executables. The local scalar backend runs without an external compiler, assembler or linker on all three release platforms.
+- The direct optimizer inlines small helpers in loops and eliminates final self-calls. C11 programs borrow collections across scalar calls and reuse map lookup positions.
+- [Paired measurements](../benchmarks/README.md#compare-two-c11-builds) cover native output and C11, including collection updates and reads through function calls.
+
 ## Implemented in 0.7.1
 
 - The C11 backend simplifies scalar comparisons, shares string literals and avoids temporary allocations. [Paired measurements](../benchmarks/results/c11/README.md) track runtime, allocation counts and build costs against 0.7.0.
@@ -54,8 +60,8 @@ The previous alpha introduced native executables, typed bindings, effect declara
 
 - Explore a hosted package registry and reconciliation of compatible version requirements.
 - Explore incremental checking, indexed workspaces and reproducible compiler builds.
-- Reduce collection copying and host call overhead. Explore direct PE and Mach-O encoders, then extend replay coverage.
-- Add benchmark workloads for collections and services as backend coverage grows.
+- Extend direct code generation to more managed values and expand replay coverage beyond the Rust runtime.
+- Add benchmark workloads for services as backend coverage grows.
 
 ## Research
 

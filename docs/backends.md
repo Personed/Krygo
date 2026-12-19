@@ -1,21 +1,23 @@
 # Choosing a compiler backend
 
-All targets use the same parser, project loader, type checker and effect checker. The Rust backend remains the default for programs such as the complete Vértice API. The two direct encoders let a prebuilt Krygo compiler generate scalar programs without starting Rust, an assembler or a linker.
+All targets use the same parser, project loader, type checker and effect checker. The Rust backend remains the default for programs such as the complete Vértice API. The direct encoders let a prebuilt Krygo compiler generate scalar programs without starting Rust, an assembler or a linker.
 
 | CLI option | Output | Requirements |
 | --- | --- | --- |
 | `--target rust` | Host executable | `rustc` and a native linker. [HTTPS](server.md#https) also uses Cargo and a C toolchain. |
-| `--target native` | Local executable | Direct ELF when eligible on Linux x86-64, otherwise the host toolchain |
+| `--target native` | Local executable | Direct local scalar encoder when eligible, otherwise the host toolchain |
 | `--target host` | Windows PE (`NAME.exe`), macOS Mach-O (`NAME`) or Linux ELF (`NAME.elf`) | MinGW-w64 GCC on Windows, GCC or Clang on Unix |
 | `--target elf` | Linux x86-64 ELF, default `NAME.elf` | Any compiler host can emit the file. Execution requires Linux x86-64. |
 | `--target wasm` | WebAssembly module, default `NAME.wasm` | Any compiler host can emit the file. `run` and `test` use Node.js. |
+| `--target pe` | Windows x86-64 PE32+, default `NAME.exe` | Build on any host. Run on Windows x86-64. |
+| `--target macho` | macOS ARM64 Mach-O, default `NAME.macho` | Build on any host. Run on Apple silicon with macOS 11 or later. |
 | `--target object` | Relocatable Linux x86-64 object, default `NAME.o` | Build only. Use a C linker to combine it with other objects. |
 
 Build commands require a fresh output path. Run and test use temporary directories. In VS Code, choose `krygo.target` for Run, Test and Build. The editor's live diagnostics use the target-independent `check` command.
 
 ## Native applications
 
-`native` chooses a generator after checking the whole project. On Linux x86-64 it tries direct ELF first for programs without file grants. Only a scalar subset limitation (`E101`) triggers host generation. An explicit `--link` keeps the Linux object and linker path. On Windows and macOS, `native` selects `host`. To continue emitting Linux ELF from another OS as in 0.6, use `--target elf`.
+`native` chooses a generator after checking the whole project. Without file grants it tries direct ELF on Linux x86-64, PE on Windows x86-64 or Mach-O on macOS ARM64. Only a backend limitation (`E101`) triggers a retry using C11. Other architectures and builds with file grants start with C11. An explicit `--link` keeps the Linux object and linker path. Use `--target host` for a C11 build on any release platform.
 
 `host` lowers checked Krygo to a single temporary C11 translation unit. It invokes `gcc` on Windows or `cc` on Unix. Set `CC` to a trusted GCC or Clang driver path without shell arguments. Build uses `-O2` and run/test use `-O1`. The driver receives `-pipe` to pass intermediate assembly through a pipe where supported. The emitter includes text helpers only when required and selects floating-point support separately. Scalar-only applications can omit the final heap traversal. For optimized executables, the linker strips symbols on Linux and Windows (`-s`) and local symbols on macOS (`-Wl,-x`). Run and test retain the usual linker defaults. Generate each binary on its target system. Only the building machine needs the compiler toolchain. A local executable still depends on the target's system libraries.
 
@@ -46,6 +48,8 @@ The marker treats strings as leaves. During a sweep with active frames the colle
 
 Set `KRYGO_GC_STATS=1` for a separate line with `reused` (block reuse count), `reserved_peak` (peak active and cached bytes combined) and `cached` (bytes still cached at exit). The two diagnostics can be enabled together. Neither includes the static free-list heads or allocator metadata.
 
+In a C11 call, the caller keeps arguments alive until the return. When the result is scalar, the callee can read a collection without forcing the next update to copy it. Publishing a snapshot inside the callee still disables in-place edits. Map literals reserve their entry space once. A statement such as `m = put(m, k, m[k].unwrap_or(0) + points)` can use a single lookup when both keys are the same variable or literal. Fallback and right-hand expressions still run in order.
+
 C functions pass concrete `Int`, `Float` and `Bool` parameters and results as native values. Generic parameters stay tagged. A new binding takes ownership of the slot holding its initializer. When short-lived values expire, the collector only needs the tags of references cleared. Integer and boolean output bypasses the managed heap. On Windows, only programs with file operations include the Win32 file headers. On Linux and macOS, the single-threaded host runtime reads buffered input with `getc_unlocked`.
 
 If both branches adjust the same integer variable by a constant, the emitter selects one offset and checks the addition once. On x86-64, a variable remainder can use 32-bit unsigned division when both operands fit. The runtime checks for zero and signed overflow first. Negative and larger operands keep the signed 64-bit path.
@@ -73,17 +77,29 @@ krygo run examples/fibonacci.kg --target native
 
 The [season example](../examples/native/main.kg) imports [a scoring library](../examples/native/cup.kg) and prints `Vértice · 68 points`. Run the same source with `krygo run examples/native/main.kg --target wasm` on Windows, macOS or Linux.
 
+## Cross-compiling scalar programs
+
+```sh
+krygo build examples/native/main.kg --target elf -o season.elf
+krygo build examples/native/main.kg --target pe -o season.exe
+krygo build examples/native/main.kg --target macho -o season.macho
+```
+
+Build works across platforms. `run` and `test` require a compatible host. Use `chmod +x season.macho` if the transfer to macOS lost the executable bit. These explicit targets reject unsupported programs instead of invoking a local C compiler.
+
+The PE writer emits a console image with separate executable code and writable imports. A Win64 bridge calls `GetStdHandle`, `WriteFile` and `ExitProcess` in kernel32. The arm64 encoder emits position-independent code, an import table for libSystem and a deterministic ad hoc signature covering every 4 KiB code page. This signature carries no developer identity or notarization. The encoder limits combined code and literal data to less than 128 MiB and stack frames to 16 MiB. Both encoders retry partial writes.
+
 ## Direct language subset
 
-- `Int` is signed 64-bit. Both encoders check overflow in addition, subtraction, multiplication, division, remainder and negation. Division truncates toward zero. Division by zero, `MIN / -1` and `MIN % -1` trap.
-- `Bool` supports comparisons, `!`, short-circuit `&&` and `||`, and boolean `match`. Functions can return `Int`, `Bool` or `Unit`. Direct x86-64 calls have up to six parameters.
+- `Int` is signed 64-bit. All direct encoders check overflow in addition, subtraction, multiplication, division, remainder and negation. Division truncates toward zero. Division by zero, `MIN / -1` and `MIN % -1` trap.
+- `Bool` supports comparisons, `!`, short-circuit `&&` and `||`, and boolean `match`. Functions can return `Int`, `Bool` or `Unit`. Direct x86-64 and ARM64 calls have up to six parameters.
 - Local `let` and `var` bindings, reassignment, lexical shadowing, recursion, `if`, `while`, half-open integer ranges, module imports and tests are available.
 - Console output supports integers, booleans, literal text, immutable literal bindings and interpolation of these values. Typed `assert` and scalar `assert_eq` work in tests and programs.
 - Use `host` or `rust` for floats, general string operations, records, collections, generics, input and files. Use `rust` for networking, threads, clocks, TLS and record/replay. All function definitions in imported modules must fit the selected backend. Unsupported constructs produce `E101`. `check` alone only validates language rules.
 
-The scalar optimizer propagates constants and merges agreement across branches. It preserves checked arithmetic traps and discards variable assumptions at loop boundaries. The x86-64 encoder ranks slots by read frequency, weighting loops more heavily. It assigns up to five slots to callee-saved registers and restores the incoming registers on every return.
+The scalar optimizer propagates constants and merges agreement across branches. It preserves checked arithmetic traps and discards variable assumptions at loop boundaries. It inlines small straight-line scalar helpers in loop tests and bodies, with a budget of 128 extra slots per caller. A final call to the same function immediately followed by returning its result becomes a loop. Argument snapshots preserve evaluation order and parameter swaps. Other recursive calls still use the stack. The machine encoders rank slots by read frequency, weighting loops more heavily. Functions without calls use available volatile registers first. Up to five more slots on x86-64 and ten on ARM64 use callee-saved registers. ARM64 arithmetic operates directly on these registers. Compact branches reach a shared trap at the end of the function, with longer branches for functions at least 1 MiB in size.
 
-The direct native runtime writes to standard output with Linux system calls and reports arithmetic and assertion failures to standard error before exiting with status 1. Wasm failures trap. A direct executable has no runtime flag parser.
+The native encoders write to standard output through Linux system calls, Windows kernel32 or macOS libSystem. Each reports arithmetic and assertion failures to standard error before exiting with status 1. Wasm failures trap. A direct executable has no runtime flag parser.
 
 ## WebAssembly
 
@@ -147,7 +163,7 @@ krygo build examples/native/main.kg --target native --incremental .krygo/code -o
 krygo build examples/native/main.kg --target native --incremental .krygo/code -o second
 ```
 
-On the direct ELF path the second build reports reused and compiled functions on stderr. Try editing the point values in `cup.kg` before building to a third filename. The compiler validates the complete module graph on every invocation, reuses unchanged function bodies and rebuilds the final layout, data, relocations and exports. Changed indices or data offsets can require additional recompilation. A cache entry is checked against the complete lowered function key. Truncated or damaged entries are rebuilt.
+On the direct ELF, PE and Mach-O paths the second build reports reused and compiled functions on stderr. Try editing the point values in `cup.kg` before building to a third filename. The compiler validates the complete module graph on every invocation, reuses unchanged function bodies and rebuilds the final layout, data, relocations and exports. An inlined helper change also invalidates callers that contain its old instructions. Changed indices or data offsets can require additional recompilation. A cache entry is checked against the complete lowered function key. Truncated or damaged entries are rebuilt.
 
 The host path caches one linked image per translation unit. The cache key includes the complete generated C source, driver name, version output and optimization flags. Use a fresh directory after changing the system SDK, linker or toolchain environment.
 

@@ -1,0 +1,22 @@
+// A small checked helper on each step of a long scoring loop.
+fn award(total: Int, round: Int, bonus: Int) -> Int {
+    return total + round * 3 + bonus
+}
+
+fn season(rounds: Int) -> Int {
+    var points = 0
+    for i in 0..rounds {
+        points = award(points, i, 5)
+    }
+    return points
+}
+
+fn main() uses Console {
+    print(season(6000000))
+}
+
+test "cumulative scoring" {
+    assert_eq(season(0), 0)
+    assert_eq(season(3), 24)
+    assert_eq(award(-5, 6, 2), 15)
+}

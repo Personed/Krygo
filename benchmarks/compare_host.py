@@ -16,9 +16,11 @@ from run import CASES, HERE, ROOT, check, environment, lap_data, measure
 HOST = HERE / "host"
 HOST_CASES = {
     "utf8": "1275000", "list": "737130486", "map": "81995244",
-    "strings": "6799862", "gc": "62040586285",
+    "strings": "6799862", "gc": "62040586285", "inspect": "368503818",
 }
 WORKLOADS = {**CASES, **HOST_CASES}
+NATIVE_CASES = {name: CASES[name] for name in ("race", "fib", "primes")}
+NATIVE_CASES["calls"] = "54000021000000"
 EXT = ".exe" if os.name == "nt" else ""
 CC = os.environ.get("CC", "gcc" if EXT else "cc")
 LINUX_STATS = platform.system() == "Linux" and platform.machine() == "x86_64"
@@ -72,14 +74,14 @@ def timed_run(work, binary, case, label, answer, stdin):
     return elapsed, None
 
 
-def compare(work, compilers, case, answer, samples, build_samples):
+def compare(work, compilers, case, answer, samples, build_samples, target="host"):
     src = HOST / f"{case}.kg" if case in HOST_CASES else HERE / case / "main.kg"
     stdin = work / "input"
     stdin.write_bytes(lap_data() if case == "laps" else b"")
     builds, rows = {}, {}
     for label, cli in compilers.items():
-        check([cli, "test", src, "--target", "host"])
-        builds[label] = [cli, "build", src, "--target", "host", "-o", work / f"{case}-{label}{EXT}"]
+        check([cli, "test", src, "--target", target])
+        builds[label] = [cli, "build", src, "--target", target, "-o", work / f"{case}-{label}{EXT}"]
         rows[label] = dict(build_ns=[], run_ns=[], peak_kib=[])
     # Discard the first pass in each phase. Balance who starts each measured pair.
     order = list(compilers)
@@ -103,20 +105,22 @@ def compare(work, compilers, case, answer, samples, build_samples):
         order.reverse()
     for label, cmd in builds.items():
         rows[label]["bytes"] = cmd[-1].stat().st_size
-        if LINUX_STATS:
+        if LINUX_STATS and target == "host":
             rows[label].update(diagnostics(cmd, stdin, answer))
     return dict(workload=case, expected=answer, **rows)
 
 
 def table(data):
     env = data["environment"]
-    lines = ["# C11 backend comparison", "",
+    target = data.get("target", "host")
+    title = "Native executable comparison" if target == "native" else "C11 backend comparison"
+    lines = [f"# {title}", "",
              f"Baseline `{data['baseline']}`",
              "", f"Candidate `{env['revision']}`", "",
              f"{env['cpu']} · {env['system']} {env['kernel']} · {env['cpus']} available CPU(s) · {env['utc']}",
              "", f"{data['cc']} · {data['rustc']} · {data['python']}", "",
              f"Median of {data['samples']} fresh processes per compiler. "
-             "Each row uses the same source and input with `--target host`. "
+             f"Each row uses the same source and input with `--target {target}`. "
              f"Build times are medians of {data['build_samples']} fresh outputs. Lower times are better.", "",
              "MAD is the median absolute deviation of process times. "
              "Percentages show the change from the baseline. Negative values mean a reduction.", "",
@@ -154,6 +158,9 @@ def table(data):
                 start = a.get("reserved_peak", a["peak_bytes"])
                 lines.append(f"| {row['workload']} | {start:,} → {b['reserved_peak']:,} | "
                              f"{b['reused']:,} | {b['cached']:,} |")
+    elif target == "native":
+        lines.extend(["", "Native uses the local executable backend selected by each compiler. "
+                      "Timing includes process creation. RSS samples are collected on Linux x86-64."])
     else:
         lines.extend(["", "Wall time includes process creation and output capture. "
                       "Allocation and RSS diagnostics are available on Linux x86-64."])
@@ -175,8 +182,8 @@ def main():
     os.environ.pop("KRYGO_GC_STATS", None)
     before, baseline = compiler(args.baseline.resolve())
     after, revision = compiler(ROOT)
-    data = dict(environment=environment(), baseline=baseline, samples=args.samples, rows=[],
-                build_samples=args.build_samples, linux_stats=LINUX_STATS,
+    data = dict(environment=environment(), baseline=baseline, samples=args.samples,
+                build_samples=args.build_samples,
                 compiler_bytes={"before": before.stat().st_size, "after": after.stat().st_size},
                 cc=check([CC, "--version"]).stdout.splitlines()[0],
                 rustc=check(["rustc", "-V"]).stdout.strip(),
@@ -187,15 +194,18 @@ def main():
         work = Path(temp)
         if LINUX_STATS:
             check(["cc", "-O2", "-Wall", "-Werror", HERE / "measure.c", "-o", work / "measure"])
-        for case, answer in WORKLOADS.items():
-            print(f"Checking {case}", flush=True)
-            data["rows"].append(compare(work, dict(before=before, after=after),
-                                        case, answer, args.samples, args.build_samples))
-    args.out.mkdir(parents=True, exist_ok=True)
-    report = table(data)
-    print(report)
-    (args.out / "summary.md").write_text(report, encoding="utf-8")
-    (args.out / "samples.json").write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+        for target, cases, dest in [("host", WORKLOADS, args.out),
+                                    ("native", NATIVE_CASES, args.out / "native")]:
+            suite = dict(data, target=target, rows=[], linux_stats=LINUX_STATS and target == "host")
+            for case, answer in cases.items():
+                print(f"Checking {target} {case}", flush=True)
+                suite["rows"].append(compare(work, dict(before=before, after=after),
+                                             case, answer, args.samples, args.build_samples, target))
+            dest.mkdir(parents=True, exist_ok=True)
+            report = table(suite)
+            print(report)
+            (dest / "summary.md").write_text(report, encoding="utf-8")
+            (dest / "samples.json").write_text(json.dumps(suite, indent=2) + "\n", encoding="utf-8")
 
 
 if __name__ == "__main__":

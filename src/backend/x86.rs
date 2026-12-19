@@ -2,12 +2,8 @@
 //! function. Their original frame slots store the incoming register values.
 //! Other slots stay in memory. All call sites remain 16-byte aligned.
 use super::*;
+mod windows;
 
-const WRITE: u32 = u32::MAX;
-const NUMBER: u32 = WRITE - 1;
-const DATA: u32 = WRITE - 2;
-const ARITH: u32 = WRITE - 3;
-const ASSERT: u32 = WRITE - 4;
 const ARGS: [u8; 6] = [7, 6, 2, 1, 8, 9]; // rdi, rsi, rdx, rcx, r8, r9
 
 #[derive(Default)]
@@ -50,8 +46,20 @@ impl Code {
         let mut hot: Vec<_> = (0..f.slots).filter(|&s| reads[s] > 1).collect();
         hot.sort_by_key(|&s| std::cmp::Reverse(reads[s]));
         self.registers.resize(f.slots, None);
+        let mut hot = hot.into_iter();
+        if !opt::calls(&f.body) {
+            // RAX, RCX and RDX are arithmetic scratch. Do not clobber
+            // incoming arguments while assigning the parameter slots.
+            for reg in [10, 11, 7, 6, 8, 9] {
+                if ARGS[..f.params].contains(&reg) {
+                    continue;
+                }
+                let Some(s) = hot.next() else { break };
+                self.registers[s] = Some(reg);
+            }
+        }
         // RBX, R12-R15 survive calls to both Krygo and external C functions.
-        for (slot, reg) in hot.into_iter().zip([3, 12, 13, 14, 15]) {
+        for (slot, reg) in hot.zip([3, 12, 13, 14, 15]) {
             self.registers[slot] = Some(reg);
             self.saved.push((slot, reg));
             self.frame(reg, slot, 0x89);
@@ -223,8 +231,19 @@ impl Code {
     }
     fn function(f: &Func) -> Self {
         let mut code = Self::default();
-        code.emit(&[0x55, 0x48, 0x89, 0xe5, 0x48, 0x81, 0xec]); // rbp frame
-        code.word((f.slots.div_ceil(2) * 16) as i32);
+        code.emit(&[0x55, 0x48, 0x89, 0xe5]); // rbp frame
+        let mut size = f.slots.div_ceil(2) * 16;
+        // Probe each intervening guard page on large stack frames.
+        while size >= 4096 {
+            code.emit(&[0x48, 0x81, 0xec]);
+            code.word(4096);
+            code.emit(&[0xc6, 0x04, 0x24, 0]);
+            size -= 4096;
+        }
+        if size != 0 {
+            code.emit(&[0x48, 0x81, 0xec]);
+            code.word(size as i32);
+        }
         code.allocate(f);
         for (slot, reg) in ARGS.into_iter().take(f.params).enumerate() {
             code.mem(reg, slot, 0x89);
@@ -236,43 +255,11 @@ impl Code {
         code
     }
 
-    // Cache unresolved function bodies, never absolute addresses. Relink on
-    // every build, including when a changed callee has moved other symbols.
-    fn pack(&self) -> Vec<u8> {
-        let mut out = (self.refs.len() as u32).to_le_bytes().to_vec();
-        for &(offset, id) in &self.refs {
-            out.extend((offset as u32).to_le_bytes());
-            out.extend(id.to_le_bytes());
-        }
-        out.extend(&self.b);
-        out
-    }
-    fn unpack(data: &[u8], count: usize) -> Option<Self> {
-        let mut words = data
-            .chunks_exact(4)
-            .map(|n| u32::from_le_bytes(n.try_into().unwrap()));
-        let len = words.next()? as usize;
-        let body = data.get(4 + len.checked_mul(8)?..)?;
-        let mut refs = vec![];
-        for _ in 0..len {
-            let offset = words.next()? as usize;
-            let id = words.next()?;
-            if offset + 4 > body.len() || (id as usize >= count && id < ASSERT) {
-                return None;
-            }
-            refs.push((offset, id));
-        }
-        Some(Self {
-            b: body.to_vec(),
-            refs,
-            ..Self::default()
-        })
-    }
-    fn append(&mut self, part: Self) {
+    fn append(&mut self, part: Fragment) {
         let base = self.b.len();
         self.refs
             .extend(part.refs.into_iter().map(|(at, id)| (base + at, id)));
-        self.emit(&part.b);
+        self.emit(&part.bytes);
     }
     fn exit(&mut self, status: u8) {
         self.emit(&[0xbf, status, 0, 0, 0, 0xb8, 60, 0, 0, 0, 0x0f, 0x05]); // exit(status)
@@ -331,6 +318,8 @@ pub(super) fn encode(unit: &Unit, backend: Backend, cache: &mut dyn CodeCache) -
     if backend == Backend::Native {
         code.reference(&[0xe8], unit.entry.unwrap() as u32);
         code.exit(0);
+    } else if backend == Backend::Pe {
+        windows::entry(&mut code, unit.entry.unwrap() as u32);
     }
     let mut layout = vec![];
     for f in &unit.functions {
@@ -338,20 +327,18 @@ pub(super) fn encode(unit: &Unit, backend: Backend, cache: &mut dyn CodeCache) -
             layout.push((0, 0));
             continue;
         }
-        let key = cache.enabled().then(|| format!("sysv2:{f:?}"));
-        let part = key
-            .as_ref()
-            .and_then(|k| cache.read(k.as_bytes()))
-            .and_then(|bytes| Code::unpack(&bytes, unit.functions.len()))
-            .unwrap_or_else(|| {
-                let part = Code::function(f);
-                if let Some(key) = key {
-                    cache.write(key.as_bytes(), &part.pack());
-                }
-                part
-            });
-        layout.push((code.b.len(), part.b.len()));
+        let part = fragment("sysv4", f, unit.functions.len(), cache, || {
+            let c = Code::function(f);
+            Fragment {
+                bytes: c.b,
+                refs: c.refs,
+            }
+        });
+        layout.push((code.b.len(), part.bytes.len()));
         code.append(part);
+    }
+    if backend == Backend::Pe {
+        return windows::link(code, unit, &layout);
     }
     let needed = |id| code.refs.iter().any(|&(_, dest)| dest == id);
     let needs_assert = needed(ASSERT);

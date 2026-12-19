@@ -1,8 +1,138 @@
-//! Conservative scalar optimizations shared by ELF, objects and Wasm.
+//! Conservative scalar optimizations shared by all direct encoders.
 //! A failed checked operation is observable even if nobody uses its value.
 use super::{Block, Func, Slot, Step};
 
-pub(super) fn optimize(f: &mut Func) {
+// Only inline short, straight-line helpers on loop edges. Keep the single
+// evaluation of all arguments in the caller, including unused arguments.
+// A bounded snapshot of eligible callees prevents recursive expansion.
+struct Helper {
+    params: usize,
+    locals: usize,
+    body: Block,
+    result: Slot,
+}
+impl Helper {
+    fn candidate(f: &Func) -> Option<Self> {
+        let (Step::Return(Some(result)), body) = f.body.split_last()? else {
+            return None;
+        };
+        if f.foreign
+            || body.len() > 8
+            || f.slots > 16
+            || !body.iter().all(|step| match step {
+                Step::Calc(d, _, _, _) | Step::Const(d, _) | Step::Copy(d, _) => *d >= f.params,
+                _ => false,
+            })
+        {
+            return None;
+        }
+        Some(Self {
+            params: f.params,
+            locals: f.slots - f.params,
+            body: body.to_vec(),
+            result: *result,
+        })
+    }
+    fn expand(&self, slots: &mut usize, args: &[Slot], dst: Slot, out: &mut Block) {
+        let base = *slots;
+        *slots += self.locals;
+        let map = |s: Slot| {
+            if s < self.params {
+                args[s]
+            } else {
+                base + s - self.params
+            }
+        };
+        for step in &self.body {
+            out.push(match *step {
+                Step::Const(d, n) => Step::Const(map(d), n),
+                Step::Copy(d, s) => Step::Copy(map(d), map(s)),
+                Step::Calc(d, ref op, a, b) => Step::Calc(map(d), op.clone(), map(a), map(b)),
+                _ => unreachable!(),
+            });
+        }
+        // Write to the caller only after every read of its arguments.
+        let value = map(self.result);
+        match out.last_mut() {
+            Some(Step::Calc(d, ..) | Step::Copy(d, _) | Step::Const(d, _))
+                if value >= base && *d == value =>
+            {
+                *d = dst
+            }
+            _ if dst != value => out.push(Step::Copy(dst, value)),
+            _ => {}
+        }
+    }
+}
+fn inline(
+    body: &mut Block,
+    hot: bool,
+    helpers: &[Option<Helper>],
+    slots: &mut usize,
+    limit: usize,
+) {
+    let mut out = Vec::with_capacity(body.len());
+    for mut step in std::mem::take(body) {
+        match &mut step {
+            Step::If(_, a, b) => {
+                inline(a, hot, helpers, slots, limit);
+                inline(b, hot, helpers, slots, limit);
+            }
+            Step::Loop(a, _, b) => {
+                inline(a, true, helpers, slots, limit);
+                inline(b, true, helpers, slots, limit);
+            }
+            Step::Call(Some(dst), id, args) if hot => {
+                if let Some(h) = &helpers[*id] {
+                    if *slots + h.locals <= limit {
+                        h.expand(slots, args, *dst, &mut out);
+                        continue;
+                    }
+                }
+            }
+            _ => {}
+        }
+        out.push(step);
+    }
+    *body = out;
+}
+
+// A final self-call followed immediately by returning its result can jump
+// to the beginning of the body. Snapshot arguments before any parameter is
+// overwritten, including permutations such as f(n-1, b, a).
+fn tail_loop(id: usize, f: &mut Func) {
+    let [.., Step::Call(dst, callee, args), Step::Return(ret)] = f.body.as_slice() else {
+        return;
+    };
+    if id != *callee || dst != ret || args.len() > 16 {
+        return;
+    }
+    let args = args.clone();
+    let mut repeat = std::mem::take(&mut f.body);
+    repeat.truncate(repeat.len() - 2);
+    let start = f.slots;
+    for (i, &src) in args.iter().enumerate() {
+        repeat.push(Step::Copy(start + i, src));
+    }
+    for i in 0..args.len() {
+        repeat.push(Step::Copy(i, start + i));
+    }
+    let check = start + args.len();
+    f.slots = check + 1;
+    f.body
+        .push(Step::Loop(vec![Step::Const(check, 1)], check, repeat));
+}
+
+pub(super) fn optimize_calls(functions: &mut [Func]) {
+    let helpers: Vec<_> = functions.iter().map(Helper::candidate).collect();
+    for (id, f) in functions.iter_mut().enumerate() {
+        tail_loop(id, f);
+        let limit = f.slots + 128;
+        inline(&mut f.body, false, &helpers, &mut f.slots, limit);
+        optimize(f);
+    }
+}
+fn optimize(f: &mut Func) {
     let mut known = vec![None; f.slots];
     f.body = fold(std::mem::take(&mut f.body), &mut known);
     let mut reads = vec![0; f.slots];
@@ -92,6 +222,16 @@ fn prune(body: &mut Block, reads: &[u64]) {
         }
         _ => true,
     });
+}
+
+// Leaf functions can keep hot slots in volatile registers. Output helpers
+// are calls too. A failed check or arithmetic trap never returns.
+pub(super) fn calls(body: &Block) -> bool {
+    body.iter().any(|op| match op {
+        Step::Call(..) | Step::Text(..) | Step::Number(..) => true,
+        Step::If(_, a, b) | Step::Loop(a, _, b) => calls(a) || calls(b),
+        _ => false,
+    })
 }
 
 // Frequency estimate for register placement. Weights saturate for deep loops.

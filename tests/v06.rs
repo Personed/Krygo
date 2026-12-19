@@ -49,7 +49,7 @@ fn foreign_boundaries_are_explicit_and_propagate() {
     }
     let test = format!("{foreign} test \"pure\"{{assert_eq(bonus(12),12)}}");
     assert_eq!(compile(&test, Target::Tests).unwrap_err().code, "E040");
-    for target in [Backend::Native, Backend::Wasm] {
+    for target in [Backend::Native, Backend::Pe, Backend::MachO, Backend::Wasm] {
         assert_eq!(build(&unit, target).unwrap_err().code, "E100");
     }
     assert!(build(&unit, Backend::Object).is_ok());
@@ -58,10 +58,18 @@ fn foreign_boundaries_are_explicit_and_propagate() {
 #[test]
 fn direct_formats_and_subset_diagnostics_are_stable() {
     let src = include_str!("../examples/fibonacci.kg");
-    for backend in [Backend::Wasm, Backend::Native, Backend::Object] {
+    for backend in [
+        Backend::Wasm,
+        Backend::Native,
+        Backend::Pe,
+        Backend::MachO,
+        Backend::Object,
+    ] {
         let first = build(src, backend).unwrap();
         assert_eq!(first, build(src, backend).unwrap());
         match backend {
+            Backend::Pe => assert_eq!(&first[..2], b"MZ"),
+            Backend::MachO => assert_eq!(&first[..4], b"\xcf\xfa\xed\xfe"),
             Backend::Wasm => assert_eq!(&first[..8], b"\0asm\x01\0\0\0"),
             Backend::Native | Backend::Object => {
                 assert_eq!(&first[..4], b"\x7fELF");

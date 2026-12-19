@@ -2,7 +2,32 @@
 
 A Krygo compila arquivos `.kg` para executáveis nativos e WebAssembly. O compilador verifica tipos e efeitos antes de gerar código. Para construir o próprio compilador a partir dos fontes, use Rust 1.80 ou superior, Cargo e um linker.
 
-Baixe o [Krygo 0.7.1](https://github.com/Personed/Krygo/releases/tag/v0.7.1) para **Linux x86-64**, **Windows x86-64** ou **macOS ARM64**. Confira o ZIP com o `SHA256SUMS` da release, extraia o pacote e siga o `INSTALL.txt`. O `SHA256SUMS` dentro do ZIP permite conferir o executável. O destino padrão usa `rustc` e o linker para compilar programas.
+Baixe a [versão estável mais recente](https://github.com/Personed/Krygo/releases/latest) para **Linux x86-64**, **Windows x86-64** ou **macOS ARM64**. Confira o ZIP com o `SHA256SUMS` da release, extraia o pacote e siga o `INSTALL.txt`. O `SHA256SUMS` dentro do ZIP permite conferir o executável. O destino padrão usa `rustc` e o linker para compilar programas.
+
+## Novidades da versão 0.8.0
+
+O compilador pronto gera executáveis escalares para Linux, Windows e macOS sem chamar `rustc`, um compilador C, um montador ou um linker. Para experimentar uma versão ainda em desenvolvimento, compile o código da branch correspondente. O Cargo usa `sha2` para a assinatura local do Mach-O.
+
+```sh
+krygo build examples/native/main.kg --target elf
+krygo build examples/native/main.kg --target pe
+krygo build examples/native/main.kg --target macho
+krygo run examples/native/main.kg --target native
+```
+
+| Destino | Arquivo | Sistema de execução |
+| --- | --- | --- |
+| `elf` | `main.elf` | Linux x86-64 |
+| `pe` | `main.exe` | Windows x86-64 |
+| `macho` | `main.macho` | macOS 11 ou posterior em Apple silicon |
+
+Os três comandos de compilação funcionam em qualquer uma dessas plataformas. Execute cada arquivo em um sistema compatível. O Mach-O recebe uma assinatura ad hoc local, sem identidade de desenvolvedor ou notarização da Apple.
+
+Com `native`, o Krygo escolhe o formato local para inteiros, booleanos, laços, funções e saída de texto literal ou interpolado. Para recursos como mapas, listas e arquivos, o compilador seleciona C11. Para forçar esse caminho, use `host`. O destino padrão continua sendo `rust`.
+
+O otimizador substitui chamadas pequenas dentro de laços e transforma uma chamada à própria função imediatamente antes do retorno em um laço. No C11, uma função que lê uma lista e devolve um inteiro pode evitar a cópia da lista na atualização seguinte. Atualizações de pontuação com a mesma chave reaproveitam a posição no mapa. Os [benchmarks da versão 0.8](../benchmarks/results/v0.8/README.md) medem esses casos separadamente.
+
+Nos quatro programas escalares, a média geométrica dos tempos medianos de compilação caiu **94,1% no Windows** e **94,4% no macOS**. O tempo de execução aumentou **24,7%** e **49,3%**, respectivamente, em relação aos executáveis anteriores em C11. No Linux do GitHub Actions, o programa com seis milhões de chamadas passou de 16,732 para 7,957 ms. Na leitura de listas pelo C11, as chamadas ao alocador caíram de 4.097 para 44. Os [dados e o procedimento de reprodução](../benchmarks/results/v0.8/README.md#reproduce-and-verify) incluem as duas rodadas.
 
 ## Novidades da versão 0.7.1
 
@@ -20,7 +45,7 @@ krygo run examples/data.kg --target host
 
 O destino `host` sempre usa a ferramenta C. Ele aceita strings UTF-8, floats, arrays, listas, mapas ordenados, estruturas, genéricos, enums, JSON e arquivos com permissões explícitas. O coletor da Krygo percorre os valores vivos e libera blocos sem referências. Defina `KRYGO_MEMORY_STATS=1` para conferir a memória gerenciada e o número de coletas. Com `KRYGO_GC_STATS=1`, também é possível ver quantos blocos foram reutilizados, o pico de memória com o cache e os bytes que ficaram em cache ao encerrar.
 
-No Linux x86-64, `native` ainda gera ELF diretamente para programas escalares. Para gerar esse mesmo formato a partir de outro sistema, use `--target elf`. O compilador simplifica constantes e desvios, preserva erros de aritmética e usa registradores para os valores mais lidos. Rede, relógio, tarefas, TLS, gravação e replay continuam no destino padrão `rust`.
+O compilador simplifica constantes e desvios, preserva erros de aritmética e usa registradores para os valores mais lidos. Rede, relógio, tarefas, TLS, gravação e replay continuam no destino padrão `rust`.
 
 ### Testar no Windows, Linux ou macOS
 
@@ -32,7 +57,7 @@ node examples/native/host.mjs cup.wasm
 krygo test examples/native/main.kg --target wasm
 ```
 
-O primeiro resultado é `68`. A função pública `cup_total` recebe três colocações e devolve os pontos do campeonato. Você também pode importar esse módulo em um navegador. No VS Code, a configuração `krygo.target` permite escolher `rust`, `wasm`, `elf`, `host` ou `native`.
+O primeiro resultado é `68`. A função pública `cup_total` recebe três colocações e devolve os pontos do campeonato. Você também pode importar esse módulo em um navegador. No VS Code, a configuração `krygo.target` permite escolher `rust`, `wasm`, `elf`, `pe`, `macho`, `host` ou `native`.
 
 ### Gerar código de máquina no Linux x86-64
 
@@ -95,9 +120,10 @@ Para comparar com essa base, use `git worktree add --detach ../krygo-base 4ce614
 
 Veja os [tempos de compilação, tamanhos e tempos de execução](../benchmarks/results/c11-builds/README.md) no Linux, Windows e macOS. A comparação com a [versão 0.7.0](../benchmarks/results/c11/README.md) continua disponível.
 
-Use a mesma máquina para as duas versões. O script atual compila nove programas com `--target host`, alterna a ordem das versões e verifica a saída de cada execução. Use GCC no Linux, Clang no macOS ou GCC do MinGW-w64 no Windows. No Windows, substitua `python3` por `python` se necessário.
+Use a mesma máquina para as duas versões. O script atual compila dez programas com `--target host` e quatro com `--target native`, alterna a ordem das versões e verifica a saída de cada execução. Use GCC no Linux, Clang no macOS ou GCC do MinGW-w64 no Windows. No Windows, substitua `python3` por `python` se necessário.
 
 ```sh
+cargo fetch --locked
 git worktree add --detach ../krygo-071 v0.7.1
 python3 -X utf8 benchmarks/compare_host.py --baseline ../krygo-071 --build-samples 12 --samples 60
 ```
@@ -128,7 +154,7 @@ A reprodução usa os dados gravados e dispensa acesso aos arquivos originais. A
 - **Concorrência** — `task::spawn` inicia um cálculo puro, `task::join` espera o resultado e `task::map` distribui uma lista entre threads, preservando a ordem. A quantidade de tarefas simultâneas é limitada.
 - **Pacotes Git** — Instale uma biblioteca pública por HTTPS e mantenha o `krygo.lock` no repositório. O compilador confere o cache local e funciona sem rede depois da instalação.
 - **Formatação** — `krygo fmt` formata o projeto e `krygo fmt --check` apenas lista arquivos fora do padrão. O formatador reconhece os comentários e a sintaxe da linguagem.
-- **VS Code** — Baixe a [extensão do Krygo](https://github.com/Personed/Krygo/releases/download/v0.7.1/krygo-0.7.1.vsix) e escolha **Instalar do VSIX**. A extensão usa o compilador local e mostra erros durante a edição. Se precisar, configure `krygo.compilerPath`.
+- **VS Code** — Baixe a [extensão do Krygo](https://github.com/Personed/Krygo/releases) e escolha **Instalar do VSIX**. A extensão usa o compilador local e mostra erros durante a edição. Se precisar, configure `krygo.compilerPath`.
 - **Servidor HTTP** — `http::serve` recebe uma função em Krygo. A permissão `Listen` controla a abertura da porta. A [API do Vértice](../examples/vertice/README.md) registra corridas e recupera perfis sem abrir o jogo no navegador.
 
 ```sh
@@ -212,6 +238,7 @@ krygo test examples/vertice/main.kg
 Na pasta do projeto, execute os comandos abaixo.
 
 ```sh
+cargo fetch --locked
 cargo install --path . --locked --offline
 krygo run examples/podium.kg
 krygo test examples/podium.kg

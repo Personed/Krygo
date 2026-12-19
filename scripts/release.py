@@ -76,7 +76,8 @@ def release_notes(version):
 
 Choose the Linux x86-64, Windows x86-64 or macOS ARM64 ZIP. Verify your download with
 `SHA256SUMS`, extract the archive and follow `INSTALL.txt`. Run `krygo --version` to
-check the installation. For C11, install GCC or Clang on Linux or macOS, or MinGW-w64
+check the installation. Scalar programs can use `--target native` with the compiler alone.
+For C11, install GCC or Clang on Linux or macOS, or MinGW-w64
 GCC on Windows. The default backend needs stable Rust and a linker.
 
 Install the VS Code extension with `code --install-extension krygo-{version}.vsix`.

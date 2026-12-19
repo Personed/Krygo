@@ -1,5 +1,7 @@
 """Cross-check the direct encoders with Rust, Node and the system C compiler."""
+import hashlib
 import os
+import struct
 from pathlib import Path
 import platform
 import subprocess
@@ -7,7 +9,8 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 CLI = ROOT / "target/release" / ("krygo.exe" if os.name == "nt" else "krygo")
-NATIVE = platform.system() == "Linux" and platform.machine() == "x86_64"
+LOCAL = {("Linux", "x86_64"): "elf", ("Windows", "amd64"): "pe",
+         ("Darwin", "arm64"): "macho"}.get((platform.system(), platform.machine().lower()))
 SAMPLES = ROOT / "examples/native"
 
 PROGRAM = r'''
@@ -73,18 +76,111 @@ pub fn negate(a:Bool)->Bool{return !a}
 """
 
 
+TAIL = """
+fn swap(n:Int,a:Int,b:Int)->Int {
+    if n==0 {return a*10+b}
+    return swap(n-1,b,a)
+}
+fn step(a:Int,b:Int)->Int{return a+b+a}
+fn first(a:Int,b:Int)->Int{return a}
+fn trace(a:Int)->Int uses Console {print(a) return a}
+fn main() uses Console {
+    print(swap(500001,3,8))
+    var x=2
+    for i in 0..3 {
+        x=step(x,first(trace(i),trace(i+10)))
+    }
+    print(x)
+}
+"""
+
+
+def verify_pe(data):
+    assert data[:2] == b"MZ"
+    offset, = struct.unpack_from("<I", data, 60)
+    assert struct.unpack_from("<4sHH", data, offset) == (b"PE\0\0", 0x8664, 3)
+    optional = offset + 24
+    assert struct.unpack_from("<H", data, optional)[0] == 0x20B
+    for index, name in enumerate((b".text", b".idata", b".reloc")):
+        header = optional + 240 + index * 40
+        assert data[header:header + 8].rstrip(b"\0") == name
+        size, start = struct.unpack_from("<II", data, header + 16)
+        flags, = struct.unpack_from("<I", data, header + 36)
+        assert start % 512 == 0 and start + size <= len(data)
+        assert flags & 0xA0000000 != 0xA0000000  # never writable and executable
+    for symbol in (b"KERNEL32.dll", b"GetStdHandle", b"WriteFile", b"ExitProcess"):
+        assert symbol + b"\0" in data
+
+
+def verify_macho(data):
+    magic, cpu, _, kind, count, size = struct.unpack_from("<6I", data)
+    assert (magic, cpu, kind) == (0xFEEDFACF, 0x100000C, 2)
+    pos = 32
+    commands = {}
+    for _ in range(count):
+        cmd, length = struct.unpack_from("<II", data, pos)
+        assert length >= 8 and length % 8 == 0
+        commands[cmd] = pos
+        pos += length
+    assert pos == 32 + size and 0x80000028 in commands and 0xC in commands
+    end, size = struct.unpack_from("<II", data, commands[0x1D] + 8)
+    assert end % 16 == 0 and len(data) == end + size
+    assert struct.unpack_from(">5I", data, end) == (0xFADE0CC0, size, 1, 0, 20)
+    cd = end + 20
+    magic, length, _, _, hashes, _, _, pages, limit = struct.unpack_from(">9I", data, cd)
+    assert (magic, length, limit) == (0xFADE0C02, size - 20, end)
+    assert pages == (end + 4095) // 4096
+    expected = b"".join(hashlib.sha256(data[i:min(i + 4096, end)]).digest()
+                        for i in range(0, end, 4096))
+    assert data[cd + hashes:] == expected
+
+
+def arithmetic_vectors():
+    # Keep the operations inside a function so constant folding cannot
+    # answer for the target's multiplication, comparison and division code.
+    cases = [(i, j) for i in (-1073741823, -7, -1, 0, 1, 7, 1073741823)
+             for j in (-1000000001, -3, -1, 1, 3, 1000000001)]
+    cases.extend([(-(1 << 62), 2), ((1 << 62) - 1, -2)])
+    source = """
+fn probe(a:Int,b:Int) uses Console {
+    print(a+b) print(a-b) print(a*b) print(a/b) print(a%b)
+    print(a==b) print(a!=b) print(a<b) print(a<=b) print(a>b) print(a>=b)
+}
+fn main() uses Console {
+"""
+    expected = []
+    for a, b in cases:
+        source += f"probe({a},{b})\n"
+        q = abs(a) // abs(b) * (-1 if (a < 0) != (b < 0) else 1)
+        expected.extend([a+b, a-b, a*b, q, a-q*b, a == b, a != b, a < b,
+                         a <= b, a > b, a >= b])
+    return source + "}", [str(x).lower() for x in expected]
+
+
 def exercise(root):
     def run(*args, direct=True):
         env = os.environ.copy()
         if direct:
             env["RUSTC"] = str(root / "no-backend-installed")
+            if "--target" in args and args[args.index("--target") + 1] != "host" and "--link" not in args:
+                env["CC"] = env["RUSTC"]
         p = subprocess.run(args, cwd=root, capture_output=True, env=env, timeout=90)
         assert p.returncode == 0, (args, p.stdout, p.stderr)
         return p.stdout.decode("utf-8").replace("\r\n", "\n")
 
     (root / "program.kg").write_text(PROGRAM, encoding="utf-8")
     reference = run(CLI, "run", "program.kg", direct=False)
-    for target in (["native", "host", "wasm"] if NATIVE else ["native", "wasm"]):
+    for target, filename, verify in [("pe", "program.exe", verify_pe),
+                                     ("macho", "program.macho", verify_macho)]:
+        run(CLI, "build", "program.kg", "--target", target)
+        verify((root / filename).read_bytes())
+        if target == "macho" and LOCAL == target:
+            run("codesign", "--verify", "--strict", root / filename)
+        if target != LOCAL:
+            result = subprocess.run([CLI, "run", "program.kg", "--target", target],
+                                    cwd=root, capture_output=True, timeout=30)
+            assert result.returncode and b"requires" in result.stderr
+    for target in (["native", LOCAL, "host", "wasm"] if LOCAL else ["host", "wasm"]):
         actual = run(CLI, "run", "program.kg", "--target", target)
         assert actual == reference, (actual, reference)
         assert "1 passed" in run(CLI, "test", "program.kg", "--target", target)
@@ -92,12 +188,31 @@ def exercise(root):
         assert run(CLI, "run", SAMPLES / "main.kg", "--target", target) == "Vértice · 68 points\n"
         print(f"{target} matched Rust for recursion, branches, short circuit, UTF-8 and integer limits")
 
+    arithmetic, expected = arithmetic_vectors()
+    (root / "vectors.kg").write_text(arithmetic)
+    (root / "tail.kg").write_text(TAIL)
+    for target in ([LOCAL, "wasm"] if LOCAL else ["wasm"]):
+        actual = run(CLI, "run", "vectors.kg", "--target", target)
+        assert actual.splitlines() == expected, target
+        print(f"{target} matched {len(expected)} signed arithmetic and comparison results")
+        assert run(CLI, "run", "tail.kg", "--target", target) == "83\n0\n10\n1\n11\n2\n12\n20\n"
+    if LOCAL:
+        # Cross 4 KiB stack pages, the 4096-slot addressing boundary and
+        # multiple code pages. Exercise nonconstant, checked arithmetic.
+        stmts = "x=x+n\n" * 4400
+        (root / "large.kg").write_text("fn sum(n:Int)->Int {var x=0\n" + stmts
+                                      + "let last=n+7 return x+last} fn main() uses Console {print(sum(3))}")
+        assert run(CLI, "run", "large.kg", "--target", LOCAL) == "13210\n"
+        label = "São Paulo · 鈴鹿 🏁" * 3000
+        (root / "huge.kg").write_text('fn main() uses Console {print("' + label + '")}', encoding="utf-8")
+        assert run(CLI, "run", "huge.kg", "--target", LOCAL) == label + "\n"
+
     (root / "math.kg").write_text(ARITHMETIC)
     run(CLI, "build", "math.kg", "--target", "wasm")
     print(run("node", ROOT / "tests/wasm.mjs", "math.wasm").strip())
     run(CLI, "build", SAMPLES / "cup.kg", "--target", "wasm")
     assert run("node", SAMPLES / "host.mjs") == "68\n"
-    if not NATIVE:
+    if LOCAL != "elf":
         return
 
     run(CLI, "build", SAMPLES / "cup.kg", "--target", "object", "--header", "cup.h")

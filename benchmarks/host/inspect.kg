@@ -1,0 +1,23 @@
+// Inspect the latest lap across a function boundary after every insertion.
+fn latest(laps: List<Int>) -> Int {
+    return laps[len(laps) - 1].unwrap_or(0)
+}
+
+fn record(n: Int) -> Int {
+    var laps: List<Int> = []
+    var total = 0
+    for i in 0..n {
+        laps = push(laps, 60000 + i * 7919 % 60001)
+        total = total + latest(laps)
+    }
+    return total
+}
+
+fn main() uses Console {
+    print(record(4096))
+}
+
+test "read-only calls see the current list" {
+    assert_eq(latest([]), 0)
+    assert_eq(record(3), 203757)
+}

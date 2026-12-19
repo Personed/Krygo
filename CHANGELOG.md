@@ -1,6 +1,11 @@
 # Changelog
 
-## Unreleased
+## 0.8.0 · December 19, 2026
+
+- Build [Windows x86-64 PE and macOS ARM64 Mach-O](docs/backends.md#cross-compiling-scalar-programs) directly from any compiler host. Add ad hoc Mach-O signing, per-function caching, automatic native selection and VS Code target settings.
+- Inline short scalar helpers in loops and reuse the current frame for final self-calls. Keep overflow, division and assertion errors observable.
+- Borrow collection arguments across scalar C11 calls, reserve map literal storage once and reuse the lookup position in checked map updates.
+- Compare [ten C11 and four native workloads](benchmarks/results/v0.8/README.md) against the pull request base. Exercise large frames, multi-page UTF-8 output, long tail recursion and collection snapshots.
 
 - Reduce generated C for scalar programs, avoid temporary lists in literal joins and cache Unicode scalar counts. Reuse small dead blocks for one collection interval and expose `KRYGO_GC_STATS` for tracking retained memory.
 - Add paired [race feed](benchmarks/host/strings.kg) and [telemetry](benchmarks/host/gc.kg) benchmarks with independent Python checksums. See the [C11 compilation, execution and memory results](benchmarks/results/text-gc/README.md).

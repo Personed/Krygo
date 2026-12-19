@@ -41,7 +41,9 @@ pub(crate) fn emit(p: &Program, target: Target) -> Result<String> {
         writeln!(declarations, "{signature};").unwrap();
         let mut cx = Emitter::new(p, &mut features, result.field);
         for (j, (name, ty)) in f.sig.params.iter().enumerate() {
-            let v = cx.alloc(managed(ty));
+            // Parameters are immutable and the caller keeps every argument
+            // rooted until this call returns. Only new locals need root slots.
+            let v = cx.alloc(false);
             cx.names.push((name, v));
             writeln!(cx.out, "SLOT({v}) = {}(p{j});", abi(ty).wrap).unwrap();
         }
@@ -240,6 +242,26 @@ fn abi(ty: &Ty) -> Abi {
         _ => ("V", "", ""),
     };
     Abi { name, field, wrap }
+}
+
+fn integer_op(op: &str) -> &'static str {
+    match op {
+        "+" => "add",
+        "-" => "sub",
+        "*" => "mul",
+        "/" => "divide",
+        "%" => "modulo",
+        _ => unreachable!(),
+    }
+}
+
+fn same_key(a: &Expr, b: &Expr) -> bool {
+    match (&a.kind, &b.kind) {
+        (Kind::Var(x), Kind::Var(y)) | (Kind::Text(x), Kind::Text(y)) => x == y,
+        (Kind::Int(x), Kind::Int(y)) => x == y,
+        (Kind::Bool(x), Kind::Bool(y)) => x == y,
+        _ => false,
+    }
 }
 
 struct Emitter<'a, 'b> {
@@ -449,8 +471,53 @@ impl<'a, 'b> Emitter<'a, 'b> {
             return Ok(false);
         }
         self.heap_ops += 1;
+        if matches!(e.kind, Kind::Op(Op::Put, _)) && self.update_score(name, dest, args)? {
+            return Ok(true);
+        }
         let tail = slots(&self.args(&args[1..])?);
         writeln!(self.out, "SLOT({dest})={helper}(SLOT({dest}),{tail});").unwrap();
+        Ok(true)
+    }
+
+    // m = put(m, key, m[key].unwrap_or(default) op delta)
+    // Reuse the sorted position only for identical, side-effect-free keys.
+    // Calls in default and delta still execute once, in order. Either may
+    // publish the old map, so put_at checks exclusivity after both calls.
+    fn update_score(&mut self, name: &str, dest: usize, args: &'a [Expr]) -> Result<bool> {
+        let Kind::Binary(left, op, right) = &args[2].kind else {
+            return Ok(false);
+        };
+        if args[2].ty != Ty::Int {
+            return Ok(false);
+        }
+        let Kind::Op(Op::UnwrapOr, lookup) = &left.kind else {
+            return Ok(false);
+        };
+        let Kind::Op(Op::Get, index) = &lookup[0].kind else {
+            return Ok(false);
+        };
+        if !matches!(&index[0].kind,Kind::Var(n) if n==name) || !same_key(&args[1], &index[1]) {
+            return Ok(false);
+        }
+        let key = self.expr(&args[1])?;
+        let fallback = self.expr(&lookup[1])?;
+        writeln!(
+            self.out,
+            "{{ Position pos=locate(SLOT({dest}),SLOT({key}));"
+        )
+        .unwrap();
+        writeln!(
+            self.out,
+            "int64_t old=pos.found ? child(SLOT({dest}),pos.at+1).i : SLOT({fallback}).i;"
+        )
+        .unwrap();
+        let delta = self.expr(right)?;
+        let op = integer_op(op);
+        writeln!(
+            self.out,
+            "SLOT({dest})=put_at(SLOT({dest}),SLOT({key}),{op}(old,SLOT({delta}).i),pos); }}"
+        )
+        .unwrap();
         Ok(true)
     }
 
@@ -476,6 +543,11 @@ impl<'a, 'b> Emitter<'a, 'b> {
             self.features.lower |= *s == "text_lower";
             self.features.json |= s.starts_with("json_");
             self.features.files |= s.starts_with("fs_");
+        }
+        if inspect {
+            if let Kind::Var(n) = &e.kind {
+                return Ok(self.var(n));
+            }
         }
         let d = self.alloc(managed(&e.ty));
         let value = match &e.kind {
@@ -528,8 +600,13 @@ impl<'a, 'b> Emitter<'a, 'b> {
                     .enumerate()
                     .find(|(_, f)| &f.sig.name == name)
                     .unwrap();
-                let values = self
-                    .args(args)?
+                // A scalar result cannot carry an alias out of a call.
+                // A copy made inside the callee still retires exclusivity.
+                let borrow = !managed(&f.sig.result);
+                let values = args
+                    .iter()
+                    .map(|arg| self.load(arg, borrow))
+                    .collect::<Result<Vec<_>>>()?
                     .into_iter()
                     .zip(&f.sig.params)
                     .map(|(slot, (_, ty))| format!("SLOT({slot}){}", abi(ty).field))
@@ -635,17 +712,17 @@ impl<'a, 'b> Emitter<'a, 'b> {
             Kind::Items(args) => pack("KG_SEQ", "", &self.args(args)?),
             Kind::Repeat(v, n) => format!("repeat(SLOT({}),{n})", self.expr(v)?),
             Kind::Map(entries) => {
-                writeln!(self.out, "SLOT({d})=aggregate(KG_MAP,0);").unwrap();
+                writeln!(self.out, "SLOT({d})=map_builder({});", entries.len()).unwrap();
                 for (k, v) in entries {
                     let key = self.expr(k)?;
                     let val = self.expr(v)?;
                     writeln!(
                         self.out,
-                        "SLOT({d})=k_put(SLOT({d}),SLOT({key}),SLOT({val}));"
+                        "SLOT({d})=assign_put(SLOT({d}),SLOT({key}),SLOT({val}));"
                     )
                     .unwrap();
                 }
-                format!("SLOT({d})")
+                format!("share_collection(SLOT({d}))")
             }
             Kind::Unary(op, v) => {
                 let a = self.expr(v)?;
@@ -670,14 +747,7 @@ impl<'a, 'b> Emitter<'a, 'b> {
                     let (x, y) = (format!("SLOT({a})"), format!("SLOT({b})"));
                     match (&e.ty, op.as_str()) {
                         (Ty::Int, op) => {
-                            let f = match op {
-                                "+" => "add",
-                                "-" => "sub",
-                                "*" => "mul",
-                                "/" => "divide",
-                                "%" => "modulo",
-                                _ => unreachable!(),
-                            };
+                            let f = integer_op(op);
                             format!("{f}({x}.i,{y}.i)")
                         }
                         (Ty::Float, "%") => format!("floating(fmod({x}.f,{y}.f))"),
