@@ -16,6 +16,12 @@ CUP = EXAMPLES / "vertice"
 SCALARS = r'''
 fn id<A>(x: A) -> A { return x }
 fn flip(b: Bool) -> Bool { return !b }
+fn adjust(n: Int, up: Bool) -> Int {
+    var value = n
+    if up { value = value + 2 } else { value = value - 1 }
+    return value
+}
+fn remainder(a: Int, b: Int) -> Int { return a % b }
 fn choose(b: Bool, a: Float, other: Float) -> Float {
     if b { return a }
     return other
@@ -25,6 +31,13 @@ fn number(n: Int, parts: List<String>) -> Int {
     return parse_int(value).unwrap_or(1)
 }
 fn main() uses Console {
+    assert_eq(adjust(9223372036854775807, false), 9223372036854775806)
+    assert_eq(adjust(-9223372036854775808, true), -9223372036854775806)
+    assert_eq(remainder(4294967295, 2), 1)
+    assert_eq(remainder(4294967296, 3), 1)
+    assert_eq(remainder(4294967297, 4294967296), 1)
+    assert_eq(remainder(-17, 3), -2)
+    assert_eq(remainder(17, -3), 2)
     print(id(-9223372036854775808))
     print(flip(id(false)))
     print(flip(true))
@@ -256,6 +269,10 @@ def exercise(root):
         (root / "trap.kg").write_text(f"fn main() {{ let x = {expr} }}")
         _, errors = run(CLI, "run", "trap.kg", "--target", "host", fail=True)
         assert "integer overflow or division by zero" in errors, errors
+    (root / "trap.kg").write_text(
+        'fn main() { var x = 9223372036854775807 if true { x = x + 1 } else { x = x - 1 } }')
+    _, errors = run(CLI, "run", "trap.kg", "--target", "host", fail=True)
+    assert "integer overflow or division by zero" in errors, errors
     for args in [["--record", "x.ktr"], ["--allow-net", "http://localhost"]]:
         run(CLI, "run", "heap.kg", "--target", "native", *args, fail=True)
     _, errors = run(CLI, "build", EXAMPLES / "tasks.kg", "--target", "native", fail=True)

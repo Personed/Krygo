@@ -167,6 +167,12 @@ static V divide(int64_t x, int64_t y) {
 }
 static V modulo(int64_t x, int64_t y) {
     if (!y || (x==INT64_MIN && y==-1)) die(arithmetic);
+#if defined(__x86_64__)
+    /* Use the narrower divider only for nonnegative operands that fit.
+     * Keep constant divisors visible to the compiler's strength reduction. */
+    if (!__builtin_constant_p(y) && ((uint64_t)x | (uint64_t)y)<=UINT32_MAX)
+        return integer((uint32_t)x % (uint32_t)y);
+#endif
     return integer(x%y);
 }
 static V k_math_min(V x,V y) { return x.i<=y.i ? x : y; }

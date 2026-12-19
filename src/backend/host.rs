@@ -177,6 +177,32 @@ fn managed(ty: &Ty) -> bool {
     !matches!(ty, Ty::Int | Ty::Float | Ty::Bool | Ty::Unit)
 }
 
+fn integer_literal(n: i64) -> String {
+    format!("(int64_t)UINT64_C({})", n as u64)
+}
+
+// A single assignment of the form x = x +/- constant has no observable
+// effects besides the checked update. Leave all other branches intact.
+fn adjustment(block: &Block) -> Option<(&str, i64)> {
+    let [Stmt::Set(dst, value)] = block.as_slice() else {
+        return None;
+    };
+    let Kind::Binary(left, op, right) = &value.kind else {
+        return None;
+    };
+    let (Kind::Var(src), Kind::Int(n)) = (&left.kind, &right.kind) else {
+        return None;
+    };
+    if src != dst {
+        return None;
+    }
+    match op.as_str() {
+        "+" => Some((dst, *n)),
+        "-" => Some((dst, n.checked_neg()?)),
+        _ => None,
+    }
+}
+
 // A function boundary uses the declared signature. Generic parameters
 // stay tagged even when a call supplies a scalar.
 struct Abi {
@@ -318,11 +344,27 @@ impl<'a, 'b> Emitter<'a, 'b> {
                 }
                 Stmt::If(c, y, n) => {
                     let v = self.expr(c)?;
-                    writeln!(self.out, "if (SLOT({v}).i) {{").unwrap();
-                    self.block(y)?;
-                    self.out.push_str("} else {\n");
-                    self.block(n)?;
-                    self.out.push_str("}\n");
+                    let offsets = adjustment(y)
+                        .zip(adjustment(n))
+                        .filter(|((a, _), (b, _))| a == b);
+                    if let Some(((name, yes), (_, no))) = offsets {
+                        // Select the operand first. Only the chosen addition
+                        // can overflow, and the condition still runs once.
+                        let d = self.var(name);
+                        writeln!(
+                            self.out,
+                            "SLOT({d})=add(SLOT({d}).i,SLOT({v}).i ? {} : {});",
+                            integer_literal(yes),
+                            integer_literal(no)
+                        )
+                        .unwrap();
+                    } else {
+                        writeln!(self.out, "if (SLOT({v}).i) {{").unwrap();
+                        self.block(y)?;
+                        self.out.push_str("} else {\n");
+                        self.block(n)?;
+                        self.out.push_str("}\n");
+                    }
                 }
                 Stmt::While(c, b) => {
                     self.out.push_str("for (;;) {\n");
@@ -366,7 +408,7 @@ impl<'a, 'b> Emitter<'a, 'b> {
         }
         let d = self.alloc(managed(&e.ty));
         let value = match &e.kind {
-            Kind::Int(i) => format!("integer((int64_t)UINT64_C({}))", *i as u64),
+            Kind::Int(i) => format!("integer({})", integer_literal(*i)),
             Kind::Float(x) => format!("floating({x:?})"),
             Kind::Bool(b) => format!("k_bool({b})"),
             Kind::Text(t) => self.features.literal(t),
