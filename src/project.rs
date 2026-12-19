@@ -1,28 +1,93 @@
-//! Resolve a project from a caller-supplied, sibling-only source loader.
-//! Every import is parsed once. File indices follow first discovery order.
+//! Resolve logical module paths with a caller-supplied loader. The CLI handles
+//! disk paths and manifests. File indices follow first discovery order.
 use crate::{
     ast::{Module, Name},
-    lex, parse, Pos, Result,
+    lex, parse, stdlib, Pos, Result,
 };
 use std::collections::{HashMap, HashSet};
 
 #[derive(Default)]
+struct Scope {
+    names: HashMap<String, String>,
+    public: HashSet<String>,
+    // 0.2 imports open public names. An explicit alias only binds the namespace.
+    modules: HashMap<String, usize>,
+    open: Vec<usize>,
+    standard: HashMap<String, String>,
+}
+#[derive(Default)]
 pub(crate) struct Access {
     owners: HashMap<String, usize>,
-    exports: HashSet<(usize, String)>,
-    imports: Vec<Vec<usize>>,
+    scopes: Vec<Scope>,
+}
+fn private(at: Pos, name: &str) -> crate::Diagnostic {
+    at.error(
+        "E082",
+        format!("'{name}' needs a direct import and a pub declaration. Check the module alias"),
+    )
 }
 impl Access {
+    // Only explicitly opened enums contribute unqualified constructors.
+    pub fn open_enum(&self, at: Pos, symbol: &str) -> bool {
+        let Some(&owner) = self.owners.get(symbol) else {
+            return symbol != "Json";
+        };
+        at.file == owner
+            || (self.scopes[at.file].open.contains(&owner) && self.check(at, symbol).is_ok())
+    }
+
+    pub fn standard(&self, at: Pos, name: &str) -> Option<String> {
+        let (prefix, member) = name.split_once("::")?;
+        let module = self.scopes[at.file].standard.get(prefix)?;
+        Some(format!("{module}::{member}"))
+    }
+
+    /// Resolve a source spelling. Internal symbols are never a second way to
+    /// reach a declaration through the source language.
+    pub fn resolve(&self, at: Pos, name: &str) -> Result<String> {
+        let local = &self.scopes[at.file];
+        if let Some((prefix, member)) = name.split_once("::") {
+            if let Some(&id) = local.modules.get(prefix) {
+                let scope = &self.scopes[id];
+                if !member.contains("::") {
+                    if scope.public.contains(member) {
+                        return Ok(scope.names[member].clone());
+                    }
+                    return Err(private(at, name));
+                }
+            }
+            // Check the owner of a variant separately from the variant tag.
+            return Ok(name.into());
+        }
+        if let Some(symbol) = local.names.get(name) {
+            return Ok(symbol.clone());
+        }
+        let mut matches = local
+            .open
+            .iter()
+            .map(|&i| &self.scopes[i])
+            .filter(|s| s.public.contains(name));
+        if let Some(scope) = matches.next() {
+            if matches.next().is_some() {
+                return Err(at.error("E083", format!("ambiguous '{name}'. Use a module alias")));
+            }
+            return Ok(scope.names[name].clone());
+        }
+        if self.owners.contains_key(name) {
+            return Err(private(at, name));
+        }
+        Ok(name.into())
+    }
+    /// A field or a pattern consists of an already resolved type and a member.
     pub fn check(&self, at: Pos, name: &str) -> Result<()> {
         if let Some(&owner) = self.owners.get(name) {
+            let here = &self.scopes[at.file];
+            let scope = &self.scopes[owner];
             if at.file != owner
-                && (!self.imports[at.file].contains(&owner)
-                    || !self.exports.contains(&(owner, name.into())))
+                && (!here.modules.values().any(|i| *i == owner)
+                    || !scope.public.iter().any(|key| scope.names[key] == name))
             {
-                return Err(at.error(
-                    "E082",
-                    format!("'{name}' needs a direct import and a pub declaration"),
-                ));
+                return Err(private(at, name));
             }
         }
         Ok(())
@@ -31,6 +96,7 @@ impl Access {
 
 #[derive(Default)]
 struct Project {
+    packages: HashSet<String>,
     files: HashMap<String, usize>,
     active: HashSet<usize>,
     merged: Module,
@@ -38,57 +104,113 @@ struct Project {
 }
 type Loader<'a> = dyn FnMut(&str) -> std::result::Result<String, String> + 'a;
 
-pub(crate) fn collect(root: &str, source: &str, load: &mut Loader<'_>) -> Result<(Module, Access)> {
-    let mut p = Project::default();
+pub(crate) fn collect(
+    root: &str,
+    source: &str,
+    packages: &[String],
+    load: &mut Loader<'_>,
+) -> Result<(Module, Access)> {
+    let mut p = Project {
+        packages: packages.iter().cloned().collect(),
+        ..Project::default()
+    };
     p.files.insert(root.into(), 0);
-    p.visit(0, source, load)?;
+    p.visit(0, root, source, load)?;
     Ok((p.merged, p.access))
 }
 
 impl Project {
-    fn visit(&mut self, id: usize, text: &str, load: &mut Loader<'_>) -> Result<()> {
+    fn visit(&mut self, id: usize, path: &str, source: &str, load: &mut Loader<'_>) -> Result<()> {
         self.active.insert(id);
-        self.access.imports.push(vec![]);
-        let mut m = parse::module(lex::tokens(text, id)?)?;
-        for Name { text, at } in m.imports {
+        let mut m = parse::module(lex::tokens(source, id)?)?;
+        let mut scope = Scope::default();
+        for name in m.exports {
+            scope.public.insert(name.text);
+        }
+        for n in m
+            .data
+            .iter_mut()
+            .map(|d| &mut d.name)
+            .chain(m.functions.iter_mut().map(|f| &mut f.name))
+        {
+            let original = n.text.clone();
+            if original.starts_with("__kg_mod_") || scope.names.contains_key(&original) {
+                return Err(n.at.error(
+                    "E020",
+                    format!("duplicate or reserved declaration '{original}'"),
+                ));
+            }
+            if original == "main" && id != 0 {
+                return Err(n.at.error("E024", "main belongs in the root"));
+            }
+            if self.access.owners.contains_key(&original) {
+                n.text = format!("__kg_mod_{id}_{original}");
+            }
+            self.access.owners.insert(n.text.clone(), id);
+            scope.names.insert(original, n.text.clone());
+        }
+        self.access.scopes.push(scope);
+        let mut seen = HashSet::new();
+        for import in m.imports {
+            let Name { text, at } = import.path;
+            let short = text.rsplit("::").next().unwrap();
+            let package = self.packages.contains(&text);
+            let open = !package && import.alias.is_none() && !text.contains("::");
+            let alias = import.alias.map_or_else(|| short.to_owned(), |n| n.text);
+            let here = &self.access.scopes[id];
+            if here.modules.contains_key(&alias)
+                || here.standard.contains_key(&alias)
+                || here.names.contains_key(&alias)
+            {
+                return Err(at.error("E080", format!("duplicate import or namespace '{alias}'")));
+            }
+            if let Some(module) = text.strip_prefix("std::") {
+                if !stdlib::MODULES.contains(&module) {
+                    return Err(at.error("E080", format!("unknown standard module '{text}'")));
+                }
+                if !seen.insert(text.clone()) {
+                    return Err(at.error("E080", "duplicate import"));
+                }
+                self.access.scopes[id].standard.insert(alias, module.into());
+                continue;
+            }
+            let key = match path.rsplit_once("::") {
+                _ if package => format!("{text}::lib"),
+                Some((parent, _)) if !text.contains("::") => format!("{parent}::{text}"),
+                _ => text,
+            };
+            if !seen.insert(key.clone()) {
+                return Err(at.error("E080", "duplicate import"));
+            }
             if self.active.len() > 48 {
                 return Err(at.error("E080", "import depth exceeded"));
             }
-            let dep = if let Some(&other) = self.files.get(&text) {
+            let dep = if let Some(&other) = self.files.get(&key) {
                 if self.active.contains(&other) {
-                    return Err(at.error("E081", format!("cyclic import of '{text}'")));
+                    return Err(at.error("E081", format!("cyclic import of '{key}'")));
                 }
                 other
             } else {
                 let other = self.files.len();
-                let src = load(&text)
-                    .map_err(|msg| at.error("E080", format!("cannot import '{text}': {msg}")))?;
-                self.files.insert(text, other);
-                self.visit(other, &src, load)?;
+                let src = load(&key)
+                    .map_err(|msg| at.error("E080", format!("cannot import '{key}': {msg}")))?;
+                self.files.insert(key.clone(), other);
+                self.visit(other, &key, &src, load)?;
                 other
             };
-            if self.access.imports[id].contains(&dep) {
-                return Err(at.error("E080", "duplicate import"));
+            let here = &mut self.access.scopes[id];
+            here.modules.insert(alias, dep);
+            if open {
+                here.open.push(dep)
             }
-            self.access.imports[id].push(dep);
-        }
-        for n in m
-            .data
-            .iter()
-            .map(|d| &d.name)
-            .chain(m.functions.iter().map(|f| &f.name))
-        {
-            if self.access.owners.insert(n.text.clone(), id).is_some() {
-                return Err(n
-                    .at
-                    .error("E020", format!("duplicate declaration of '{}'", n.text)));
-            }
-        }
-        for name in m.exports {
-            self.access.exports.insert((id, name.text));
         }
         self.merged.data.append(&mut m.data);
         self.merged.functions.append(&mut m.functions);
+        if id != 0 {
+            for (name, _) in &mut m.tests {
+                name.text = format!("{path}::{}", name.text);
+            }
+        }
         self.merged.tests.append(&mut m.tests);
         self.active.remove(&id);
         Ok(())

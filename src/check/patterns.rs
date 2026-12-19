@@ -42,11 +42,10 @@ impl Context<'_> {
         let mut checked = vec![];
         for arm in arms {
             let loc = arm.tag.at;
-            let (scope, name) = arm
-                .tag
-                .text
-                .split_once("::")
-                .unwrap_or((owner, arm.tag.text.as_str()));
+            let (scope, name) = match arm.tag.text.rsplit_once("::") {
+                Some((qualifier, name)) => (self.table.access.resolve(loc, qualifier)?, name),
+                None => (owner.to_owned(), arm.tag.text.as_str()),
+            };
             if covered || seen.len() == variants.len() || !seen.insert(name) {
                 return Err(loc.error("E066", "duplicate or unreachable match arm"));
             }

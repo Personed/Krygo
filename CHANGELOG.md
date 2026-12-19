@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.3.0 · December 19, 2026
+
+- [Local packages](docs/projects.md) add `krygo.toml`, namespaces, `import … as …`, directory entry points and `new --lib`, `init`, `info`, `add` and `remove` commands.
+- The [standard library](docs/stdlib.md) adds `std::text`, `std::math`, `std::json`, `std::fs` and `std::http`. File and network APIs return typed results. Programs declare `FileRead`, `FileWrite` and `Network` and receive explicit runtime grants.
+- [Replay](docs/replay.md) compares file paths, URLs and payloads and reuses recorded successes and errors without repeating external operations.
+- [Vértice](examples/vertice/README.md) saves a versioned JSON profile, imports V1 histories, checks credits and preserves the previous save for manual recovery.
+
+### Migration from 0.2
+
+`Json` and `HttpResponse` are new type names. The compiler reserves the `__kg_mod_` prefix for internal declarations. Imported test names now include the module path. Sibling imports and existing trace version 1 recordings still work. The Rust API adds `compile_package`. Multi-segment imports pass logical paths like `league::score` to the loader. Live HTTP requests use the platform curl executable.
+
 ## 0.2.0 · December 19, 2026
 
 ### Language

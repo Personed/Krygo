@@ -2,9 +2,46 @@
 
 A Krygo compila arquivos `.kg` para executáveis nativos. O compilador verifica tipos e efeitos, constrói uma representação intermediária tipada e a traduz para Rust. A CLI usa o `rustc` para gerar o executável. Você precisa de Rust 1.80 ou mais recente, Cargo e um linker nativo para compilar.
 
-## Novidades da versão 0.2.0
+## Novidades da versão 0.3.0
 
-A linguagem agora tem listas, arrays de tamanho fixo, mapas ordenados, funções e tipos genéricos, enums, `match`, `Option` e `Result`. O operador `?` propaga uma ausência ou um erro. As declarações `import` e `pub` permitem dividir um projeto em módulos.
+Um projeto pode ter um `krygo.toml`, uma entrada própria e bibliotecas locais. Para criar uma aplicação com uma biblioteca de exemplo, execute
+
+```sh
+krygo new liga
+cd liga
+krygo new --lib placar
+krygo add pontos placar
+krygo info
+```
+
+Em `main.kg`, importe a biblioteca e a função de texto que converte o nome para maiúsculas.
+
+```rust
+import pontos as p
+import std::text
+
+fn main() uses Console {
+    let piloto = text::upper("João")
+    let total = p::double(25)
+    print("{piloto} fez {total} pontos")
+}
+```
+
+`krygo run` imprime `JOÃO fez 50 pontos`. `krygo test` inclui o teste da biblioteca. Use `krygo init` em um projeto existente. `krygo remove pontos` retira o registro do manifesto e preserva a pasta.
+
+Os módulos `std::json`, `std::math` e `std::text` têm funções puras. Para acessar o disco ou a rede, a função declara o efeito e quem executa o programa escolhe a permissão. Elas vêm desativadas por padrão.
+
+| Módulo | Efeito declarado | Permissão de execução |
+| --- | --- | --- |
+| `std::fs` para ler ou verificar um arquivo | `FileRead` | `--allow-read PASTA` |
+| `std::fs` para criar ou substituir um arquivo | `FileWrite` | `--allow-write PASTA` |
+| `std::http` para GET e POST | `Network` | `--allow-net https://exemplo.com` |
+
+O cliente HTTP usa o `curl` do sistema. O limite de cada arquivo, documento JSON ou corpo HTTP é de 1 MiB. O [guia do Vértice](../examples/vertice/README.md) mostra como salvar, migrar e recuperar um perfil.
+
+## Coleções e campeonatos
+
+A linguagem tem listas, arrays de tamanho fixo, mapas ordenados, funções e tipos genéricos, enums, `match`, `Option` e `Result`. O operador `?` propaga uma ausência ou um erro. As declarações `import` e `pub` permitem dividir um projeto em módulos.
 
 Para testar os três campeonatos, consulte o [guia do Vértice](../examples/vertice/README.md). O exemplo inclui pontuação, créditos por colocação, desempate, configurações fixas e retomada de uma temporada.
 
@@ -65,6 +102,6 @@ krygo replay examples/session.kg volta.ktr
 
 Digite um nome fictício na primeira execução. O replay reaproveita o nome e o horário e verifica as saídas. Troque `Welcome` por `Olá` no programa e repita o último comando. A Krygo aponta a primeira diferença no quarto evento.
 
-Gravações contêm todos os dados lidos e impressos, sem criptografia. Evite informações sensíveis. O replay atual cobre terminal e relógio em programas sequenciais.
+Gravações contêm todos os dados lidos e impressos, sem criptografia. Evite informações sensíveis. O replay confere os argumentos das operações e reaproveita os resultados. Ele não grava os arquivos outra vez nem repete as requisições HTTP. As gravações também incluem os caminhos, os endereços e o conteúdo transferido.
 
-[Guia da linguagem](language.md) · [Formato das sessões](replay.md) · [Planos para as próximas versões](roadmap.md)
+[Guia da linguagem](language.md) · [Biblioteca padrão](stdlib.md) · [Projetos](projects.md) · [Formato das sessões](replay.md) · [Planos para as próximas versões](roadmap.md)

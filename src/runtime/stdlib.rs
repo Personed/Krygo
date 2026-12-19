@@ -1,0 +1,43 @@
+// Standard functions share a calling convention, including pure methods.
+const MAX_BYTES: usize = 1_048_576;
+impl Runtime {
+    fn text_upper(&self, s: String) -> String {
+        s.to_uppercase()
+    }
+    fn text_lower(&self, s: String) -> String {
+        s.to_lowercase()
+    }
+    fn text_starts_with(&self, s: String, p: String) -> bool {
+        s.starts_with(&p)
+    }
+    fn text_ends_with(&self, s: String, p: String) -> bool {
+        s.ends_with(&p)
+    }
+    fn text_contains(&self, s: String, p: String) -> bool {
+        s.contains(&p)
+    }
+    fn text_replace(&self, s: String, from: String, to: String) -> String {
+        s.replace(&from, &to)
+    }
+    fn text_join(&self, parts: Vec<String>, sep: String) -> String {
+        parts.join(&sep)
+    }
+    fn text_lines(&self, s: String) -> Vec<String> {
+        s.lines().map(str::to_owned).collect()
+    }
+    fn math_min(&self, a: i64, b: i64) -> i64 {
+        a.min(b)
+    }
+    fn math_max(&self, a: i64, b: i64) -> i64 {
+        a.max(b)
+    }
+    fn math_abs(&self, n: i64) -> Option<i64> {
+        n.checked_abs()
+    }
+    fn math_clamp(&self, n: i64, low: i64, high: i64) -> Option<i64> {
+        (low <= high).then(|| n.clamp(low, high))
+    }
+    fn math_sqrt(&self, n: f64) -> Option<f64> {
+        (n >= 0.0 && n.is_finite()).then(|| n.sqrt())
+    }
+}

@@ -1,0 +1,80 @@
+import std::json
+import std::math
+import std::text
+
+fn leaderboard(driver: String, scores: List<Int>) -> Result<String, String> {
+    var points: List<Json> = []
+    for score in scores {
+        points = push(points, Json::Int(math::max(0, score)))
+    }
+    return json::stringify(Json::Object({
+        "driver": Json::String(text::upper(trim(driver))),
+        "points": Json::Array(points)
+    }))
+}
+
+fn main() uses Console {
+    match leaderboard("José", [25, 18, 25]) {
+        Ok(data) => { print(data) }
+        Err(message) => { print(message) }
+    }
+}
+
+test "objects are ordered, UTF-8 strings and integers round trip" {
+    let raw = leaderboard(" José ", [25, -4, 18]).unwrap_or("")
+    assert_eq(raw, "{{\"driver\":\"JOSÉ\",\"points\":[25,0,18]}}")
+    let doc = json::parse(raw).unwrap_or(Json::Null)
+    let points = json::field(doc, "points").unwrap_or(Json::Null)
+    assert_eq(json::at(points, 2), Some(Json::Int(18)))
+    assert_eq(json::at(points, -1), None)
+    assert_eq(json::at(points, 3), None)
+    assert_eq(json::field(doc, "missing"), None)
+    assert_eq(json::stringify(doc), Ok(raw))
+}
+
+test "Unicode code points, escapes and number types" {
+    let raw = " [null,true,-4,1.0,2e2,\"\\uD83D\\uDE80\\/\\n\\t\\b\\f\\u0000\"] "
+    let doc = json::parse(raw).unwrap_or(Json::Null)
+    assert_eq(json::at(doc, 0), Some(Json::Null))
+    assert_eq(json::as_bool(json::at(doc, 1).unwrap_or(Json::Null)), Some(true))
+    assert_eq(json::as_int(json::at(doc, 2).unwrap_or(Json::Null)), Some(-4))
+    assert_eq(json::as_float(json::at(doc, 3).unwrap_or(Json::Null)), Some(1.0))
+    assert_eq(json::as_float(json::at(doc, 4).unwrap_or(Json::Null)), Some(200.0))
+    let decoded = json::as_string(json::at(doc, 5).unwrap_or(Json::Null)).unwrap_or("")
+    assert(text::starts_with(decoded, "🚀/\n\t"))
+    assert_eq(json::parse(json::stringify(doc).unwrap_or("")), Ok(doc))
+    assert_eq(json::as_int(Json::Float(4.0)), None)
+    assert_eq(json::parse("9223372036854775807"), Ok(Json::Int(9223372036854775807)))
+    assert_eq(json::parse("-9223372036854775808"), Ok(Json::Int(-9223372036854775807 - 1)))
+    assert(!json::stringify(Json::Float(1.0 / 0.0)).is_ok())
+}
+
+test "malformed JSON is recoverable" {
+    for raw in [
+        "", "nil", "-", "-.4", "+1", "01", "2.", "12e", "2e-", "1e309", "9223372036854775808",
+        "true false", "[]x", "[1,]", "[,1]", "{{a:1}}", "{{\"a\":1,}}", "{{\"a\":0,\"\\u0061\":1}}",
+        "\"\\uD800\"", "\"\\uD800\\u00E9\"", "\"\\uDC00\"", "\"\\uZZZZ\"", "\"\\x00\"", "\"\n\"", "\""
+    ] { assert(!json::parse(raw).is_ok()) }
+    var nested = "0"
+    var value = Json::Int(0)
+    for i in 0..64 {
+        nested = "[" + nested + "]"
+        value = Json::Array([value])
+    }
+    assert_eq(json::parse(nested), Ok(value))
+    assert(!json::parse("[" + nested + "]").is_ok())
+    assert(!json::stringify(Json::Array([value])).is_ok())
+}
+
+test "pure math and text operations" {
+    assert_eq(text::join(text::lines("Olá\r\nKrygo\n"), " "), "Olá Krygo")
+    assert(text::ends_with(text::lower("GRANDE PRÊMIO"), "prêmio"))
+    assert(text::contains(text::replace("a/b", "/", "::"), "::"))
+    assert_eq(math::min(4, -6), -6)
+    assert_eq(math::abs(-8), Some(8))
+    assert_eq(math::abs(-9223372036854775807 - 1), None)
+    assert_eq(math::clamp(14, 0, 10), Some(10))
+    assert_eq(math::clamp(1, 2, 0), None)
+    assert_eq(math::sqrt(9.0), Some(3.0))
+    assert_eq(math::sqrt(-1.0), None)
+}

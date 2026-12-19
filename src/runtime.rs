@@ -12,7 +12,8 @@
 use std::cell::{Cell, RefCell};
 use std::fmt::{Debug, Display, Write as _};
 use std::fs::{File, OpenOptions};
-use std::io::{self, BufRead, BufReader, Lines, Write as _};
+use std::io::{self, BufRead, BufReader, Lines, Read as _, Write as _};
+use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 fn fail(message: impl Display) -> ! {
@@ -54,6 +55,10 @@ enum Trace {
 struct Runtime {
     trace: RefCell<Trace>,
     index: Cell<usize>,
+    read_root: Option<PathBuf>,
+    write_root: Option<PathBuf>,
+    origins: Vec<String>,
+    recording: Option<PathBuf>,
 }
 
 fn encode(s: &str) -> String {
@@ -78,9 +83,34 @@ fn decode(s: &str) -> Option<String> {
 impl Runtime {
     fn start() -> Self {
         let args: Vec<_> = std::env::args_os().skip(1).collect();
-        let trace = match args.as_slice() {
-            [] => Trace::Live,
-            [flag, path] if flag == "--record" => {
+        if args.len() % 2 != 0 {
+            fail("expected flag and value pairs")
+        }
+        let mut read_root = None;
+        let mut write_root = None;
+        let mut origins = vec![];
+        let mut recording = None;
+        let mut log = None;
+        for pair in args.chunks_exact(2) {
+            let flag = pair[0].to_str().unwrap_or("");
+            let path = Path::new(&pair[1]);
+            match flag {
+                "--record" | "--replay" if log.is_none() => log = Some((flag, path)),
+                "--allow-read" if read_root.is_none() => read_root = Some(grant_root(path)),
+                "--allow-write" if write_root.is_none() => write_root = Some(grant_root(path)),
+                "--allow-net" => {
+                    let s = pair[1].to_str().unwrap_or("");
+                    if http_origin(s) != Some(s) {
+                        fail("expected --allow-net http[s]://host[:port]")
+                    }
+                    origins.push(s.to_owned());
+                }
+                _ => fail(format!("unknown or duplicate option {flag}")),
+            }
+        }
+        let trace = match log {
+            None => Trace::Live,
+            Some(("--record", path)) => {
                 let mut options = OpenOptions::new();
                 options.create_new(true).write(true);
                 #[cfg(unix)]
@@ -92,9 +122,10 @@ impl Runtime {
                     .open(path)
                     .unwrap_or_else(|e| fail(format!("cannot create trace {path:?}: {e}")));
                 io_or_fail(writeln!(file, "{HEADER}"));
+                recording = Some(io_or_fail(path.canonicalize()));
                 Trace::Record(file)
             }
-            [flag, path] if flag == "--replay" => {
+            Some(("--replay", path)) if args.len() == 2 => {
                 let file = File::open(path)
                     .unwrap_or_else(|e| fail(format!("cannot open trace {path:?}: {e}")));
                 let mut lines = BufReader::new(file).lines();
@@ -103,11 +134,15 @@ impl Runtime {
                 }
                 Trace::Replay(lines)
             }
-            _ => fail("expected no arguments, --record FILE or --replay FILE"),
+            _ => fail("replay takes a trace and no grants"),
         };
         Self {
             trace: RefCell::new(trace),
             index: Cell::new(0),
+            read_root,
+            write_root,
+            origins,
+            recording,
         }
     }
 
@@ -135,6 +170,40 @@ impl Runtime {
                 }
                 decode(data).unwrap_or_else(|| fail(format!("invalid text at trace event {id}")))
             }
+        }
+    }
+
+    // Each operation has a fixed arity. Length prefixes distinguish empty
+    // values and embedded separators. The result also captures failures.
+    fn exchange(
+        &self,
+        kind: &str,
+        args: &[&str],
+        live: impl FnOnce() -> Result<String, String>,
+    ) -> Result<String, String> {
+        if matches!(*self.trace.borrow(), Trace::Live) {
+            return live();
+        }
+        let mut request = String::new();
+        for arg in args {
+            write!(request, "{}:{arg}", arg.len()).unwrap()
+        }
+        let entry = self.event(kind, || match live() {
+            Ok(s) => format!("{request}+{s}"),
+            Err(e) => format!("{request}-{e}"),
+        });
+        let value = entry.strip_prefix(&request).unwrap_or_else(|| {
+            fail(format!(
+                "replay mismatch at event {}: {kind} arguments changed",
+                self.index.get()
+            ))
+        });
+        if let Some(s) = value.strip_prefix('+') {
+            Ok(s.to_owned())
+        } else if let Some(e) = value.strip_prefix('-') {
+            Err(e.to_owned())
+        } else {
+            fail(format!("invalid {kind} trace result"))
         }
     }
 

@@ -1,6 +1,6 @@
 # Replay a run
 
-A trace captures the order and values of console and clock operations in one sequential execution. Use a trace as a regression test when a change should preserve those observations.
+A trace captures the order and values of console, clock, file and HTTP operations in one sequential execution. Use a trace as a regression test when a change should preserve those observations.
 
 ```sh
 krygo run examples/session.kg --record driver.ktr
@@ -31,10 +31,31 @@ For the session example, a successful trace contains the following operations.
 
 A changed greeting produces `output mismatch at event 4`. Removing the input call produces a mismatch at event 2, when the program requests a clock reading. A successful replay needs an explicit end marker and no trailing data.
 
+## Files and network
+
+Record a Vértice session in a fresh directory.
+
+```sh
+mkdir saves
+krygo run examples/vertice --allow-read saves --allow-write saves --record cup.ktr < examples/vertice/season.txt
+krygo replay examples/vertice cup.ktr
+```
+
+The first command that runs Krygo writes `saves/profile.json`. The replay accepts no grants. It checks every requested path, URL and payload, including unsuccessful calls. It does not need the original data directory, the HTTP server or curl. The CLI still reads the source files and trace and invokes the native compiler. Verified console output is printed again.
+
+| Event | Checked arguments | Recorded success |
+| --- | --- | --- |
+| `fs.read` | Relative path | File text |
+| `fs.exists` | Relative path | `true` or `false` |
+| `fs.write`, `fs.create` | Relative path and complete text | Empty acknowledgment. The argument determines the byte count. |
+| `http.get`, `http.post` | Exact URL and request body, empty for GET | Response text, newline and status code |
+
+Each argument is prefixed by its decimal UTF-8 byte length and a colon. A `+` introduces a successful result and a `-` introduces the error string. These values form a single payload encoded as described below. A different argument or operation stops replay even if the program never prints the result. Existing console and clock traces remain readable.
+
 ## File format and limits
 
 The first line is `krygo-trace 1`. Each event occupies one line containing the event kind, a tab and the hexadecimal representation of the UTF-8 payload. A clock reading uses its decimal text as the payload. Successful completion writes an `end` record with an empty payload. A crash can leave a partial recording.
 
-Recording uses exclusive file creation. On Unix the requested permissions are owner read and write. The default Git ignore rules exclude `*.ktr`. **Anyone with access to a trace can recover the inputs and outputs.** Use fictional data. Never commit recordings containing secrets.
+Recording uses exclusive file creation. On Unix the requested permissions are owner read and write. The default Git ignore rules exclude `*.ktr`. **Anyone with access to a trace can recover inputs, outputs, file data, URLs, request bodies, responses and errors.** Use fictional data. Never commit recordings containing secrets.
 
 A passing replay establishes equality of the recorded effects for that run. It cannot inspect intermediate memory, step backward through instructions or reconstruct failed executions from incomplete traces. Replay still executes the current program. Use trusted code and traces.

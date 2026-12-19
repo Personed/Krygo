@@ -2,9 +2,37 @@
 
 Programa de terminal para registrar as chegadas e acompanhar a classificação de três campeonatos. A lógica de calendário, grid, premiação, desempate e retomada está nos arquivos `.kg`. O programa recebe os resultados de cada prova. A física da corrida, o perfil do navegador e o servidor do jogo continuam separados.
 
-## Rodar uma temporada
+## Salvar um perfil em JSON
 
-Com a Krygo 0.2.0 instalada, execute na raiz do repositório em Bash ou Zsh.
+Com a Krygo 0.3.0 instalada, use uma pasta nova para cada perfil. O pacote seleciona [profile.kg](profile.kg) pelo [manifesto](krygo.toml). Execute na raiz do repositório em Bash ou Zsh.
+
+```sh
+mkdir saves
+krygo test examples/vertice
+krygo run examples/vertice --allow-read saves --allow-write saves --record perfil.ktr < examples/vertice/season.txt
+krygo replay examples/vertice perfil.ktr
+krygo run examples/vertice --allow-read saves --allow-write saves
+```
+
+No PowerShell, para a primeira corrida, use `Get-Content examples/vertice/season.txt | krygo run examples/vertice --allow-read saves --allow-write saves --record perfil.ktr`.
+
+Na última execução, digite `table 0` e depois `end`. O perfil já terá **68 pontos e 13.350 créditos**. Use `save` depois das próximas corridas. O comando `end` encerra sem salvar mudanças pendentes. O replay usa apenas a gravação para reproduzir as operações do perfil.
+
+### Migrar e recuperar
+
+- Para migrar uma sessão anterior, grave o histórico aceito em `saves/profile.v1`. Os marcadores `BEGIN VERTICE 1` e `END VERTICE 1` são opcionais como par. O histórico deve conter apenas operações `start`, `restart` e `race`. Abra o pacote e digite `save`. A migração preserva o arquivo antigo.
+- O programa abre `profile.json` primeiro, verifica o formato e a versão 2, reprocessa os comandos e compara o saldo calculado com o gravado. Ele recusa consultas, operações inválidas, linhas acima de 512 caracteres e históricos com mais de 1.024 operações. As três copas, os prêmios já pagos e as medalhas são reconstruídos.
+- Ao salvar um perfil modificado, o último arquivo válido vai para `profile.backup.json`. Se houver um problema, feche o jogo e rode o comando abaixo. Ele valida a cópia, preserva o arquivo atual como `profile.before-restore.json` e restaura a versão anterior. Se o arquivo de preservação já existir, mova-o para um local seguro antes de uma nova recuperação.
+
+```sh
+krygo run examples/vertice/recover.kg --allow-read saves --allow-write saves
+```
+
+Use a mesma pasta para leitura e gravação e uma sessão por vez. O saldo recalculado ajuda a detectar arquivos inconsistentes. Um histórico local editável não autentica resultados online.
+
+## Rodar uma temporada só pelo terminal
+
+O [programa original](main.kg) continua disponível sem permissões de arquivo. Na raiz do repositório, use Bash ou Zsh.
 
 ```sh
 krygo test examples/vertice/main.kg
@@ -39,7 +67,7 @@ end
 | `restart COPA CARRO SEMENTE [AJUSTES]` | Zera as etapas da copa escolhida, preservando carteira, melhor posição e eventos pagos |
 | `race COPA EVENTO PISTA MS ORDEM` | Registra uma chegada na pista prevista. O tempo do jogador é dado em milissegundos positivos. |
 | `table COPA` | Mostra o grid ou a classificação e a próxima pista |
-| `save` | Imprime as operações aceitas entre os marcadores de início e fim |
+| `save` | Grava o perfil V2 no pacote ou imprime o histórico V1 em `main.kg` |
 | `end` | Exibe o saldo e encerra |
 
 O carro usa um ID de 0 a 11. A semente vai de 0 a 1000000. Os nove ajustes opcionais, separados por vírgulas, representam motor, transmissão, pneus, diferencial, nitro, pintura, roda, aerofólio e balanço. O padrão é `0,0,0,0,0,0,0,1,0`. Os cinco primeiros níveis vão de 0 a 4. Os itens visuais chegam respectivamente a 7, 3 e 2. O balanço varia de −2 a 2.
@@ -61,7 +89,7 @@ Use um identificador de evento único, sem espaços, com até 100 caracteres. A 
 
 Um abandono soma zero pontos. A classificação usa pontos, vitórias e melhor posição na última chegada, nessa ordem. Só a colocação do jogador na etapa gera créditos. O programa guarda o melhor resultado final de cada copa. A carteira e a lista de identificadores pagos são compartilhadas pelas três copas.
 
-## Salvar e retomar
+## Retomar uma sessão do terminal
 
 Copie apenas as linhas entre `BEGIN VERTICE 1` e `END VERTICE 1` para um arquivo de texto. Para continuar em outro processo, envie essas linhas primeiro, acrescente novas corridas e finalize com `end`. O programa reconstrói o histórico e os pagamentos. Comandos rejeitados e consultas ficam fora do histórico.
 
@@ -74,4 +102,6 @@ Os dois formatos são locais e editáveis. Use dados fictícios e mantenha o arq
 - [calendar.kg](calendar.kg) define copas, configurações, nomes e seleção dos carros dos bots.
 - [championship.kg](championship.kg) valida etapas, calcula a classificação e registra prêmios e medalhas.
 - [commands.kg](commands.kg) interpreta os comandos e apresenta o placar.
-- [main.kg](main.kg) mantém o perfil e o histórico da sessão.
+- [main.kg](main.kg) mantém o perfil e o histórico da sessão no terminal.
+- [saves.kg](saves.kg) valida, migra e armazena perfis.
+- [profile.kg](profile.kg) retoma a sessão em disco e [recover.kg](recover.kg) recupera a cópia anterior.

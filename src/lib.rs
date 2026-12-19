@@ -9,6 +9,7 @@ mod ir;
 mod lex;
 mod parse;
 mod project;
+mod stdlib;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Pos {
@@ -64,6 +65,13 @@ pub enum Target {
     Tests,
 }
 
+/// True for a non-keyword that can name a module in an import.
+pub fn is_identifier(s: &str) -> bool {
+    matches!(s.as_bytes().first(), Some(b'a'..=b'z' | b'A'..=b'Z' | b'_'))
+        && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+        && !parse::RESERVED.contains(&s)
+}
+
 /// Validate the full module. Check mode allows modules without an entry point.
 pub fn compile(source: &str, target: Target) -> Result<String> {
     compile_project("", source, target, |_| {
@@ -71,15 +79,27 @@ pub fn compile(source: &str, target: Target) -> Result<String> {
     })
 }
 
-/// Compile a module graph. The callback receives a sibling module name without
+/// Compile a module graph. The callback receives a logical module path (`foo::bar`) without
 /// an extension. File 0 is the root. Other file IDs follow successful loads.
 pub fn compile_project(
     root: &str,
     source: &str,
     target: Target,
+    load: impl FnMut(&str) -> std::result::Result<String, String>,
+) -> Result<String> {
+    compile_package(root, source, target, &[], load)
+}
+
+/// Like `compile_project`, with local packages. A declared alias `x`
+/// resolves to `x::lib` and its sibling imports stay under `x`.
+pub fn compile_package(
+    root: &str,
+    source: &str,
+    target: Target,
+    packages: &[String],
     mut load: impl FnMut(&str) -> std::result::Result<String, String>,
 ) -> Result<String> {
-    let (module, access) = project::collect(root, source, &mut load)?;
+    let (module, access) = project::collect(root, source, packages, &mut load)?;
     let program = check::validate(&module, access, target)?;
     match target {
         Target::Check => Ok(String::new()),

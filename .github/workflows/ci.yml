@@ -22,12 +22,16 @@ jobs:
       - name: Check compiler and embedded runtime formatting
         run: |
           cargo fmt --check
-          rustfmt --edition 2021 --check src/runtime.rs
+          rustfmt --edition 2021 --check src/runtime.rs src/runtime/files.rs src/runtime/http.rs src/runtime/json.rs src/runtime/stdlib.rs
       - run: cargo clippy --all-targets --locked -- -D warnings
       - run: cargo test --locked
       - run: cargo build --release --locked
       - run: cargo run --locked -- test examples/podium.kg
-      - name: Check the optimized compiler on the 0.2 examples
+      - name: Check the optimized compiler on examples and the Vértice package
         run: |
           cargo run --release --locked -- test examples/collections.kg
           cargo run --release --locked -- test examples/vertice/main.kg
+          cargo run --release --locked -- test examples/data.kg
+          cargo run --release --locked -- check examples/http.kg
+          cargo run --release --locked -- test examples/vertice
+          cargo run --release --locked -- check examples/vertice/recover.kg

@@ -110,12 +110,18 @@ pub struct Signature {
 pub enum Effect {
     Console,
     Clock,
+    FileRead,
+    FileWrite,
+    Network,
 }
 impl Effect {
     pub fn name(self) -> &'static str {
         match self {
             Self::Console => "Console",
             Self::Clock => "Clock",
+            Self::FileRead => "FileRead",
+            Self::FileWrite => "FileWrite",
+            Self::Network => "Network",
         }
     }
 }
@@ -160,6 +166,7 @@ pub enum Kind {
 }
 #[derive(Clone, Copy)]
 pub enum Op {
+    Standard(&'static str),
     Print,
     Input,
     Clock,

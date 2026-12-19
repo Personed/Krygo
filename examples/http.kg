@@ -1,0 +1,22 @@
+import std::http
+import std::json
+import std::text
+
+// Supply the exact origin with --allow-net, then enter a URL on stdin.
+fn title(url: String) -> Result<String, String> uses Network {
+    let response = http::get(url)?
+    if response.status != 200 { return Err("HTTP {response.status}") }
+    let doc = json::parse(response.body)?
+    let field = json::field(doc, "title").unwrap_or(Json::Null)
+    return match json::as_string(field) {
+        Some(value) => Ok(text::upper(value)),
+        None => Err("expected a title string")
+    }
+}
+
+fn main() uses Console, Network {
+    match title(trim(input())) {
+        Ok(value) => { print(value) }
+        Err(message) => { print(message) }
+    }
+}

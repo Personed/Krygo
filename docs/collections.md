@@ -1,6 +1,6 @@
 # Collections, generics and matching
 
-Krygo 0.2.0 treats collections as values. Bindings own their logical contents. A function that updates a collection returns a new value. Reassign a `var` to retain the change.
+Krygo treats collections as values. Bindings own their logical contents. A function that updates a collection returns a new value. Reassign a `var` to retain the change.
 
 ## Lists, arrays and ordered maps
 
@@ -117,6 +117,6 @@ test "errors propagate and missing entries have a fallback" {
 
 ## Projects
 
-`import calendar` loads the sibling file `calendar.kg`. A module name is a single identifier. Use `pub fn`, `pub struct` or `pub enum` for declarations intended for import. Visibility requires a direct import. Top-level declaration names and test names must be unique across the graph. Only the root can define `main`. Cycles and duplicate imports are errors.
+`import calendar` loads the sibling file `calendar.kg`. Use `import calendar as cal` to qualify references. [Project imports](projects.md) can also name packages and nested modules. Use `pub fn`, `pub struct` or `pub enum` for declarations intended for import. Visibility requires a direct import. Top-level declaration names and test names must be unique within their module. Qualify ambiguous imported names. Only the root can define `main`. Cycles and duplicate imports are errors.
 
 `krygo check` validates the entire graph, including tests. `krygo test` runs dependencies before their importers, once per file. For a working project, see [Vértice](../examples/vertice/README.md).

@@ -420,3 +420,6 @@ fn key_bounds_allow_generic_maps_and_rebinding_preserves_order() {
     );
     assert_eq!(p.ok(&["run"]), "");
 }
+
+#[path = "cli/standard.rs"]
+mod standard;

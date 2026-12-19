@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
-use krygo::{compile_project, Target};
+mod manifest;
+use krygo::{compile_package, Target};
 use std::env::{self, consts::EXE_SUFFIX};
 use std::ffi::OsString;
 use std::fs::{self, DirBuilder, File, OpenOptions};
@@ -12,16 +13,22 @@ use std::time::{SystemTime, UNIX_EPOCH};
 const HELP: &str = "\
 Krygo — a native programming language with checked effects
 
-  krygo new DIR                     Start a project with main.kg
-  krygo check [FILE]                Check syntax, types and effects
-  krygo run [FILE] [--record LOG]   Compile and run a program
-  krygo replay FILE LOG             Reuse inputs and verify output
-  krygo test [FILE]                 Run pure tests across all imports
-  krygo build [FILE] [-o PATH]      Build an optimized native program
+  krygo new [--lib] DIR             Create an application or library
+  krygo init [DIR]                  Add a manifest to an existing directory
+  krygo info [DIR]                  Inspect a local package
+  krygo add NAME DIR                Register a project-local library
+  krygo remove NAME                 Remove its manifest entry
+  krygo check [PATH]                Check syntax, types and effects
+  krygo run [PATH] [OPTIONS]        Compile and run a program
+  krygo replay PATH LOG             Replay without file or network effects
+  krygo test [PATH]                 Run pure tests across all imports
+  krygo build [PATH] [-o FILE]      Build an optimized native program
   krygo --version                   Show the compiler version
 
-FILE defaults to main.kg. Compiling an executable requires rustc on PATH.
-Recordings contain readable input and output. Keep private data out of them.";
+PATH is a file or project directory, defaulting to the current directory.
+Run options are --record LOG, --allow-read DIR, --allow-write DIR and
+--allow-net ORIGIN (repeatable). No file or network access by default.
+Compiling an executable requires rustc on PATH. Traces contain full payloads.";
 
 const STARTER: &str = r#"fn greet(name: String) -> String {
     return "Hello, {name}!"
@@ -132,41 +139,65 @@ fn run(args: Vec<OsString>) -> Result<u8> {
             println!("{HELP}");
             return Ok(0);
         }
-        ("new", [dir]) => {
-            let dir = Path::new(dir);
-            fs::create_dir(dir).map_err(|e| path_error(dir, e))?;
-            let file = dir.join("main.kg");
-            fs::write(&file, STARTER).map_err(|e| path_error(&file, e))?;
-            fs::write(dir.join(".gitignore"), "*.ktr\n/main\n/main.exe\n")
-                .map_err(|e| path_error(dir, e))?;
-            println!("created {}", file.display());
+        ("new", [dir]) if !dir.to_string_lossy().starts_with('-') => {
+            manifest::init(Path::new(dir), true, false)?;
+            return Ok(0);
+        }
+        ("new", [flag, dir]) if flag == "--lib" => {
+            manifest::init(Path::new(dir), true, true)?;
+            return Ok(0);
+        }
+        ("init" | "info", args) if args.len() <= 1 => {
+            let dir = args.first().map_or(Path::new("."), Path::new);
+            if cmd == "init" {
+                manifest::init(dir, false, false)?
+            } else {
+                manifest::Project::open(dir)?.info()?
+            }
+            return Ok(0);
+        }
+        ("add", [name, dir]) => {
+            manifest::change(
+                name.to_str().ok_or_else(bad_args)?,
+                Some(dir.to_str().ok_or_else(bad_args)?),
+            )?;
+            return Ok(0);
+        }
+        ("remove", [name]) => {
+            manifest::change(name.to_str().ok_or_else(bad_args)?, None)?;
             return Ok(0);
         }
         _ => {}
     }
     let mut runtime_args: Vec<&std::ffi::OsStr> = Vec::new();
     let mut output = None;
-    let files = match (cmd, rest) {
-        ("run", [files @ .., flag, trace]) if flag == "--record" => {
-            runtime_args.extend([flag.as_os_str(), trace.as_os_str()]);
-            files
+    let mut input = None;
+    if cmd == "replay" {
+        let [path, trace] = rest else {
+            return Err(bad_args());
+        };
+        input = Some(Path::new(path));
+        runtime_args.extend([std::ffi::OsStr::new("--replay"), trace.as_os_str()]);
+    } else if matches!(cmd, "check" | "run" | "test" | "build") {
+        let mut iter = rest.iter();
+        while let Some(arg) = iter.next() {
+            match (cmd, arg.to_str().unwrap_or_default()) {
+                ("run", "--allow-read" | "--allow-write" | "--allow-net" | "--record") => {
+                    let value = iter.next().ok_or_else(bad_args)?;
+                    runtime_args.extend([arg.as_os_str(), value.as_os_str()]);
+                }
+                ("build", "-o") if output.is_none() => {
+                    output = Some(PathBuf::from(iter.next().ok_or_else(bad_args)?))
+                }
+                (_, s) if !s.starts_with('-') && input.is_none() => input = Some(Path::new(arg)),
+                _ => return Err(bad_args()),
+            }
         }
-        ("replay", [_, trace]) => {
-            runtime_args.extend([std::ffi::OsStr::new("--replay"), trace.as_os_str()]);
-            &rest[..1]
-        }
-        ("build", [files @ .., flag, path]) if flag == "-o" => {
-            output = Some(PathBuf::from(path));
-            files
-        }
-        ("run" | "check" | "build" | "test", files) => files,
-        _ => return Err(bad_args()),
-    };
-    let file = match files {
-        [] => Path::new("main.kg"),
-        [p] if !p.to_string_lossy().starts_with('-') => Path::new(p),
-        _ => return Err(bad_args()),
-    };
+    } else {
+        return Err(bad_args());
+    }
+    let project = manifest::Project::open(input.unwrap_or(Path::new("")))?;
+    let file = &project.entry;
     let target = match cmd {
         "check" => Target::Check,
         "test" => Target::Tests,
@@ -175,8 +206,8 @@ fn run(args: Vec<OsString>) -> Result<u8> {
     let src = fs::read_to_string(file).map_err(|e| path_error(file, e))?;
     let mut imports = Vec::new();
     let root = file.file_stem().and_then(|s| s.to_str()).unwrap_or("");
-    let code = compile_project(root, &src, target, |name| {
-        let path = file.with_file_name(format!("{name}.kg"));
+    let code = compile_package(root, &src, target, &project.packages(), |name| {
+        let path = project.module(name)?;
         let text = fs::read_to_string(&path).map_err(|e| path_error(&path, e))?;
         imports.push((path, text.clone()));
         Ok(text)

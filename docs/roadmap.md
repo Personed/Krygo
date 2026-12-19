@@ -2,6 +2,12 @@
 
 Krygo's goal is to keep effects visible as programs grow. For a proposed feature, consider how it reads, how failures are diagnosed and what a recording must contain to replay it. Future milestones are proposals without release dates.
 
+## Implemented in 0.3.0
+
+- [Projects](projects.md) support namespaces, aliases, project manifests, local dependencies and application or library templates.
+- The [standard library](stdlib.md) includes text, math, JSON, bounded files and HTTP. The runtime checks directory and origin grants and records both successful and failed operations.
+- [Vértice](../examples/vertice/README.md) migrates its old journal to a versioned JSON profile, verifies standings and payments from race history, and supports backup and recovery.
+
 ## Implemented in 0.2.0
 
 - A typed intermediate representation separates semantic checks from the bootstrap Rust emitter.
@@ -12,14 +18,9 @@ Krygo's goal is to keep effects visible as programs grow. For a proposed feature
 
 The previous alpha introduced native executables, typed bindings, effect declarations, pure tests and console/clock replay. See the [changelog](../CHANGELOG.md) for compatibility details.
 
-## Next · Projects and data
-
-- Extend sibling imports with namespaces, packages and a small standard library.
-- Add bounded file access, JSON and HTTP under explicit effects. Replay should reuse reads and avoid repeating external writes.
-- Use real project profiles to test migration, version checks and recovery.
-
 ## Tools and performance
 
+- Explore a package registry, version resolution and reproducible lockfiles.
 - Add formatting, structured diagnostics, editor integration and reproducible compiler distributions.
 - Measure compilation time, executable size, peak memory and runtime on portable benchmarks.
 - Explore a native backend behind the typed IR, a C calling convention and WebAssembly.

@@ -1,0 +1,133 @@
+import championship
+import commands
+import std::fs
+import std::json
+import std::text
+
+// State is derived from accepted races. Never use a balance supplied by a file.
+pub struct Session { profile: Profile, journal: List<String> }
+
+pub fn empty_session() -> Session {
+    return Session(profile: fresh(), journal: [])
+}
+
+pub fn advance(session: Session, line: String) -> Result<Session, String> {
+    if len(line) > 512 || text::contains(line, "\n") || text::contains(line, "\r") {
+        return Err("Linha de histórico inválida")
+    }
+    let command = parse_command(line)?
+    let changes = match command { Table(_) => false, _ => true }
+    if !changes { return Err("Consulta fora do histórico") }
+    if len(session.journal) >= 1024 { return Err("Limite de 1024 operações atingido") }
+    let next = apply(session.profile, command)?
+    return Ok(Session(profile: next, journal: push(session.journal, line)))
+}
+
+pub fn migrate(raw: String) -> Result<Session, String> {
+    let lines = text::lines(trim(raw))
+    let wrapped = lines[0] == Some("BEGIN VERTICE 1")
+    if wrapped && lines[len(lines) - 1] != Some("END VERTICE 1") {
+        return Err("Histórico V1 incompleto")
+    }
+    var session = empty_session()
+    for i in 0..len(lines) {
+        let line = trim(lines[i].unwrap_or(""))
+        if !wrapped || (i > 0 && i < len(lines) - 1) {
+            if line != "" { session = advance(session, line)? }
+        }
+    }
+    if !wrapped && len(session.journal) == 0 { return Err("Histórico vazio") }
+    return Ok(session)
+}
+
+pub fn encode_profile(session: Session) -> Result<String, String> {
+    var entries: List<Json> = []
+    for line in session.journal { entries = push(entries, Json::String(line)) }
+    let doc = Json::Object({
+        "format": Json::String("vertice"),
+        "version": Json::Int(2),
+        "credits": Json::Int(session.profile.credits),
+        "journal": Json::Array(entries)
+    })
+    return json::stringify(doc)
+}
+
+pub fn decode_profile(raw: String) -> Result<Session, String> {
+    let doc = json::parse(raw)?
+    if json::field(doc, "format") != Some(Json::String("vertice")) {
+        return Err("Formato de perfil desconhecido")
+    }
+    if json::field(doc, "version") != Some(Json::Int(2)) {
+        return Err("Versão de perfil incompatível")
+    }
+    let journal = require(json::field(doc, "journal"), "Histórico ausente")?
+    var session = empty_session()
+    match journal {
+        Json::Array(entries) => {
+            if len(entries) > 1024 { return Err("Histórico grande demais") }
+            for entry in entries {
+                let line = require(json::as_string(entry), "Comando inválido no perfil")?
+                session = advance(session, line)?
+            }
+        }
+        _ => { return Err("Histórico inválido") }
+    }
+    if json::field(doc, "credits") != Some(Json::Int(session.profile.credits)) {
+        return Err("Saldo divergente do histórico")
+    }
+    return Ok(session)
+}
+
+pub fn load_profile() -> Result<Session, String> uses FileRead {
+    if fs::exists("profile.json")? { return decode_profile(fs::read("profile.json")?) }
+    if fs::exists("profile.backup.json")? {
+        return Err("Perfil principal ausente. Há uma cópia para recuperar")
+    }
+    if fs::exists("profile.v1")? { return migrate(fs::read("profile.v1")?) }
+    return Ok(empty_session())
+}
+
+pub fn save_profile(session: Session) -> Result<Int, String> uses FileRead, FileWrite {
+    let current = encode_profile(session)?
+    if fs::exists("profile.json")? {
+        let prior = fs::read("profile.json")?
+        let valid = decode_profile(prior)?
+        if prior == current { return Ok(0) }
+        let bytes = fs::write("profile.backup.json", prior)?
+        return fs::write("profile.json", current)
+    }
+    return fs::create("profile.json", current)
+}
+
+// Restoration is explicit. A bad backup never replaces the primary file.
+pub fn restore_profile() -> Result<Int, String> uses FileRead, FileWrite {
+    let backup = fs::read("profile.backup.json")?
+    let checked = decode_profile(backup)?
+    if fs::exists("profile.json")? {
+        let preserved = fs::create("profile.before-restore.json", fs::read("profile.json")?)?
+        return fs::write("profile.json", backup)
+    }
+    return fs::create("profile.json", backup)
+}
+
+test "migrate a V1 race without duplicating its payout" {
+    let line = "race 0 costa 0 69000 me,bot0,bot1,bot2,bot3,bot4,bot5,bot6"
+    let old = "BEGIN VERTICE 1\r\nstart 0 0 7\r\n{line}\r\nEND VERTICE 1\r\n"
+    let session = migrate(old).unwrap_or(empty_session())
+    assert_eq(session.profile.credits, 5000)
+    let raw = encode_profile(session).unwrap_or("")
+    assert_eq(decode_profile(raw), Ok(session))
+    assert(!advance(session, line).is_ok())
+    assert(!decode_profile(text::replace(raw, "5000", "9000")).is_ok())
+    assert(!decode_profile(text::replace(raw, "costa", "bad id")).is_ok())
+}
+
+test "reject truncated journals, incompatible versions and invalid commands" {
+    assert(!migrate("BEGIN VERTICE 1\nstart 0 0 7").is_ok())
+    assert(!migrate("start 0 0 7\ntable 0").is_ok())
+    let raw = encode_profile(empty_session()).unwrap_or("")
+    assert(!decode_profile(text::replace(raw, "2", "3")).is_ok())
+    assert(!decode_profile(text::replace(raw, "[]", "[true]")).is_ok())
+    assert(!decode_profile("{{").is_ok())
+    assert(!decode_profile("[]").is_ok())
+}

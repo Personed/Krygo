@@ -2,7 +2,9 @@ use super::*;
 
 pub(super) type Subst = HashMap<Generic, Ty>;
 
-fn builtin_types() -> [Data; 2] {
+const BUILTIN_COUNT: usize = 4;
+fn builtin_types() -> [Data; BUILTIN_COUNT] {
+    let json = || Ty::Named("Json".into(), vec![]);
     let param = |n: &str| Ty::Param(n.into());
     [
         Data {
@@ -21,10 +23,42 @@ fn builtin_types() -> [Data; 2] {
                 ("Err".into(), vec![param("E")]),
             ]),
         },
+        Data {
+            name: "Json".into(),
+            params: vec![],
+            shape: Shape::Enum(vec![
+                ("Null".into(), vec![]),
+                ("Bool".into(), vec![Ty::Bool]),
+                ("Int".into(), vec![Ty::Int]),
+                ("Float".into(), vec![Ty::Float]),
+                ("String".into(), vec![Ty::Text]),
+                ("Array".into(), vec![Ty::List(Box::new(json()))]),
+                (
+                    "Object".into(),
+                    vec![Ty::Map(Box::new(Ty::Text), Box::new(json()))],
+                ),
+            ]),
+        },
+        Data {
+            name: "HttpResponse".into(),
+            params: vec![],
+            shape: Shape::Record(vec![("status".into(), Ty::Int), ("body".into(), Ty::Text)]),
+        },
     ]
 }
 const CORE: &[&str] = &[
-    "Int", "Float", "Bool", "String", "Unit", "Array", "List", "Map", "Option", "Result",
+    "Int",
+    "Float",
+    "Bool",
+    "String",
+    "Unit",
+    "Array",
+    "List",
+    "Map",
+    "Option",
+    "Result",
+    "Json",
+    "HttpResponse",
 ];
 
 pub(super) struct Symbols {
@@ -47,7 +81,10 @@ impl Symbols {
         for g in names {
             let name = &g.name;
             unique(&mut seen, name)?;
-            if CORE.contains(&name.text.as_str()) || self.data(&name.text).is_some() {
+            let visible = self.access.resolve(name.at, &name.text).ok();
+            if CORE.contains(&name.text.as_str())
+                || visible.as_deref().and_then(|s| self.data(s)).is_some()
+            {
                 return Err(name
                     .at
                     .error("E060", "type parameter shadows an existing type"));
@@ -57,7 +94,13 @@ impl Symbols {
     }
     pub fn resolve(&self, spec: &ast::Spec, generics: &[Generic]) -> Result<Ty> {
         let at = spec.name.at;
-        let name = spec.name.text.as_str();
+        let parameter = generics.iter().find(|p| p.name == spec.name.text);
+        let resolved = if parameter.is_some() {
+            spec.name.text.clone()
+        } else {
+            self.access.resolve(at, &spec.name.text)?
+        };
+        let name = resolved.as_str();
         let mut args = spec
             .args
             .iter()
@@ -66,7 +109,6 @@ impl Symbols {
         if name == "Unit" {
             return Err(at.error("E021", "Unit is only a function result"));
         }
-        let parameter = generics.iter().find(|p| p.name == name);
         let expected = match name {
             "List" | "Array" => 1,
             "Map" => 2,
@@ -184,7 +226,7 @@ impl Symbols {
                         .error("E060", format!("unused type parameter '{}'", p.text)));
                 }
             }
-            table.data[index + 2].shape = shape;
+            table.data[index + BUILTIN_COUNT].shape = shape;
         }
         table.layouts(m)?;
         let mut entry = false;
@@ -205,10 +247,16 @@ impl Symbols {
                 effects.push(match e.text.as_str() {
                     "Clock" => Effect::Clock,
                     "Console" => Effect::Console,
+                    "FileRead" => Effect::FileRead,
+                    "FileWrite" => Effect::FileWrite,
+                    "Network" => Effect::Network,
                     _ => {
                         return Err(e.at.error(
                             "E023",
-                            format!("unknown effect '{}', expected Console or Clock", e.text),
+                            format!(
+                                "unknown effect '{}', expected Console, Clock, FileRead, FileWrite or Network",
+                                e.text
+                            ),
                         ))
                     }
                 });
@@ -258,8 +306,8 @@ impl Symbols {
                 _ => true,
             }
         }
-        let mut done: HashSet<&str> = ["Option", "Result"].into();
-        let mut pending: Vec<_> = self.data.iter().skip(2).collect();
+        let mut done: HashSet<&str> = ["Option", "Result", "Json", "HttpResponse"].into();
+        let mut pending: Vec<_> = self.data.iter().skip(BUILTIN_COUNT).collect();
         while !pending.is_empty() {
             let prev = pending.len();
             pending.retain(|d| {

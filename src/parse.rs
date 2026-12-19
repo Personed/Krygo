@@ -4,7 +4,7 @@ use crate::{
     Result,
 };
 
-const RESERVED: &[&str] = &[
+pub(crate) const RESERVED: &[&str] = &[
     "fn", "uses", "let", "var", "if", "else", "while", "for", "in", "return", "true", "false",
     "struct", "test", "enum", "match", "import", "pub",
 ];
@@ -18,7 +18,9 @@ pub fn module(tokens: Vec<Token>) -> Result<Module> {
     let mut module = Module::default();
     while p.here().tag != Tag::End {
         if p.take("import") {
-            module.imports.push(p.name()?);
+            let path = p.path()?;
+            let alias = if p.take("as") { Some(p.name()?) } else { None };
+            module.imports.push(Import { path, alias });
             p.take(";");
             continue;
         }
@@ -387,7 +389,7 @@ impl Parser {
 
     fn path(&mut self) -> Result<Name> {
         let mut first = self.name()?;
-        if self.take("::") {
+        while self.take("::") {
             first.text.push_str("::");
             first.text.push_str(&self.name()?.text);
         }
@@ -451,7 +453,7 @@ impl Parser {
                             && self.tokens[i + 1].value == "(";
                     }
                 }
-                "," | "[" | "]" | ";" => {}
+                "," | "[" | "]" | ";" | "::" => {}
                 _ => return false,
             }
         }
@@ -506,7 +508,7 @@ impl Parser {
                 size,
             }
         } else {
-            let name = self.name()?;
+            let name = self.path()?;
             let mut size = None;
             let args = if name.text == "Array" && self.take("<") {
                 let el = self.spec()?;

@@ -95,7 +95,12 @@ pub(crate) fn validate(
         tests.push((name.text.clone(), cx.body(body)?.0));
     }
     Ok(Program {
-        types: table.data.into_iter().skip(2).collect(),
+        // Option and Result use the native representation. Emit all other types.
+        types: table
+            .data
+            .into_iter()
+            .filter(|d| !matches!(d.name.as_str(), "Option" | "Result"))
+            .collect(),
         functions,
         tests,
     })

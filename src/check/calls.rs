@@ -124,8 +124,29 @@ impl Context<'_> {
         args: &[(Option<Name>, ast::Expr)],
         hint: Option<&Ty>,
     ) -> Result<(Ty, Kind)> {
-        let name = n.text.as_str();
-        self.table.access.check(n.at, name)?;
+        let access = &self.table.access;
+        if let Some(path) = access.standard(n.at, &n.text) {
+            let spec = crate::stdlib::function(&path).ok_or_else(|| {
+                n.at.error("E056", format!("unknown standard function '{}'", n.text))
+            })?;
+            positional(args)?;
+            arity(n, spec.params.len(), args.len())?;
+            if let Some(effect) = spec.effect {
+                self.effect(n, effect)?
+            }
+            let inputs = spec
+                .params
+                .into_iter()
+                .zip(args)
+                .map(|(ty, (_, arg))| (ty, arg))
+                .collect();
+            let (result, _, values) =
+                self.instantiate(n, &[], explicit, &spec.result, hint, inputs)?;
+            return Ok((result, Kind::Op(Op::Standard(spec.symbol), values)));
+        }
+        let resolved = access.resolve(n.at, &n.text)?;
+        let name = resolved.as_str();
+        access.check(n.at, name)?;
         if let Some(d) = self.table.data(name) {
             let Shape::Record(fields) = &d.shape else {
                 return Err(n
@@ -201,17 +222,20 @@ impl Context<'_> {
         hint: Option<&Ty>,
         bare: bool,
     ) -> Result<(Ty, Kind)> {
-        let (owner, tag) = match n.text.split_once("::") {
-            Some((a, b)) => (Some(a), b),
+        let (owner, tag) = match n.text.rsplit_once("::") {
+            Some((a, b)) => (Some(self.table.access.resolve(n.at, a)?), b),
             None => (None, n.text.as_str()),
         };
         let mut choices = Vec::new();
         for d in &self.table.data {
-            if owner.is_some_and(|s| s != d.name) {
+            if owner.as_ref().is_some_and(|s| *s != d.name) {
                 continue;
             }
             if let Shape::Enum(tags) = &d.shape {
                 if let Some((_, fields)) = tags.iter().find(|(name, _)| name == tag) {
+                    if owner.is_none() && !self.table.access.open_enum(n.at, &d.name) {
+                        continue;
+                    }
                     choices.push((d, fields));
                 }
             }

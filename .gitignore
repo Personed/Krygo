@@ -4,3 +4,8 @@
 *.pdb
 *.dSYM/
 .DS_Store
+/saves/
+profile.json
+profile.v1
+profile.backup.json
+profile.before-restore.json

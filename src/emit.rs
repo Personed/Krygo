@@ -198,6 +198,10 @@ fn builtin(op: Op, args: &[Expr], loc: &str) -> String {
     let arg = |i: usize| expr(&args[i]);
     let host = || place(&args[0]);
     match op {
+        Standard(symbol) => format!(
+            "rt.{symbol}({})",
+            args.iter().map(expr).collect::<Vec<_>>().join(",")
+        ),
         Print => format!("rt.output(({}).to_string())", host()),
         Str => format!("({}).to_string()", host()),
         Input => "rt.input()".into(),
@@ -300,6 +304,15 @@ fn block(stmts: &Block) -> String {
 
 pub(crate) fn rust(program: &Program, target: Target) -> String {
     let mut out = String::from(include_str!("runtime.rs"));
+    for source in [
+        include_str!("runtime/stdlib.rs"),
+        include_str!("runtime/json.rs"),
+        include_str!("runtime/files.rs"),
+        include_str!("runtime/http.rs"),
+    ] {
+        out.push_str(source);
+        out.push('\n');
+    }
     for data in &program.types {
         writeln!(out, "#[derive(Clone, Debug, PartialEq)]").unwrap();
         let decl = format!("Data_{}{}", data.name, parameters(&data.params, false));

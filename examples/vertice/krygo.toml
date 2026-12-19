@@ -1,0 +1,4 @@
+[package]
+name = "vertice"
+version = "0.3.0"
+entry = "profile.kg"

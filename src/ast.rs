@@ -20,8 +20,13 @@ pub struct Module {
     pub data: Vec<Data>,
     pub functions: Vec<Function>,
     pub tests: Vec<(Name, Block)>,
-    pub imports: Vec<Name>,
+    pub imports: Vec<Import>,
     pub exports: Vec<Name>,
+}
+
+pub struct Import {
+    pub path: Name,
+    pub alias: Option<Name>,
 }
 
 pub struct Generic {

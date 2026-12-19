@@ -1,15 +1,17 @@
 # Working on Krygo
 
-Run from the repository root with Rust, Cargo, rustfmt, Clippy and a host linker available.
+Run from the repository root with Rust, Cargo, rustfmt, Clippy, curl and a host linker available. HTTP tests use a loopback server.
 
 ```sh
 cargo fmt --check
-rustfmt --edition 2021 --check src/runtime.rs
+rustfmt --edition 2021 --check src/runtime.rs src/runtime/files.rs src/runtime/http.rs src/runtime/json.rs src/runtime/stdlib.rs
 cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
 cargo build --release --locked
 cargo run --locked -- test examples/collections.kg
 cargo run --locked -- test examples/vertice/main.kg
+cargo run --locked -- test examples/data.kg
+cargo run --locked -- test examples/vertice
 ```
 
 The compiler has no third-party crate dependencies. After installing the toolchain you can run Cargo offline.
@@ -21,7 +23,10 @@ The compiler has no third-party crate dependencies. After installing the toolcha
 | [lex.rs](src/lex.rs) | Tokenize source and track positions |
 | [parse.rs](src/parse.rs) | Parse declarations, blocks and expressions by precedence |
 | [ast.rs](src/ast.rs) | Define the syntax tree |
-| [project.rs](src/project.rs) | Resolve sibling imports, visibility and dependency cycles |
+| [project.rs](src/project.rs) | Resolve module paths, visibility, namespaces and dependency cycles |
+| [manifest.rs](src/manifest.rs) | Read project metadata and edit local dependencies in the CLI |
+| [stdlib.rs](src/stdlib.rs) | Define standard library signatures, effects and native symbols |
+| [runtime/](src/runtime/) | Implement standard functions in the generated application |
 | [check.rs](src/check.rs) | Validate declarations, effects, lexical scopes and control flow |
 | [types.rs](src/check/types.rs) | Collect signatures, resolve type parameters and validate layouts |
 | [expression.rs](src/check/expression.rs) | Give each expression a checked type |
@@ -32,9 +37,9 @@ The compiler has no third-party crate dependencies. After installing the toolcha
 | [runtime.rs](src/runtime.rs) | Implement checked operations and the trace protocol in generated programs |
 | [main.rs](src/main.rs) | Drive the CLI, backend, temporary directory and executable installation |
 
-The public `krygo::compile` function takes source text and a `Target`. For multiple modules, use `compile_project` with a root name, source, target and a sibling-source loader. Check mode returns an empty string after validation and skips the emitter. Application and test modes return Rust source. The CLI is responsible for invoking `rustc`.
+The public `krygo::compile` function takes source text and a `Target`. For multiple modules, use `compile_project` with a root name, source, target and a logical-path loader. Use `compile_package` to supply local package aliases. Check mode returns an empty string after validation and skips the emitter. Application and test modes return Rust source. The CLI is responsible for invoking `rustc`.
 
-Add a positive case and a diagnostic case in [compiler tests](tests/compiler.rs) or [0.2 diagnostics](tests/v02.rs) for syntax or type-system changes. Cover observable behavior in [CLI tests](tests/cli.rs). The runtime is embedded as text, so format it separately. Keep all source strings escaped at the backend boundary. For changes to the runtime protocol, test recording, successful replay, an intentional mismatch and truncated input.
+Add a positive case and a diagnostic case in [compiler tests](tests/compiler.rs), [0.2 diagnostics](tests/v02.rs) or [0.3 diagnostics](tests/v03.rs) for syntax or type-system changes. Cover observable behavior in [CLI tests](tests/cli.rs). The runtime is embedded as text, so format it separately. Keep all source strings escaped at the backend boundary. For changes to the runtime protocol, test recording, successful replay, an intentional mismatch and truncated input.
 
 Use synthetic data in tests and examples. Recordings and local executables belong outside Git.
 

@@ -2,9 +2,9 @@
 
 **A native language for programs you can replay.**
 
-[Get started](#get-started) · [Language guide](docs/language.md) · [Vértice](examples/vertice/README.md) · [Replay](docs/replay.md) · [Roadmap](docs/roadmap.md) · [Português](docs/pt-BR.md)
+[Get started](#get-started) · [Language guide](docs/language.md) · [Standard library](docs/stdlib.md) · [Projects](docs/projects.md) · [Vértice](examples/vertice/README.md) · [Replay](docs/replay.md) · [Roadmap](docs/roadmap.md) · [Português](docs/pt-BR.md)
 
-Krygo is an experimental, statically typed programming language. Functions declare their access to the console and the clock. Record a run once, change the code, and replay it to find the first event that changed.
+Krygo is an experimental, statically typed programming language. Functions declare access to the console, clock, files and network. Record a run once, change the code, and replay it to find the first event that changed.
 
 ```rust
 fn greeting(name: String) -> String {
@@ -26,7 +26,29 @@ test "names keep their accents" {
 
 This is [a complete program](examples/session.kg). The greeting has no external effects. The compiler checks that every caller of an effectful function declares the effects it uses, including indirect calls.
 
-## New in 0.2.0
+## New in 0.3.0
+
+Krygo programs can now read and write files, exchange JSON over HTTP and reuse the recorded results offline. The [standard library](docs/stdlib.md) also includes pure text and math functions. [Local packages](docs/projects.md) let modules share code without sharing all their names.
+
+```rust
+import std::fs
+import std::json
+
+fn load(path: String) -> Result<Json, String> uses FileRead {
+    return json::parse(fs::read(path)?)
+}
+
+fn main() uses Console, FileRead {
+    match load("profile.json") {
+        Ok(doc) => { print(json::field(doc, "credits").is_some()) }
+        Err(message) => { print(message) }
+    }
+}
+```
+
+A declaration like `uses FileRead` tells the compiler what a function can do. A runtime option like `--allow-read saves` selects the directory it may access. Recordings include the file contents, HTTP bodies and failures. A replay compares the arguments and reuses those results without reading the original files, writing data or sending requests.
+
+## Language basics
 
 [Typed collections and generics](docs/collections.md) make it possible to model real data. A checked lookup returns an option, and the compiler requires a match to cover every case.
 
@@ -48,7 +70,7 @@ Try [the collection example](examples/collections.kg) for records, ordered maps,
 
 ## Get started
 
-Krygo needs Rust 1.80 or later, Cargo and a native linker. The compiler and generated programs use only the Rust standard library. From the repository root, run
+Krygo needs Rust 1.80 or later, Cargo and a native linker. The compiler and generated programs have no third-party crate dependencies. Live HTTP and HTTPS requests use the system `curl` executable. From the repository root, run
 
 ```sh
 cargo install --path . --locked --offline
@@ -60,15 +82,16 @@ To try it without installing, use `cargo run --locked -- run examples/hello.kg`.
 
 ### Run the Vértice championship
 
-The [Vértice project](examples/vertice/README.md) calculates eight-driver standings, prevents duplicate rewards and saves an event journal. Its four Krygo modules cover three calendars. Run the sample season from the repository root in a POSIX shell.
+The [Vértice project](examples/vertice/README.md) calculates eight-driver standings, prevents duplicate rewards and saves an event journal. Its Krygo modules cover three calendars. Run the sample season from the repository root in a POSIX shell.
 
 ```sh
-krygo test examples/vertice/main.kg
-krygo run examples/vertice/main.kg --record cup.ktr < examples/vertice/season.txt
-krygo replay examples/vertice/main.kg cup.ktr
+mkdir saves
+krygo test examples/vertice
+krygo run examples/vertice --allow-read saves --allow-write saves --record cup.ktr < examples/vertice/season.txt
+krygo replay examples/vertice cup.ktr
 ```
 
-The sample player finishes first, second and first. The final table awards 68 points and 13,350 credits. See [the Portuguese guide](examples/vertice/README.md) for PowerShell instructions, interactive commands and resuming a season.
+The `save` command writes `saves/profile.json`. Start a new session with the same grants to resume. Use `examples/vertice/main.kg` for the original console-only journal. The sample player finishes first, second and first. The final table awards 68 points and 13,350 credits. See [the Portuguese guide](examples/vertice/README.md) for PowerShell instructions, interactive commands and resuming a season.
 
 ### Catch a regression
 
@@ -95,14 +118,16 @@ Run the resulting program with `./main` on Linux or macOS, or `.\main.exe` on Wi
 
 | Command | What it does |
 | --- | --- |
-| `krygo new DIR` | Creates a directory, a main function and a test |
+| `krygo new [--lib] DIR` | Creates a package and a test |
+| `krygo init [DIR]`, `krygo info [DIR]` | Initializes or inspects a project |
+| `krygo add NAME DIR`, `krygo remove NAME` | Manages local libraries in `krygo.toml` |
 | `krygo check [FILE]` | Checks the root and its imported modules without invoking the backend |
-| `krygo run [FILE] [--record LOG]` | Compiles and runs the program |
+| `krygo run [FILE] [OPTIONS]` | Runs with optional recording and [explicit grants](docs/stdlib.md) |
 | `krygo replay FILE LOG` | Replays inputs and checks outputs in order |
 | `krygo test [FILE]` | Runs the project's pure tests, stopping on the first failure |
 | `krygo build [FILE] [-o PATH]` | Creates an optimized executable at a new path |
 
-Omit `FILE` to use `main.kg` where shown. Build defaults to the file stem in your working directory. Choose a fresh output name to keep an older build.
+`FILE` can also be a project directory. The default is the current directory, using the manifest entry or `main.kg`. Build defaults to the file stem in your working directory. Choose a fresh output name to keep an older build.
 
 ## What works today
 
@@ -113,11 +138,13 @@ Omit `FILE` to use `main.kg` where shown. Build defaults to the file stem in you
 | [Fibonacci](examples/fibonacci.kg) | Mutable locals, range loops and checked arithmetic |
 | [Session](examples/session.kg) | Console input, time and replay |
 | [Collections](examples/collections.kg) | Arrays, lists, maps, generic records and exhaustive matching |
-| [Vértice](examples/vertice/main.kg) | Multi-file programs, imports, error propagation and project tests |
+| [Data](examples/data.kg) | JSON, Unicode, math and strict input validation |
+| [HTTP](examples/http.kg) | Origin grants, response handling and offline replay |
+| [Vértice](examples/vertice/profile.kg) | Multi-file programs, persistent profiles, migration and recovery |
 
 The bootstrap compiler has its own lexer, parser, type checker and effect checker. It produces a [typed intermediate representation](src/ir.rs). A separate [emitter](src/emit.rs) lowers it to Rust. The CLI invokes `rustc` for native code generation. The [runtime](src/runtime.rs) is embedded in the generated program.
 
-**0.2.0** supports local sibling modules and sequential execution. Package management, concurrency and a source-level debugger remain on the [roadmap](docs/roadmap.md). Syntax and trace formats can change before 1.0.
+**0.3.0** supports local packages and sequential execution. A package registry, concurrency and a source-level debugger remain on the [roadmap](docs/roadmap.md). Syntax and trace formats can change before 1.0.
 
 ## Contributing
 
