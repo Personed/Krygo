@@ -1,0 +1,40 @@
+// Retain a rolling telemetry window and an older snapshot while allocating
+// fresh records. Neither set of records may go stale during a collection.
+struct Sample {
+    driver: Int,
+    sectors: List<Int>
+}
+
+fn capture(i: Int) -> Sample {
+    return Sample(driver: i % 79, sectors: [i, i + 11, i + 23])
+}
+
+fn replay(n: Int) -> Int {
+    var window: List<Sample> = []
+    for i in 0..128 {
+        window = push(window, capture(i))
+    }
+    var saved = window
+    var total = 0
+    for i in 0..n {
+        let sample = capture(i + 128)
+        window = set(window, i % 128, sample).unwrap_or(window)
+        if i % 4096 == 0 {
+            saved = window
+        }
+        let recent = window[(i * 17) % 128].unwrap_or(sample)
+        let prior = saved[(i * 23) % 128].unwrap_or(sample)
+        total = total + recent.sectors[i % 3].unwrap_or(0) + prior.sectors[2].unwrap_or(0) + prior.driver
+    }
+    return total
+}
+
+fn main() uses Console {
+    print(replay(250000))
+}
+
+test "telemetry survives window replacement" {
+    assert_eq(replay(0), 0)
+    assert_eq(replay(1), 128 + 151 + 49)
+    assert_eq(replay(2), 328 + 28 + 46 + 23)
+}

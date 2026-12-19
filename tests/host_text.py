@@ -7,7 +7,7 @@ from tempfile import TemporaryDirectory
 
 EXT = ".exe" if os.name == "nt" else ""
 CLI = Path(__file__).resolve().parents[1] / "target/release" / ("krygo" + EXT)
-CASES = 4000
+RANDOM_CASES = 4000
 PROGRAM = r'''
 import std::text
 
@@ -44,8 +44,17 @@ def inputs():
     # Include combining marks, expanding case mappings, NUL and four-byte
     # scalars. Avoid contextual case rules such as Greek final sigma.
     alphabet = "abCD193.,\t ǅİßĀαζáãƒक\0漢🚗🫧➜\u0301\u2003\u3000"
-    lines = [str(CASES)]
-    for _ in range(CASES):
+    # Reuse identical byte sizes with different scalar counts. Exercise
+    # case conversion and replacement just below, at and above stack capacity.
+    edges = [("abcD", "D", "☕"), ("🚗", "🚗", "車"), ("éß", "ß", "")]
+    for width in (127, 128, 129, 511, 512, 513):
+        edges.extend([("A" * width, "A", "é"), ("İ" * width, "İ", "b"),
+                      ("x" * (width - 3) + "ßa", "x", "ab")])
+    cases = RANDOM_CASES + len(edges)
+    lines = [str(cases)]
+    for row in edges:
+        lines.extend(row)
+    for _ in range(RANDOM_CASES):
         size = rng.choice([0, 1, 4, 7, 21, 63, 128, 255, 256, 257, 384])
         row = "".join(rng.choices(alphabet, k=size))
         sep = rng.choice(["", "ab", "a", "ß", "🚗", "\0", "漢", "ΑΑ", "✨", row[:rng.randrange(7)]])
@@ -58,13 +67,13 @@ def inputs():
         pages.append(" ".join(chr(c) for c in range(max(128, first), first + 4096)
                               if not 0xD800 <= c <= 0xDFFF))
     lines.extend([str(len(pages)), *pages])
-    return ("\n".join(lines) + "\n").encode("utf-8"), len(pages)
+    return ("\n".join(lines) + "\n").encode("utf-8"), len(pages), cases
 
 
 def exercise(root):
     source = root / "text.kg"
     source.write_text(PROGRAM, encoding="utf-8")
-    data, pages = inputs()
+    data, pages, cases = inputs()
 
     def run(target):
         binary = root / (target + EXT)
@@ -74,16 +83,16 @@ def exercise(root):
 
     expected = run("rust")
     actual = run("host")
-    assert expected.count(b"\n") == CASES * 10 + pages * 2
+    assert expected.count(b"\n") == cases * 10 + pages * 2
     if actual != expected:
         for i, (a, b) in enumerate(zip(actual.split(b"\n"), expected.split(b"\n"))):
             if a != b:
-                if i >= CASES * 10:
-                    page, direction = divmod(i - CASES * 10, 2)
+                if i >= cases * 10:
+                    page, direction = divmod(i - cases * 10, 2)
                     raise AssertionError(f"Unicode page {page}, conversion {direction} differs")
                 raise AssertionError(f"case {i // 10}, output {i % 10}: {a!r} != {b!r}")
         raise AssertionError("different output lengths")
-    print(f"Host matched Rust for {CASES} UTF-8 cases and {CASES * 10} outputs")
+    print(f"Host matched Rust for {cases} UTF-8 cases and {cases * 10} outputs")
     print("Uppercase and lowercase matched Rust on every isolated non-ASCII scalar")
 
 

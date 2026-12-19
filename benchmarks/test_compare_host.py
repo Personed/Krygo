@@ -8,6 +8,32 @@ import compare_host as host
 
 
 class HostComparison(unittest.TestCase):
+    def test_string_checksum(self):
+        feed = "　 " + " → ".join(["São Paulo • 東京 • Nürburgring • Côte d’Azur 🚗"] * 4)
+        names = ["Álex", "Zoë", "李", "Andre\u0301"]
+        states = ["pit stop   ", "volta rápida　", "🏁 chegada  "]
+        total = 0
+        for i in range(80000):
+            line = " | ".join([feed, names[i % 4], states[i % 3]]).strip()
+            total += len(line) - len(feed)
+            if "🏁" in line:
+                total += len(line)
+        self.assertEqual(str(total), host.WORKLOADS["strings"])
+
+    def test_telemetry_checksum(self):
+        def sample(i):
+            return (i % 79, (i, i + 11, i + 23))
+
+        window = [sample(i) for i in range(128)]
+        total = 0
+        for i in range(250000):
+            window[i % 128] = sample(i + 128)
+            if i % 4096 == 0:
+                saved = window.copy()
+            prior = saved[i * 23 % 128]
+            total += window[i * 17 % 128][1][i % 3] + prior[1][2] + prior[0]
+        self.assertEqual(str(total), host.WORKLOADS["gc"])
+
     def test_collection_checksums(self):
         laps = [60000 + (i * 7919) % 60001 for i in range(4096)]
         total = 2 * sum(laps) + 5 * sum(i % 13 for i in range(len(laps)))
@@ -18,6 +44,21 @@ class HostComparison(unittest.TestCase):
             scores[i * 727 % len(scores)] += 1 + i * 13 % 25
         active = sum((i + 1) * score for i, score in enumerate(scores) if i % 4)
         self.assertEqual(str(sum(scores) + active), host.WORKLOADS["map"])
+
+    @patch.object(host.subprocess, "run")
+    def test_collector_diagnostics(self, execute):
+        base = ("krygo memory: live=0 peak=128 collections=3\n"
+                "allocator calls=4 requested=192\n")
+
+        def stats(extra):
+            execute.return_value = subprocess.CompletedProcess([], 0, "42\n", base + extra)
+            return host.diagnostics([Path("test")], Path(__file__), "42")
+
+        self.assertNotIn("reserved_peak", stats(""))
+        self.assertEqual(stats("krygo gc: reused=4 reserved_peak=192 cached=0")["reused"], 4)
+        for peak, cached in [(127, 0), (128 + 131073, 0), (192, 1)]:
+            with self.assertRaises(ValueError):
+                stats(f"krygo gc: reused=4 reserved_peak={peak} cached={cached}")
 
     @patch.object(host, "LINUX_STATS", False)
     def test_portable_run_requires_the_expected_answer(self):

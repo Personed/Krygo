@@ -18,7 +18,7 @@ krygo run examples/collections.kg --target native
 krygo run examples/data.kg --target host
 ```
 
-O destino `host` sempre usa a ferramenta C. Ele aceita strings UTF-8, floats, arrays, listas, mapas ordenados, estruturas, genéricos, enums, JSON e arquivos com permissões explícitas. O coletor da Krygo percorre os valores vivos e libera blocos sem referências. Defina `KRYGO_MEMORY_STATS=1` para conferir a memória gerenciada e o número de coletas.
+O destino `host` sempre usa a ferramenta C. Ele aceita strings UTF-8, floats, arrays, listas, mapas ordenados, estruturas, genéricos, enums, JSON e arquivos com permissões explícitas. O coletor da Krygo percorre os valores vivos e libera blocos sem referências. Defina `KRYGO_MEMORY_STATS=1` para conferir a memória gerenciada e o número de coletas. Com `KRYGO_GC_STATS=1`, também é possível ver quantos blocos foram reutilizados, o pico de memória com o cache e os bytes que ficaram em cache ao encerrar.
 
 No Linux x86-64, `native` ainda gera ELF diretamente para programas escalares. Para gerar esse mesmo formato a partir de outro sistema, use `--target elf`. O compilador simplifica constantes e desvios, preserva erros de aritmética e usa registradores para os valores mais lidos. Rede, relógio, tarefas, TLS, gravação e replay continuam no destino padrão `rust`.
 
@@ -71,6 +71,20 @@ O tempo de execução inclui a inicialização de cada processo, inclusive da JV
 
 Para compartilhar uma medição, informe o commit e o ambiente e anexe os arquivos `summary.md` e `samples.json` de `target/benchmarks/`. A CI publica os dois no artefato `krygo-benchmarks-linux-x64`.
 
+### Compilação, strings e coleta de lixo no C11
+
+O [relatório com nove programas](../benchmarks/results/text-gc/README.md) compara os commits `7211ac3` e `baa8ea9`. Ambos usam a versão 0.7.1. No Linux do GitHub Actions, o tempo de compilação caiu 12,0% na média geométrica. As 80 mil mensagens multilíngues passaram de 34,667 para 10,941 ms. O teste de 250 mil atualizações de telemetria passou de 19,822 para 15,592 ms.
+
+Na telemetria, as chamadas ao alocador caíram de 500.335 para 6.809. O pico de memória com o cache subiu de 165.568 para 166.624 bytes. O coletor pode manter até 128 KiB em blocos pequenos até a próxima coleta. No macOS, o programa de mensagens rodou 4,63 vezes mais rápido, mas levou 22,2% a mais para compilar. A tabela completa traz as medições por plataforma.
+
+Para reproduzir a comparação, execute estes comandos na raiz do projeto. Use uma pasta nova para a segunda cópia do repositório.
+
+```sh
+git worktree add --detach ../krygo-collections 7211ac38744e9ca78104b54a83d6c1787030acfa
+python3 -m unittest discover -s benchmarks
+python3 -X utf8 benchmarks/compare_host.py --baseline ../krygo-collections
+```
+
 ### Atualizações de listas e mapas no C11
 
 A [comparação de coleções](../benchmarks/results/collections/README.md) usa como base o commit `4ce6140`, que já inclui as melhorias posteriores à 0.7.1. O programa `list` registra uma sessão de 4.096 voltas. O programa conserva os tempos originais e aplica penalidades a uma segunda versão. Em `map`, são distribuídas 16.384 pontuações a 1.024 pilotos. A classificação anterior continua disponível depois de 256 remoções. Nos quatro ambientes, `list` rodou de 6,71 a 31,84 vezes mais rápido e `map` de 4,72 a 19,69 vezes mais rápido. A compilação de `map` levou de 4,1% a 17,7% mais tempo.
@@ -81,7 +95,7 @@ Para comparar com essa base, use `git worktree add --detach ../krygo-base 4ce614
 
 Veja os [tempos de compilação, tamanhos e tempos de execução](../benchmarks/results/c11-builds/README.md) no Linux, Windows e macOS. A comparação com a [versão 0.7.0](../benchmarks/results/c11/README.md) continua disponível.
 
-Use a mesma máquina para as duas versões. O script atual compila sete programas com `--target host`, alterna a ordem das versões e verifica a saída de cada execução. Use GCC no Linux, Clang no macOS ou GCC do MinGW-w64 no Windows. No Windows, substitua `python3` por `python` se necessário.
+Use a mesma máquina para as duas versões. O script atual compila nove programas com `--target host`, alterna a ordem das versões e verifica a saída de cada execução. Use GCC no Linux, Clang no macOS ou GCC do MinGW-w64 no Windows. No Windows, substitua `python3` por `python` se necessário.
 
 ```sh
 git worktree add --detach ../krygo-071 v0.7.1

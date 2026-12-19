@@ -136,12 +136,12 @@ static const char *resolve_path(V name,bool write,char **out,bool *present) {
     const char *root=write ? write_root : read_root;
     if (!root) return write ? "FileWrite denied: pass --allow-write DIR" : "FileRead denied: pass --allow-read DIR";
     size_t len=strlen(root);
-    char *path=reserve(NULL,plus(plus(len,count(name)),2));
+    char *path=reserve(NULL,plus(plus(len,byte_length(name)),2));
     memcpy(path,root,len);
     const char *s=bytes(name);
     size_t start=0;
-    for (size_t i=0; i<=count(name); i++) {
-        if (i<count(name) && s[i]!='/') continue;
+    for (size_t i=0; i<=byte_length(name); i++) {
+        if (i<byte_length(name) && s[i]!='/') continue;
         if (!segment(s+start,i-start)) {
             free(path);
             return "expected a relative file path without traversal";
@@ -152,12 +152,12 @@ static const char *resolve_path(V name,bool write,char **out,bool *present) {
         path[len]=0;
         start=i+1;
         enum PathType type=path_type(path);
-        if (i==count(name) && (type==KG_REGULAR || type==KG_ABSENT)) {
+        if (i==byte_length(name) && (type==KG_REGULAR || type==KG_ABSENT)) {
             *present=type==KG_REGULAR;
             *out=path;
             return NULL;
         }
-        if (type!=KG_DIRECTORY || i==count(name)) {
+        if (type!=KG_DIRECTORY || i==byte_length(name)) {
             free(path);
             return "expected a regular file without links";
         }
@@ -192,7 +192,7 @@ static V k_fs_read(V name) {
     return result;
 }
 static V save(V name,V data,bool exclusive) {
-    if (count(data)>FILE_LIMIT) return err("file exceeds 1 MiB");
+    if (byte_length(data)>FILE_LIMIT) return err("file exceeds 1 MiB");
     char *path;
     bool present;
     const char *error=resolve_path(name,true,&path,&present);
@@ -209,7 +209,7 @@ static V save(V name,V data,bool exclusive) {
     FILE *file=open_file(stage,true);
     if (!file) error="could not create file";
     else {
-        bool done=fwrite(bytes(data),1,count(data),file)==count(data) && !fflush(file) && sync_file(file);
+        bool done=fwrite(bytes(data),1,byte_length(data),file)==byte_length(data) && !fflush(file) && sync_file(file);
         if (fclose(file)) done=false;
         if (!done || (!exclusive && !replace_file(stage,path))) {
             discard_file(stage);
@@ -218,7 +218,7 @@ static V save(V name,V data,bool exclusive) {
     }
     if (!exclusive) free(stage);
     free(path);
-    return error ? err(error) : ok(integer((int64_t)count(data)));
+    return error ? err(error) : ok(integer((int64_t)byte_length(data)));
 }
 static V k_fs_write(V name,V data) { return save(name,data,false); }
 static V k_fs_create(V name,V data) { return save(name,data,true); }
