@@ -7,7 +7,10 @@
 #elif !defined(_WIN32)
 #define _POSIX_C_SOURCE 200809L
 #else
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
 #define __USE_MINGW_ANSI_STDIO 1
+#include <windows.h>
 #include <io.h>
 #include <fcntl.h>
 #endif
@@ -167,12 +170,6 @@ static V divide(int64_t x, int64_t y) {
 }
 static V modulo(int64_t x, int64_t y) {
     if (!y || (x==INT64_MIN && y==-1)) die(arithmetic);
-#if defined(__x86_64__)
-    /* Use the narrower divider only for nonnegative operands that fit.
-     * Keep constant divisors visible to the compiler's strength reduction. */
-    if (!__builtin_constant_p(y) && ((uint64_t)x | (uint64_t)y)<=UINT32_MAX)
-        return integer((uint32_t)x % (uint32_t)y);
-#endif
     return integer(x%y);
 }
 static V k_math_min(V x,V y) { return x.i<=y.i ? x : y; }
@@ -200,16 +197,14 @@ static int compare(V a, V b) {
     int c=memcmp(bytes(a), bytes(b), n<m?n:m);
     return c ? c : (n>m)-(n<m);
 }
-static bool same_text(V a,V b) {
-    return a.obj==b.obj || (count(a)==count(b) && !memcmp(bytes(a),bytes(b),count(a)));
-}
 static bool equal(V a, V b) {
     if (a.kind!=b.kind) return false;
     switch (a.kind) {
         case KG_UNIT: return true;
         case KG_FLOATVAL: return a.f==b.f;
         case KG_INTVAL: case KG_BOOLEAN: return a.i==b.i;
-        case KG_STRING: return same_text(a,b);
+        case KG_STRING:
+            return a.obj==b.obj || (count(a)==count(b) && !memcmp(bytes(a),bytes(b),count(a)));
         default:
             if (a.obj->len!=b.obj->len || !tagged(a,b.obj->tag)) return false;
             for (size_t i=0; i<a.obj->len; i++)
@@ -243,9 +238,6 @@ static const V *lookup(V v, V key) {
 static V k_get(V v, V key) {
     const V *p=lookup(v,key);
     return p ? some(*p) : none();
-}
-static V k_index_or(V v, V key, V fallback) {
-    return key.i>=0 && (uint64_t)key.i<v.obj->len ? child(v,(size_t)key.i) : fallback;
 }
 static V k_get_or(V v, V key, V fallback) {
     const V *p=lookup(v,key);

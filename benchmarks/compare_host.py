@@ -1,4 +1,4 @@
-"""Compare two release compilers against identical inputs on the same host."""
+"""Compare two release compilers against identical inputs on a Linux host."""
 import argparse
 import json
 import os
@@ -15,15 +15,13 @@ from run import CASES, HERE, ROOT, check, environment, lap_data, measure
 
 HOST = HERE / "host"
 WORKLOADS = {**CASES, "utf8": "1275000"}
-EXT = ".exe" if os.name == "nt" else ""
-CC = os.environ.get("CC", "gcc" if EXT else "cc")
-LINUX_STATS = platform.system() == "Linux" and platform.machine() == "x86_64"
+CC = os.environ.get("CC", "cc")
 
 
 def compiler(repo):
     check(["cargo", "build", "--locked", "--offline", "--release",
            "--manifest-path", repo / "Cargo.toml", "--target-dir", repo / "target"])
-    cli = repo / "target/release" / ("krygo" + EXT)
+    cli = repo / "target/release/krygo"
     revision = check(["git", "-C", repo, "rev-parse", "HEAD"]).stdout.strip()
     if check(["git", "-C", repo, "status", "--porcelain"]).stdout:
         revision += " (modified)"
@@ -47,30 +45,18 @@ def diagnostics(build, stdin, answer):
                 calls=int(alloc[1]), requested_bytes=int(alloc[2]))
 
 
-def timed_run(work, binary, case, label, answer, stdin):
-    if LINUX_STATS:
-        return measure(case, label, [work / "measure", binary], answer, stdin)
-    with stdin.open("rb") as stream:
-        start = perf_counter_ns()
-        result = check([binary], stdin=stream)
-        elapsed = perf_counter_ns() - start
-    if result.stdout.strip() != answer or elapsed <= 0:
-        raise ValueError(f"Invalid {case} measurement for {label}: {result}")
-    return elapsed, None
-
-
-def compare(work, compilers, case, answer, samples, build_samples):
+def compare(work, compilers, case, answer, samples):
     src = HOST / "utf8.kg" if case == "utf8" else HERE / case / "main.kg"
     stdin = work / "input"
     stdin.write_bytes(lap_data() if case == "laps" else b"")
     builds, rows = {}, {}
     for label, cli in compilers.items():
         check([cli, "test", src, "--target", "host"])
-        builds[label] = [cli, "build", src, "--target", "host", "-o", work / f"{case}-{label}{EXT}"]
+        builds[label] = [cli, "build", src, "--target", "host", "-o", work / f"{case}-{label}"]
         rows[label] = dict(build_ns=[], run_ns=[], peak_kib=[])
     # Discard the first pass in each phase. Balance who starts each measured pair.
     order = list(compilers)
-    for i in range(build_samples + 1):
+    for i in range(5):
         for label in order:
             cmd = builds[label]
             cmd[-1].unlink(missing_ok=True)
@@ -82,16 +68,14 @@ def compare(work, compilers, case, answer, samples, build_samples):
         order.reverse()
     for i in range(samples + 1):
         for label in order:
-            duration, rss = timed_run(work, builds[label][-1], case, label, answer, stdin)
+            duration, rss = measure(case, label, [work / "measure", builds[label][-1]], answer, stdin)
             if i:
                 rows[label]["run_ns"].append(duration)
-                if rss is not None:
-                    rows[label]["peak_kib"].append(rss)
+                rows[label]["peak_kib"].append(rss)
         order.reverse()
     for label, cmd in builds.items():
         rows[label]["bytes"] = cmd[-1].stat().st_size
-        if LINUX_STATS:
-            rows[label].update(diagnostics(cmd, stdin, answer))
+        rows[label].update(diagnostics(cmd, stdin, answer))
     return dict(workload=case, expected=answer, **rows)
 
 
@@ -100,15 +84,14 @@ def table(data):
     lines = ["# C11 backend comparison", "",
              f"Baseline `{data['baseline']}`",
              "", f"Candidate `{env['revision']}`", "",
-             f"{env['cpu']} · {env['system']} {env['kernel']} · {env['cpus']} available CPU(s) · {env['utc']}",
+             f"{env['cpu']} · Linux {env['kernel']} · {env['cpus']} available CPU(s) · {env['utc']}",
              "", f"{data['cc']} · {data['rustc']} · {data['python']}", "",
              f"Median of {data['samples']} fresh processes per compiler. "
              "Each row uses the same source and input with `--target host`. "
-             f"Build times are medians of {data['build_samples']} fresh outputs. Lower times are better.", "",
-             "MAD is the median absolute deviation of process times. "
-             "Percentages show the change from the baseline. Negative values mean a reduction.", "",
-             "| Case | Build ms | Build change | Binary bytes | Size change | Run ms | Speedup | MAD ms |",
-             "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |"]
+             "Build times are medians of four fresh outputs. Lower times are better.", "",
+             "MAD is the median absolute deviation of process times.", "",
+             "| Case | Before ms | After ms | Speedup | MAD ms | Build ms | Binary bytes |",
+             "| --- | ---: | ---: | ---: | ---: | ---: | ---: |"]
     memory = ["", "## Separate allocation runs", "",
               "Counts cover calls to malloc, calloc and realloc from generated code. "
               "Requested bytes are cumulative. Peak bytes refer to the managed heap. "
@@ -121,29 +104,22 @@ def table(data):
         build_a, build_b = (median(r["build_ns"]) / 1e6 for r in (a, b))
         mad_a = median(abs(t / 1e6 - before) for t in a["run_ns"])
         mad_b = median(abs(t / 1e6 - after) for t in b["run_ns"])
-        lines.append(f"| {row['workload']} | {build_a:.2f} → {build_b:.2f} | {build_b/build_a-1:+.1%} | "
-                     f"{a['bytes']} → {b['bytes']} | {b['bytes']/a['bytes']-1:+.1%} | "
-                     f"{before:.3f} → {after:.3f} | {before/after:.2f}× | {mad_a:.3f} → {mad_b:.3f} |")
-        if not data["linux_stats"]:
-            continue
+        lines.append(f"| {row['workload']} | {before:.3f} | {after:.3f} | {before/after:.2f}× | "
+                     f"{mad_a:.3f} → {mad_b:.3f} | {build_a:.2f} → {build_b:.2f} | {a['bytes']} → {b['bytes']} |")
         cells = [f"{a[k]:,} → {b[k]:,}" for k in ("calls", "requested_bytes", "peak_bytes", "collections")]
         memory.append(f"| {row['workload']} | " + " | ".join(cells) + " |")
-    if data["linux_stats"]:
-        lines.extend(memory)
-    else:
-        lines.extend(["", "Wall time includes process creation and output capture. "
-                      "Allocation and RSS diagnostics are available on Linux x86-64."])
-    return "\n".join(lines) + "\n"
+    return "\n".join(lines + memory) + "\n"
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--baseline", type=Path, required=True, help="path to the older checkout")
-    parser.add_argument("--samples", type=int, default=20)
-    parser.add_argument("--build-samples", type=int, default=6)
+    parser.add_argument("--samples", type=int, default=12)
     parser.add_argument("--out", type=Path, default=ROOT / "target/host-comparison")
     args = parser.parse_args()
-    if any(n < 2 or n % 2 for n in [args.samples, args.build_samples]):
+    if platform.system() != "Linux" or platform.machine() != "x86_64":
+        parser.error("use Linux x86-64 with a GNU-compatible linker")
+    if args.samples < 2 or args.samples % 2:
         parser.error("use a positive even number of samples to balance execution order")
     if args.baseline.resolve() == ROOT:
         parser.error("point --baseline at a separate checkout")
@@ -151,8 +127,6 @@ def main():
     before, baseline = compiler(args.baseline.resolve())
     after, revision = compiler(ROOT)
     data = dict(environment=environment(), baseline=baseline, samples=args.samples, rows=[],
-                build_samples=args.build_samples, linux_stats=LINUX_STATS,
-                compiler_bytes={"before": before.stat().st_size, "after": after.stat().st_size},
                 cc=check([CC, "--version"]).stdout.splitlines()[0],
                 rustc=check(["rustc", "-V"]).stdout.strip(),
                 python=check([sys.executable, "-V"]).stdout.strip())
@@ -160,12 +134,11 @@ def main():
         raise ValueError("Working tree changed during setup")
     with TemporaryDirectory() as temp:
         work = Path(temp)
-        if LINUX_STATS:
-            check(["cc", "-O2", "-Wall", "-Werror", HERE / "measure.c", "-o", work / "measure"])
+        check(["cc", "-O2", "-Wall", "-Werror", HERE / "measure.c", "-o", work / "measure"])
         for case, answer in WORKLOADS.items():
             print(f"Checking {case}", flush=True)
             data["rows"].append(compare(work, dict(before=before, after=after),
-                                        case, answer, args.samples, args.build_samples))
+                                        case, answer, args.samples))
     args.out.mkdir(parents=True, exist_ok=True)
     report = table(data)
     print(report)

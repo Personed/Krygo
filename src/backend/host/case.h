@@ -1,11 +1,5 @@
-/* Sorted, non-overlapping ranges produced by build.rs. A stride of two
- * skips unchanged scalars between alternating upper and lower letters. */
-typedef struct {
-    uint32_t first, last;
-    uint16_t offset;
-    uint8_t step, width;
-} Case;
-static V convert(V x,const Case *table,size_t n,const char *data,bool upper) {
+typedef struct { int code; const char *mapping; } Case;
+static V convert(V x,const Case *table,size_t n,bool upper) {
     const char *s=bytes(x);
     size_t len=count(x), start=0;
     Buffer out={0};
@@ -19,22 +13,16 @@ static V convert(V x,const Case *table,size_t n,const char *data,bool upper) {
             append(&out,s+start,begin-start);
             put_byte(&out,(char)(c-first+(upper ? 'A' : 'a')));
         } else {
-            uint32_t scalar=(uint32_t)decode(s,len,&i);
+            int scalar=decode(s,len,&i);
             size_t lo=0, hi=n;
             while (lo<hi) {
                 size_t m=lo+(hi-lo)/2;
-                if (table[m].last<scalar) lo=m+1;
+                if (table[m].code<scalar) lo=m+1;
                 else hi=m;
             }
-            if (lo==n || scalar<table[lo].first) continue;
-            const Case *run=&table[lo];
-            uint32_t pos=scalar-run->first;
-            if (run->step==2) {
-                if (pos&1) continue;
-                pos/=2;
-            }
+            if (lo==n || table[lo].code!=scalar) continue;
             append(&out,s+start,begin-start);
-            append(&out,data+run->offset+pos*run->width,run->width);
+            append(&out,table[lo].mapping,strlen(table[lo].mapping));
         }
         start=i;
     }

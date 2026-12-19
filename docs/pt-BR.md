@@ -71,18 +71,18 @@ O tempo de execução inclui a inicialização de cada processo, inclusive da JV
 
 Para compartilhar uma medição, informe o commit e o ambiente e anexe os arquivos `summary.md` e `samples.json` de `target/benchmarks/`. A CI publica os dois no artefato `krygo-benchmarks-linux-x64`.
 
-### Comparar o backend C11 com a versão 0.7.1
+### Comparar o backend C11 com a versão 0.7.0
 
-Veja os [tempos de compilação, tamanhos e tempos de execução](../benchmarks/results/c11-builds/README.md) no Linux, Windows e macOS. A comparação com a [versão 0.7.0](../benchmarks/results/c11/README.md) continua disponível.
+Os [resultados do C11](../benchmarks/results/c11/README.md) incluem um teste com 100 mil registros multilíngues. As duas versões compilam os mesmos programas com `--target host`. O teste alterna a ordem de execução para equilibrar a comparação.
 
-Use a mesma máquina para as duas versões. O script compila os cinco programas com `--target host`, alterna a ordem das versões e verifica a saída de cada execução. Use GCC no Linux, Clang no macOS ou GCC do MinGW-w64 no Windows. No Windows, substitua `python3` por `python` se necessário.
+Em Linux x86-64, com GCC e um linker compatível com GNU `--wrap`, execute na raiz da versão candidata
 
 ```sh
-git worktree add --detach ../krygo-071 v0.7.1
-python3 -X utf8 benchmarks/compare_host.py --baseline ../krygo-071 --build-samples 12 --samples 60
+git worktree add --detach ../krygo-070 cc9f53b4040e6b3ead95dc25641a312ad406ddf9
+python3 benchmarks/compare_host.py --baseline ../krygo-070 --samples 16
 ```
 
-A pasta `target/host-comparison/` recebe o relatório e as amostras. O tempo de compilação inclui a inicialização do compilador, a geração do C e a linkedição. No Linux x86-64, um executável separado mede as chamadas ao alocador com um linker compatível com GNU `--wrap`.
+A pasta `target/host-comparison/` recebe o relatório e as amostras. Um executável separado mede as chamadas ao alocador. O total de bytes solicitados é cumulativo. O pico de memória gerenciada indica o maior volume de objetos que o runtime manteve alocado ao mesmo tempo.
 
 ## Recursos da versão 0.5.0
 

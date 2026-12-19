@@ -6,9 +6,6 @@ enum PathType { KG_INVALID_PATH, KG_ABSENT, KG_REGULAR, KG_DIRECTORY };
 static const char *read_root, *write_root;
 
 #ifdef _WIN32
-#define WIN32_LEAN_AND_MEAN
-#define NOMINMAX
-#include <windows.h>
 #include <shellapi.h>
 static wchar_t *wide_path(const char *s) {
     int n=MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,s,-1,NULL,0);

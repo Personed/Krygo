@@ -124,14 +124,9 @@ def versions():
 
 
 def environment():
-    cpu = platform.processor() or platform.machine()
-    if platform.system() == "Linux":
-        cpu_info = Path("/proc/cpuinfo").read_text().splitlines()
-        cpu = next((line.split(":", 1)[1].strip() for line in cpu_info
-                    if line.startswith("model name")), cpu)
-    elif platform.system() == "Darwin":
-        cpu = check(["sysctl", "-n", "machdep.cpu.brand_string"]).stdout.strip()
-    cpus = len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else os.cpu_count()
+    cpu_info = Path("/proc/cpuinfo").read_text().splitlines()
+    cpu = next((line.split(":", 1)[1].strip() for line in cpu_info
+                if line.startswith("model name")), "unknown")
     try:
         revision = check(["git", "-C", ROOT, "rev-parse", "HEAD"]).stdout.strip()
         if check(["git", "-C", ROOT, "status", "--porcelain"]).stdout:
@@ -139,7 +134,7 @@ def environment():
     except (FileNotFoundError, subprocess.CalledProcessError):
         revision = "unknown"
     return dict(revision=revision, utc=datetime.now(timezone.utc).isoformat(timespec="seconds"),
-                cpu=cpu, cpus=cpus, system=platform.system(), kernel=platform.release(),
+                cpu=cpu, cpus=len(os.sched_getaffinity(0)), kernel=platform.release(),
                 laps_sha256=hashlib.sha256(lap_data()).hexdigest())
 
 

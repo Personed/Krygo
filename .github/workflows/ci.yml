@@ -95,25 +95,6 @@ jobs:
             target/distribution/SHA256SUMS
             target/distribution/INSTALL.txt
           if-no-files-found: error
-      - name: Check out the pull request base for native comparisons
-        if: github.event_name == 'pull_request' && runner.os != 'Linux'
-        uses: actions/checkout@v4
-        with:
-          ref: ${{ github.event.pull_request.base.sha }}
-          path: target/host-base
-          persist-credentials: false
-      - name: Compare C11 builds, sizes and execution on this platform
-        if: github.event_name == 'pull_request' && runner.os != 'Linux'
-        shell: bash
-        run: |
-          python -X utf8 benchmarks/compare_host.py --baseline target/host-base
-          cat target/host-comparison/summary.md >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@v4
-        if: github.event_name == 'pull_request' && runner.os != 'Linux'
-        with:
-          name: krygo-c11-${{ runner.os }}-${{ runner.arch }}
-          path: target/host-comparison/
-          if-no-files-found: error
 
   benchmarks:
     runs-on: ubuntu-latest

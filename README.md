@@ -26,10 +26,6 @@ test "names keep their accents" {
 
 This is [a complete program](examples/session.kg). The greeting has no external effects. The compiler checks that every caller of an effectful function declares the effects it uses, including indirect calls.
 
-## C11 development builds
-
-See the [comparison with 0.7.1](benchmarks/results/c11-builds/README.md) for build times, executable sizes and runtime measurements on Linux, Windows and macOS. Use `--target host` to select C11 on every platform.
-
 ## New in 0.7.1
 
 The C11 backend now shares UTF-8 literals, uses fewer temporary allocations and emits simpler scalar code. On two Linux hosts, filtering 100,000 lap records ran **1.89–2.25× faster** than in 0.7.0 and made **69.2% fewer allocator calls**. See the [paired benchmarks](benchmarks/results/c11/README.md) for build costs, binary sizes and raw samples.

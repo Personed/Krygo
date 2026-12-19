@@ -51,24 +51,20 @@ These are end-to-end CLI measurements. They do not estimate steady-state JVM thr
 
 ## Compare two C11 builds
 
-[Results against 0.7.1](results/c11-builds/README.md) · [Earlier comparison with 0.7.0](results/c11/README.md) · [Comparison script](compare_host.py) · [Mixed UTF-8 workload](host/utf8.kg)
+[Results against 0.7.0](results/c11/README.md) · [Comparison script](compare_host.py) · [Mixed UTF-8 workload](host/utf8.kg)
 
-Use Git, Python 3.12, Cargo, stable Rust and a C compiler in a clean checkout. Choose GCC on Linux, Apple Clang on macOS or MinGW-w64 GCC on Windows. The Linux x86-64 diagnostics require a GNU-compatible linker with `--wrap`. Use `python` in place of `python3` on Windows.
+On Linux x86-64, use Git, Python 3.12, Cargo, stable Rust, GCC and a GNU-compatible linker with `--wrap`. Run the following from the candidate checkout. The baseline is a separate checkout of the merged 0.7.0 benchmark suite.
 
 ```sh
-git worktree add --detach ../krygo-071 v0.7.1
-python3 -X utf8 benchmarks/compare_host.py --baseline ../krygo-071 --build-samples 12 --samples 60
+git worktree add --detach ../krygo-070 cc9f53b4040e6b3ead95dc25641a312ad406ddf9
+python3 benchmarks/compare_host.py --baseline ../krygo-070 --samples 16
 ```
 
-The runner builds both Krygo compilers in release mode. Each one compiles the same five programs with `--target host`. In addition to the four cases above, `utf8` creates 100,000 labels using trimming, a four-byte delimiter, Unicode case conversion, a join and replacement. The program must print `1275000`. Embedded tests check the individual labels.
+The runner builds both compilers in release mode, then uses both to compile the same five source files with `--target host`. In addition to the four cases above, `utf8` creates 100,000 labels using trimming, a four-byte delimiter, Unicode case conversion, a join and replacement. It checks the resulting length sum of `1275000`. The embedded tests also check the individual labels.
 
-The runner discards the first build and the first execution of each program. Both sample counts must be even so that each version goes first equally often. Every build creates a fresh executable without Krygo's incremental cache. Build times include compiler startup, C compilation and linking. The runner measures the resulting executable in bytes. The separate `compiler_bytes` field records the sizes of the two Krygo CLIs.
+One warm-up build and one warm-up run per compiler precede four measured builds and an even number of measured processes. The order alternates after each pair. Use `--out` to override `target/host-comparison`. On pull requests, CI compares the proposed merge with the base commit and puts the results under `c11/` in the benchmark artifact.
 
-By default, each version gets six builds and 20 process launches per case. The runner writes a report and raw data to `target/host-comparison`. Use `--out` to choose another directory. Linux uses [the timing helper](measure.c). On Windows and macOS the Python timer includes process creation, output capture and exit. Compare versions within one system.
-
-On pull requests, CI compares the proposed merge with its base. Download `krygo-c11-Windows-X64`, `krygo-c11-macOS-ARM64` or the `c11/` directory inside `krygo-benchmarks-linux-x64`.
-
-Linux x86-64 allocation measurements use a separate build with [GNU linker wrappers](host/allocations.c). The counters cover calls from the generated executable to `malloc`, `calloc` and `realloc`, including temporary buffers. They exclude calls made inside shared libraries. A resize counts its full requested size. The sum of all requested bytes over the run can greatly exceed the peak managed heap reported by `KRYGO_MEMORY_STATS`. Neither metric measures total process RSS.
+Allocation measurements use a separate build with [GNU linker wrappers](host/allocations.c). The counters cover calls from the generated executable to `malloc`, `calloc` and `realloc`, including temporary buffers. They exclude calls made inside shared libraries. A resize counts its full requested size. The sum of all requested bytes over the run can greatly exceed the peak managed heap reported by `KRYGO_MEMORY_STATS`. Neither metric measures total process RSS.
 
 ## Share a run
 
