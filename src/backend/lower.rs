@@ -224,6 +224,80 @@ impl<'a> Lower<'a> {
         }
         Ok(())
     }
+    // Factor a chain of constant updates into one checked addition.
+    // Only speculate comparisons of slots and integer literals. A call,
+    // division or even checked addition in an else-if must stay conditional.
+    fn update(
+        &mut self,
+        test: Slot,
+        yes: &ir::Block,
+        no: &ir::Block,
+        out: &mut Block,
+        remaining: u8,
+    ) -> Result<Option<(Slot, Slot)>> {
+        // Bound speculative work and the cost of a failed match.
+        if remaining == 0 {
+            return Ok(None);
+        }
+        let Some((name, amount)) = ir::adjustment(yes) else {
+            return Ok(None);
+        };
+        let Binding::Value(dest) = self.get(name) else {
+            return Ok(None);
+        };
+        let dest = *dest;
+        let other = if no.is_empty() {
+            if amount == 1 {
+                return Ok(Some((dest, test)));
+            }
+            self.literal(0, out)
+        } else if let Some((other, value)) = ir::adjustment(no) {
+            if other != name {
+                return Ok(None);
+            }
+            self.literal(value, out)
+        } else if let [Stmt::If(cond, a, b)] = no.as_slice() {
+            let Kind::Binary(l, op, r) = &cond.kind else {
+                return Ok(None);
+            };
+            let simple =
+                |e: &Expr| matches!(e.kind, Kind::Var(_) | Kind::Int(_)) && e.ty == Ty::Int;
+            if !simple(l)
+                || !simple(r)
+                || !matches!(op.as_str(), "<" | "<=" | ">" | ">=" | "==" | "!=")
+            {
+                return Ok(None);
+            }
+            let (start, slots) = (out.len(), self.slots);
+            let next = self.value(cond, out)?;
+            match self.update(next, a, b, out, remaining - 1)? {
+                Some((d, x)) if d == dest => x,
+                _ => {
+                    out.truncate(start);
+                    self.slots = slots;
+                    return Ok(None);
+                }
+            }
+        } else {
+            return Ok(None);
+        };
+        let value = self.literal(amount, out);
+        let offset = self.alloc();
+        out.push(Step::Select(offset, test, value, other));
+        Ok(Some((dest, offset)))
+    }
+    fn loop_tests(&mut self, e: &Expr, tests: &mut Vec<(Block, Slot)>) -> Result<()> {
+        if let Kind::Binary(l, op, r) = &e.kind {
+            if op == "&&" {
+                self.loop_tests(l, tests)?;
+                return self.loop_tests(r, tests);
+            }
+        }
+        let mut check = vec![];
+        let test = self.value(e, &mut check)?;
+        tests.push((check, test));
+        Ok(())
+    }
     fn block(&mut self, stmts: &ir::Block, out: &mut Block) -> Result<()> {
         let before = self.vars.len();
         for stmt in stmts {
@@ -276,16 +350,20 @@ impl<'a> Lower<'a> {
                 }
                 Stmt::If(cond, yes, no) => {
                     let test = self.value(cond, out)?;
+                    if let Some((dest, delta)) = self.update(test, yes, no, out, 4)? {
+                        out.push(Step::Calc(dest, "+".into(), dest, delta));
+                        continue;
+                    }
                     let (mut a, mut b) = (vec![], vec![]);
                     self.block(yes, &mut a)?;
                     self.block(no, &mut b)?;
                     out.push(Step::If(test, a, b));
                 }
                 Stmt::While(cond, body) => {
-                    let (mut check, mut repeat) = (vec![], vec![]);
-                    let test = self.value(cond, &mut check)?;
+                    let (mut tests, mut repeat) = (vec![], vec![]);
+                    self.loop_tests(cond, &mut tests)?;
                     self.block(body, &mut repeat)?;
-                    out.push(Step::Loop(check, test, repeat));
+                    out.push(Step::Loop(tests, repeat));
                 }
                 Stmt::For(n, start, Some(end), body) => {
                     let first = self.value(start, out)?;
@@ -300,8 +378,7 @@ impl<'a> Lower<'a> {
                     self.vars.pop();
                     repeat.push(Step::Calc(index, "+".into(), index, one));
                     out.push(Step::Loop(
-                        vec![Step::Calc(test, "<".into(), index, bound)],
-                        test,
+                        vec![(vec![Step::Calc(test, "<".into(), index, bound)], test)],
                         repeat,
                     ));
                 }

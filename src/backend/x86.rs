@@ -11,6 +11,8 @@ struct Code {
     b: Vec<u8>,
     refs: Vec<(usize, u32)>,
     in_rax: Option<Slot>,
+    plan: native::Plan,
+    flags: Option<u8>,
     registers: Vec<Option<u8>>,
     saved: Vec<(Slot, u8)>,
 }
@@ -40,14 +42,10 @@ impl Code {
     fn here(&mut self, at: usize) {
         self.patch(at, self.b.len());
     }
-    fn allocate(&mut self, f: &Func) {
-        let mut reads = vec![0; f.slots];
-        opt::count_reads(&f.body, &mut reads, 1);
-        let mut hot: Vec<_> = (0..f.slots).filter(|&s| reads[s] > 1).collect();
-        hot.sort_by_key(|&s| std::cmp::Reverse(reads[s]));
-        self.registers.resize(f.slots, None);
-        let mut hot = hot.into_iter();
-        if !opt::calls(&f.body) {
+    fn allocate(&mut self, f: &Func, leaf: bool) {
+        self.registers = self.plan.registers();
+        let mut hot = std::mem::take(&mut self.plan.hot).into_iter();
+        if leaf {
             // RAX, RCX and RDX are arithmetic scratch. Do not clobber
             // incoming arguments while assigning the parameter slots.
             for reg in [10, 11, 7, 6, 8, 9] {
@@ -85,18 +83,63 @@ impl Code {
             self.word(offset);
         }
     }
+    fn constant(&mut self, reg: u8, n: i64) {
+        if let Ok(imm) = u32::try_from(n) {
+            if reg >= 8 {
+                self.emit(&[0x41])
+            }
+            self.emit(&[0xb8 | (reg & 7)]);
+            self.emit(&imm.to_le_bytes());
+        } else {
+            self.emit(&[0x48 | (reg >> 3), 0xb8 | (reg & 7)]);
+            self.emit(&n.to_le_bytes());
+        }
+    }
     fn load(&mut self, reg: u8, slot: Slot) {
-        if reg != 0 || self.in_rax != Some(slot) {
+        if let Some(n) = self.plan.literal(slot) {
+            self.constant(reg, n);
+        } else if self.registers[slot] != Some(reg) && (reg != 0 || self.in_rax != Some(slot)) {
             self.mem(reg, slot, 0x8b);
         }
     }
     fn save(&mut self, slot: Slot) {
-        self.mem(0, slot, 0x89);
+        if self.registers[slot] != Some(0) {
+            self.mem(0, slot, 0x89);
+        }
         self.in_rax = Some(slot);
     }
-    fn zero(&mut self, slot: Slot) {
-        self.load(0, slot);
+    fn cc(op: &str) -> u8 {
+        match op {
+            "==" => 4,
+            "!=" => 5,
+            "<" => 12,
+            ">=" => 13,
+            "<=" => 14,
+            ">" => 15,
+            _ => unreachable!(),
+        }
+    }
+    fn condition(&mut self, s: Slot) -> u8 {
+        if let Some(cc) = self.flags.take() {
+            return cc;
+        }
+        self.load(0, s);
         self.emit(&[0x48, 0x85, 0xc0]);
+        5 // ne
+    }
+    fn unless(&mut self, s: Slot) -> usize {
+        let cc = self.condition(s);
+        self.forward(&[0x0f, 0x80 | (cc ^ 1)])
+    }
+    fn immediate(&mut self, reg: u8, field: u8, value: i32) {
+        let rex = 0x48 | (reg >> 3);
+        let operands = 0xc0 | (field << 3) | (reg & 7);
+        if let Ok(n) = i8::try_from(value) {
+            self.emit(&[rex, 0x83, operands, n as u8]);
+        } else {
+            self.emit(&[rex, 0x81, operands]);
+            self.word(value);
+        }
     }
     fn ret(&mut self, slot: Option<Slot>) {
         if let Some(s) = slot {
@@ -110,63 +153,92 @@ impl Code {
         }
         self.emit(&[0xc9, 0xc3]); // leave, ret
     }
-    fn calc(&mut self, op: &str, l: Slot, r: Slot) {
+    fn calc(&mut self, d: Slot, op: &str, l: Slot, r: Slot) {
+        let (l, r) = self.plan.operands(l, r);
+        let imm = self.plan.literal(r).and_then(|n| i32::try_from(n).ok());
+        if let (Some(reg), Some(n)) = (self.registers[l], imm) {
+            if d == l && matches!(op, "+" | "-") {
+                self.immediate(reg, if op == "+" { 0 } else { 5 }, n);
+                self.reference(&[0x0f, 0x80], ARITH);
+                return;
+            }
+        }
         self.load(0, l);
-        self.load(1, r);
         match op {
-            "+" | "-" | "*" => {
-                self.emit(match op {
-                    "+" => &[0x48, 0x01, 0xc8],
-                    "-" => &[0x48, 0x29, 0xc8],
-                    _ => &[0x48, 0x0f, 0xaf, 0xc1],
-                });
-                self.reference(&[0x0f, 0x80], ARITH); // jo
+            "+" | "-" => {
+                if let Some(n) = imm {
+                    self.immediate(0, if op == "+" { 0 } else { 5 }, n);
+                } else if self.plan.literal(r).is_none() {
+                    self.mem(0, r, if op == "+" { 0x03 } else { 0x2b });
+                } else {
+                    self.load(1, r);
+                    self.emit(&[0x48, if op == "+" { 0x01 } else { 0x29 }, 0xc8]);
+                }
+                self.reference(&[0x0f, 0x80], ARITH);
+            }
+            "*" => {
+                if let Some(n) = imm {
+                    self.emit(&[0x48, 0x69, 0xc0]);
+                    self.word(n);
+                } else {
+                    self.load(1, r);
+                    self.emit(&[0x48, 0x0f, 0xaf, 0xc1]);
+                }
+                self.reference(&[0x0f, 0x80], ARITH);
             }
             "/" | "%" => {
-                self.emit(&[0x48, 0x85, 0xc9]); // test rcx,rcx
-                self.reference(&[0x0f, 0x84], ARITH);
-                self.emit(&[0x48, 0x83, 0xf9, 0xff]); // cmp rcx,-1
-                let safe = self.forward(&[0x0f, 0x85]);
-                self.emit(&[0x48, 0xba]);
-                self.emit(&i64::MIN.to_le_bytes());
-                self.emit(&[0x48, 0x39, 0xd0]); // cmp rax,rdx
-                self.reference(&[0x0f, 0x84], ARITH);
-                self.here(safe);
+                self.load(1, r);
+                if !self.plan.safe_divisor(r) {
+                    self.emit(&[0x48, 0x85, 0xc9]); // test rcx,rcx
+                    self.reference(&[0x0f, 0x84], ARITH);
+                    self.immediate(1, 7, -1);
+                    let safe = self.forward(&[0x0f, 0x85]);
+                    self.constant(2, i64::MIN);
+                    self.emit(&[0x48, 0x39, 0xd0]); // cmp rax,rdx
+                    self.reference(&[0x0f, 0x84], ARITH);
+                    self.here(safe);
+                }
                 self.emit(&[0x48, 0x99, 0x48, 0xf7, 0xf9]); // cqo, idiv rcx
                 if op == "%" {
                     self.emit(&[0x48, 0x89, 0xd0]);
                 }
             }
             _ => {
-                let condition = match op {
-                    "==" => 0x94,
-                    "!=" => 0x95,
-                    "<" => 0x9c,
-                    ">" => 0x9f,
-                    "<=" => 0x9e,
-                    ">=" => 0x9d,
-                    _ => unreachable!(),
-                };
-                self.emit(&[
-                    0x48, 0x39, 0xc8, 0x0f, condition, 0xc0, 0x48, 0x0f, 0xb6, 0xc0,
-                ]);
+                let cc = Self::cc(op);
+                if let Some(n) = imm {
+                    self.immediate(0, 7, n);
+                } else if self.plan.literal(r).is_none() {
+                    self.mem(0, r, 0x3b);
+                } else {
+                    self.load(1, r);
+                    self.emit(&[0x48, 0x39, 0xc8]);
+                }
+                if self.plan.flags(d) {
+                    self.flags = Some(cc);
+                    return;
+                }
+                self.emit(&[0x0f, 0x90 | cc, 0xc0, 0x0f, 0xb6, 0xc0]);
             }
         }
+        self.save(d);
     }
-    fn block(&mut self, body: &Block) {
+    fn block(&mut self, body: &[Step]) {
         // Only forward the result of a store in a straight-line block.
         // Back edges and control-flow joins can enter with a different RAX.
         self.in_rax = None;
         for op in body {
             match op {
                 Step::Const(d, n) => {
-                    if let Ok(imm) = u32::try_from(*n) {
-                        self.emit(&[0xb8]);
-                        self.emit(&imm.to_le_bytes());
-                    } else {
-                        self.emit(&[0x48, 0xb8]);
-                        self.emit(&n.to_le_bytes());
+                    if self.plan.literal(*d).is_none() {
+                        self.constant(0, *n);
+                        self.save(*d);
                     }
+                }
+                Step::Select(d, test, yes, no) => {
+                    let cc = self.condition(*test);
+                    self.load(1, *yes);
+                    self.load(0, *no);
+                    self.emit(&[0x48, 0x0f, 0x40 | cc, 0xc1]); // cmovcc rax,rcx
                     self.save(*d);
                 }
                 Step::Copy(d, s) => {
@@ -174,8 +246,7 @@ impl Code {
                     self.save(*d);
                 }
                 Step::Calc(d, op, l, r) => {
-                    self.calc(op, *l, *r);
-                    self.save(*d);
+                    self.calc(*d, op, *l, *r);
                 }
                 Step::Call(d, id, args) => {
                     for (&slot, reg) in args.iter().zip(ARGS) {
@@ -188,12 +259,11 @@ impl Code {
                 }
                 Step::Return(v) => self.ret(*v),
                 Step::Check(s) => {
-                    self.zero(*s);
-                    self.reference(&[0x0f, 0x84], ASSERT);
+                    let cc = self.condition(*s);
+                    self.reference(&[0x0f, 0x80 | (cc ^ 1)], ASSERT);
                 }
                 Step::If(s, yes, no) => {
-                    self.zero(*s);
-                    let skip = self.forward(&[0x0f, 0x84]);
+                    let skip = self.unless(*s);
                     self.block(yes);
                     if no.is_empty() {
                         self.here(skip);
@@ -204,15 +274,19 @@ impl Code {
                         self.here(end);
                     }
                 }
-                Step::Loop(check, s, repeat) => {
+                Step::Loop(tests, repeat) => {
                     let top = self.b.len();
-                    self.block(check);
-                    self.zero(*s);
-                    let exit = self.forward(&[0x0f, 0x84]);
+                    let mut exits = Vec::with_capacity(tests.len());
+                    for (check, s) in tests {
+                        self.block(check);
+                        exits.push(self.unless(*s));
+                    }
                     self.block(repeat);
                     let back = self.forward(&[0xe9]);
                     self.patch(back, top);
-                    self.here(exit);
+                    for exit in exits {
+                        self.here(exit);
+                    }
                 }
                 Step::Text(offset, len) => {
                     self.reference(&[0x48, 0x8d, 0x35], DATA); // lea rsi,[rip+data]
@@ -230,7 +304,19 @@ impl Code {
         }
     }
     fn function(f: &Func) -> Self {
-        let mut code = Self::default();
+        let leaf = !opt::calls(&f.body);
+        let mut code = Self {
+            plan: native::Plan::new(f, leaf),
+            ..Self::default()
+        };
+        let mut body = f.body.as_slice();
+        if let Some((op, n, rest)) = code.plan.early_return(f) {
+            if let Ok(imm) = i32::try_from(n) {
+                code.immediate(7, 7, imm); // cmp rdi,imm
+                code.emit(&[0x70 | (Self::cc(op) ^ 1), 4, 0x48, 0x89, 0xf8, 0xc3]);
+                body = rest;
+            }
+        }
         code.emit(&[0x55, 0x48, 0x89, 0xe5]); // rbp frame
         let mut size = f.slots.div_ceil(2) * 16;
         // Probe each intervening guard page on large stack frames.
@@ -244,11 +330,11 @@ impl Code {
             code.emit(&[0x48, 0x81, 0xec]);
             code.word(size as i32);
         }
-        code.allocate(f);
+        code.allocate(f, leaf);
         for (slot, reg) in ARGS.into_iter().take(f.params).enumerate() {
             code.mem(reg, slot, 0x89);
         }
-        code.block(&f.body);
+        code.block(body);
         if !matches!(f.body.last(), Some(Step::Return(_))) {
             code.ret(None);
         }
@@ -327,7 +413,7 @@ pub(super) fn encode(unit: &Unit, backend: Backend, cache: &mut dyn CodeCache) -
             layout.push((0, 0));
             continue;
         }
-        let part = fragment("sysv4", f, unit.functions.len(), cache, || {
+        let part = fragment("sysv5", f, unit.functions.len(), cache, || {
             let c = Code::function(f);
             Fragment {
                 bytes: c.b,

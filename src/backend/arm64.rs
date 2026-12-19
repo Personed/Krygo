@@ -10,6 +10,8 @@ const ERRNO: u32 = ASSERT - 3;
 struct Code {
     part: Fragment,
     near: bool,
+    plan: native::Plan,
+    flags: Option<u32>,
     guards: Vec<(usize, u32)>,
     registers: Vec<Option<u32>>,
     saved: Vec<(Slot, u32)>,
@@ -56,16 +58,32 @@ impl Code {
             self.reference(ARITH, 0x14000000);
         }
     }
-    fn zero(&mut self, s: Slot) -> (usize, u32) {
-        let r = self.operand(0, s);
-        if !self.near {
-            self.emit(0xb5000040 | r);
+    fn cc(op: &str) -> u32 {
+        match op {
+            "==" => 0,
+            "!=" => 1,
+            ">=" => 10,
+            "<" => 11,
+            ">" => 12,
+            "<=" => 13,
+            _ => unreachable!(),
         }
-        (self.skip(), r)
     }
-    fn patch_zero(&mut self, (at, r): (usize, u32)) {
+    fn zero(&mut self, s: Slot) -> (usize, u32) {
+        let (fail, pass) = if let Some(cond) = self.flags.take() {
+            (0x54000000 | (cond ^ 1), 0x54000000 | cond)
+        } else {
+            let r = self.operand(0, s);
+            (0xb4000000 | r, 0xb5000000 | r)
+        };
+        if !self.near {
+            self.emit(pass | 0x40); // skip the long branch
+        }
+        (self.skip(), fail)
+    }
+    fn patch_zero(&mut self, (at, op): (usize, u32)) {
         if self.near {
-            self.set(at, 0xb4000000 | (((self.pos() - at) as u32) << 3) | r);
+            self.set(at, op | (((self.pos() - at) as u32) << 3));
         } else {
             self.here(at);
         }
@@ -92,8 +110,12 @@ impl Code {
         self.emit(op | ((slot as u32 & 4095) << 10) | (base << 5) | r);
     }
     fn load(&mut self, rd: u32, s: Slot) {
-        if let Some(r) = self.registers[s] {
-            self.emit(0xaa0003e0 | (r << 16) | rd);
+        if let Some(n) = self.plan.literal(s) {
+            self.constant(rd, n as u64);
+        } else if let Some(r) = self.registers[s] {
+            if r != rd {
+                self.emit(0xaa0003e0 | (r << 16) | rd);
+            }
         } else {
             self.frame(s, rd, true);
         }
@@ -102,7 +124,7 @@ impl Code {
         if let Some(r) = self.registers[s] {
             r
         } else {
-            self.frame(s, scratch, true);
+            self.load(scratch, s);
             scratch
         }
     }
@@ -130,13 +152,25 @@ impl Code {
         self.emit(0xd65f03c0);
     }
     fn calc(&mut self, op: &str, d: Slot, l: Slot, r: Slot) {
+        let (l, r) = self.plan.operands(l, r);
         let a = self.operand(0, l);
-        let b = self.operand(1, r);
         let rd = self.registers[d].unwrap_or(0);
-        let pair = (a << 5) | (b << 16);
+        let literal = self.plan.literal(r);
+        let imm = literal.filter(|n| (0..4096).contains(n));
+        let (b, pair) = if let Some(n) = imm.filter(|_| !matches!(op, "*" | "/" | "%")) {
+            (0, (a << 5) | ((n as u32) << 10))
+        } else {
+            let b = self.operand(1, r);
+            (b, (a << 5) | (b << 16))
+        };
         match op {
             "+" | "-" => {
-                let ins = if op == "+" { 0xab000000 } else { 0xeb000000 };
+                let ins = match (op, imm) {
+                    ("+", Some(_)) => 0xb1000000,
+                    ("+", None) => 0xab000000,
+                    (_, Some(_)) => 0xf1000000,
+                    _ => 0xeb000000,
+                };
                 self.emit(ins | pair | rd);
                 self.guard(6); // vs
             }
@@ -147,13 +181,15 @@ impl Code {
                 self.guard(1); // ne
             }
             "/" | "%" => {
-                self.emit(0xf100001f | (b << 5)); // cmp b,#0
-                self.guard(0);
-                self.emit(0xb100041f | (b << 5)); // cmn b,#1
-                                                  // For b == -1, MIN is the sole value that overflows 0-a.
-                                                  // Otherwise clear V, avoiding a branch on the divisor.
-                self.emit(0xfa4003e0 | (a << 16)); // ccmp xzr,a,#0,eq
-                self.guard(6);
+                if !self.plan.safe_divisor(r) {
+                    self.emit(0xf100001f | (b << 5)); // cmp b,#0
+                    self.guard(0);
+                    self.emit(0xb100041f | (b << 5)); // cmn b,#1
+
+                    // For b == -1, MIN is the sole value that overflows 0-a.
+                    self.emit(0xfa4003e0 | (a << 16)); // ccmp xzr,a,#0,eq
+                    self.guard(6);
+                }
                 if op == "/" {
                     self.emit(0x9ac00c00 | pair | rd);
                 } else {
@@ -162,16 +198,17 @@ impl Code {
                 }
             }
             _ => {
-                let cond = match op {
-                    "==" => 0,
-                    "!=" => 1,
-                    ">=" => 10,
-                    "<" => 11,
-                    ">" => 12,
-                    "<=" => 13,
-                    _ => unreachable!(),
+                let cond = Self::cc(op);
+                let cmp = if imm.is_some() {
+                    0xf100001f
+                } else {
+                    0xeb00001f
                 };
-                self.emit(0xeb00001f | pair);
+                self.emit(cmp | pair);
+                if self.plan.flags(d) {
+                    self.flags = Some(cond);
+                    return;
+                }
                 self.emit(0x9a9f07e0 | ((cond ^ 1) << 12) | rd);
             }
         }
@@ -188,13 +225,27 @@ impl Code {
         self.constant(2, len as u64);
         self.call(WRITE);
     }
-    fn block(&mut self, body: &Block) {
+    fn block(&mut self, body: &[Step]) {
         for step in body {
             match step {
                 Step::Const(d, n) => {
-                    let r = self.registers[*d].unwrap_or(0);
-                    self.constant(r, *n as u64);
-                    self.save(*d, r);
+                    if self.plan.literal(*d).is_none() {
+                        let r = self.registers[*d].unwrap_or(0);
+                        self.constant(r, *n as u64);
+                        self.save(*d, r);
+                    }
+                }
+                Step::Select(d, test, yes, no) => {
+                    let cc = self.flags.take().unwrap_or_else(|| {
+                        let a = self.operand(0, *test);
+                        self.emit(0xf100001f | (a << 5));
+                        1 // ne
+                    });
+                    let a = self.operand(0, *yes);
+                    let b = self.operand(1, *no);
+                    let rd = self.registers[*d].unwrap_or(0);
+                    self.emit(0x9a800000 | (b << 16) | (cc << 12) | (a << 5) | rd); // csel
+                    self.save(*d, rd);
                 }
                 Step::Copy(d, s) => {
                     let r = self.operand(0, *s);
@@ -223,18 +274,27 @@ impl Code {
                         self.here(end);
                     }
                 }
-                Step::Loop(test, s, body) => {
+                Step::Loop(tests, body) => {
                     let top = self.pos();
-                    self.block(test);
-                    let done = self.zero(*s);
+                    let mut exits = Vec::with_capacity(tests.len());
+                    for (test, s) in tests {
+                        self.block(test);
+                        exits.push(self.zero(*s));
+                    }
                     self.block(body);
                     let back = self.skip();
                     self.branch(back, top, false);
-                    self.patch_zero(done);
+                    for exit in exits {
+                        self.patch_zero(exit);
+                    }
                 }
                 Step::Check(s) => {
-                    self.load(0, *s);
-                    self.emit(0xb5000040);
+                    if let Some(cond) = self.flags.take() {
+                        self.emit(0x54000040 | cond);
+                    } else {
+                        let r = self.operand(0, *s);
+                        self.emit(0xb5000040 | r);
+                    }
                     self.reference(ASSERT, 0x14000000);
                 }
                 Step::Text(offset, len) => self.text(1, *offset, *len),
@@ -254,10 +314,21 @@ impl Code {
         }
     }
     fn assemble(f: &Func, near: bool) -> Self {
+        let leaf = !opt::calls(&f.body);
         let mut c = Self {
             near,
+            plan: native::Plan::new(f, leaf),
             ..Self::default()
         };
+        let mut body = f.body.as_slice();
+        if let Some((op, n, rest)) = c.plan.early_return(f) {
+            if (0..4096).contains(&n) {
+                c.emit(0xf100001f | ((n as u32) << 10)); // cmp x0,#n
+                c.emit(0x54000040 | (Self::cc(op) ^ 1));
+                c.emit(0xd65f03c0); // ret
+                body = rest;
+            }
+        }
         c.emit(0xa9bf7bfd);
         c.emit(0x910003fd);
         let mut size = f.slots.div_ceil(2) * 16;
@@ -266,21 +337,16 @@ impl Code {
             c.emit(0xd10003ff | ((chunk as u32) << 10));
             size -= chunk;
         }
-        let mut reads = vec![0; f.slots];
-        opt::count_reads(&f.body, &mut reads, 1);
-        // Leaf functions can use volatile registers without saving them.
         // Reserve x0..x5 for arguments and scratch, x8 for large frames.
-        let mut hot: Vec<_> = (0..f.slots).filter(|&s| reads[s] != 0).collect();
-        hot.sort_by_key(|&s| std::cmp::Reverse(reads[s]));
-        c.registers.resize(f.slots, None);
-        let mut hot = hot.into_iter();
-        if !opt::calls(&f.body) {
+        c.registers = c.plan.registers();
+        let mut hot = std::mem::take(&mut c.plan.hot).into_iter();
+        if leaf {
             for r in [6, 7, 9, 10, 11, 12, 13, 14, 15, 16, 17] {
                 let Some(s) = hot.next() else { break };
                 c.registers[s] = Some(r);
             }
         }
-        for (slot, r) in hot.take_while(|&s| reads[s] > 1).zip(19..=28) {
+        for (slot, r) in hot.zip(19..=28) {
             c.frame(slot, r, false);
             c.registers[slot] = Some(r);
             c.saved.push((slot, r));
@@ -288,7 +354,7 @@ impl Code {
         for slot in 0..f.params {
             c.save(slot, slot as u32);
         }
-        c.block(&f.body);
+        c.block(body);
         if !matches!(f.body.last(), Some(Step::Return(_))) {
             c.ret(None);
         }
@@ -403,7 +469,7 @@ pub(super) fn encode(unit: &Unit, cache: &mut dyn CodeCache) -> Result<Vec<u8>> 
         if f.slots > 1 << 21 {
             return Err(too_large());
         }
-        let part = fragment("arm64v2", f, unit.functions.len(), cache, || {
+        let part = fragment("arm64v3", f, unit.functions.len(), cache, || {
             Code::function(f)
         });
         let base = c.pos();

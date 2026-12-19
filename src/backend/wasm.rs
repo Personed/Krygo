@@ -255,11 +255,20 @@ impl Encoder {
                     }
                     self.b.push(0x0b);
                 }
-                Step::Loop(check, s, repeat) => {
+                Step::Select(d, s, yes, no) => {
+                    self.get(*yes);
+                    self.get(*no);
+                    self.test(*s);
+                    self.b.push(0x1b); // select
+                    self.set(*d);
+                }
+                Step::Loop(tests, repeat) => {
                     self.b.extend([0x02, 0x40, 0x03, 0x40]);
-                    self.block(check);
-                    self.get(*s);
-                    self.b.extend([0x50, 0x0d, 1]); // break when false
+                    for (check, s) in tests {
+                        self.block(check);
+                        self.get(*s);
+                        self.b.extend([0x50, 0x0d, 1]); // break when false
+                    }
                     self.block(repeat);
                     self.b.extend([0x0c, 0, 0x0b, 0x0b]);
                 }

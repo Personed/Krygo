@@ -78,8 +78,10 @@ fn inline(
                 inline(a, hot, helpers, slots, limit);
                 inline(b, hot, helpers, slots, limit);
             }
-            Step::Loop(a, _, b) => {
-                inline(a, true, helpers, slots, limit);
+            Step::Loop(tests, b) => {
+                for (a, _) in tests {
+                    inline(a, true, helpers, slots, limit);
+                }
                 inline(b, true, helpers, slots, limit);
             }
             Step::Call(Some(dst), id, args) if hot => {
@@ -119,8 +121,10 @@ fn tail_loop(id: usize, f: &mut Func) {
     }
     let check = start + args.len();
     f.slots = check + 1;
-    f.body
-        .push(Step::Loop(vec![Step::Const(check, 1)], check, repeat));
+    f.body.push(Step::Loop(
+        vec![(vec![Step::Const(check, 1)], check)],
+        repeat,
+    ));
 }
 
 pub(super) fn optimize_calls(functions: &mut [Func]) {
@@ -136,7 +140,7 @@ fn optimize(f: &mut Func) {
     let mut known = vec![None; f.slots];
     f.body = fold(std::mem::take(&mut f.body), &mut known);
     let mut reads = vec![0; f.slots];
-    count_reads(&f.body, &mut reads, 1);
+    count_reads(&f.body, &mut reads, 1, 1);
     prune(&mut f.body, &reads);
 }
 
@@ -173,6 +177,10 @@ fn fold(body: Block, known: &mut [Option<i64>]) -> Block {
                 known[d] = known[l].zip(known[r]).and_then(|(a, b)| calc(op, a, b));
                 known[d].map_or(step, |x| Step::Const(d, x))
             }
+            Step::Select(d, test, a, b) => {
+                known[d] = known[test].and_then(|c| known[if c != 0 { a } else { b }]);
+                known[d].map_or(step, |x| Step::Const(d, x))
+            }
             Step::Call(Some(d), ..) => {
                 known[d] = None;
                 step
@@ -193,14 +201,17 @@ fn fold(body: Block, known: &mut [Option<i64>]) -> Block {
                 }
                 Step::If(s, yes, no)
             }
-            Step::Loop(check, s, body) => {
+            Step::Loop(tests, body) => {
                 // Back edges can change any mutable binding. Constants
                 // produced by the check itself hold on entry to the body.
                 known.fill(None);
-                let check = fold(check, known);
+                let tests = tests
+                    .into_iter()
+                    .map(|(check, s)| (fold(check, known), s))
+                    .collect();
                 let body = fold(body, known);
                 known.fill(None);
-                Step::Loop(check, s, body)
+                Step::Loop(tests, body)
             }
             _ => step,
         };
@@ -214,8 +225,15 @@ fn fold(body: Block, known: &mut [Option<i64>]) -> Block {
 
 fn prune(body: &mut Block, reads: &[u64]) {
     body.retain_mut(|step| match step {
-        Step::Const(d, _) | Step::Copy(d, _) => reads[*d] != 0,
-        Step::If(_, a, b) | Step::Loop(a, _, b) => {
+        Step::Const(d, _) | Step::Copy(d, _) | Step::Select(d, ..) => reads[*d] != 0,
+        Step::Loop(tests, b) => {
+            for (check, _) in tests {
+                prune(check, reads);
+            }
+            prune(b, reads);
+            true
+        }
+        Step::If(_, a, b) => {
             prune(a, reads);
             prune(b, reads);
             true
@@ -229,19 +247,26 @@ fn prune(body: &mut Block, reads: &[u64]) {
 pub(super) fn calls(body: &Block) -> bool {
     body.iter().any(|op| match op {
         Step::Call(..) | Step::Text(..) | Step::Number(..) => true,
-        Step::If(_, a, b) | Step::Loop(a, _, b) => calls(a) || calls(b),
+        Step::If(_, a, b) => calls(a) || calls(b),
+        Step::Loop(tests, b) => tests.iter().any(|(a, _)| calls(a)) || calls(b),
         _ => false,
     })
 }
 
-// Frequency estimate for register placement. Weights saturate for deep loops.
-pub(super) fn count_reads(body: &Block, reads: &mut [u64], weight: u64) {
+// Scale 1 counts static uses for forwarding. Higher scales favor loops
+// during register allocation. Weights saturate for deep loops.
+pub(super) fn count_reads(body: &Block, reads: &mut [u64], weight: u64, scale: u64) {
     let bump = |scores: &mut [u64], s: Slot, w: u64| scores[s] = scores[s].saturating_add(w);
     for step in body {
         match step {
             Step::Const(..) | Step::Text(..) | Step::Return(None) => (),
             Step::Copy(_, s) | Step::Return(Some(s)) | Step::Number(s) | Step::Check(s) => {
                 bump(reads, *s, weight)
+            }
+            Step::Select(_, s, l, r) => {
+                bump(reads, *s, weight);
+                bump(reads, *l, weight);
+                bump(reads, *r, weight);
             }
             Step::Calc(_, _, l, r) => {
                 bump(reads, *l, weight);
@@ -254,14 +279,16 @@ pub(super) fn count_reads(body: &Block, reads: &mut [u64], weight: u64) {
             }
             Step::If(s, a, b) => {
                 bump(reads, *s, weight);
-                count_reads(a, reads, weight);
-                count_reads(b, reads, weight);
+                count_reads(a, reads, weight, scale);
+                count_reads(b, reads, weight, scale);
             }
-            Step::Loop(check, s, b) => {
-                let hot = weight.saturating_mul(8);
-                count_reads(check, reads, hot);
-                bump(reads, *s, hot);
-                count_reads(b, reads, hot);
+            Step::Loop(tests, b) => {
+                let hot = weight.saturating_mul(scale);
+                for (check, s) in tests {
+                    count_reads(check, reads, hot, scale);
+                    bump(reads, *s, hot);
+                }
+                count_reads(b, reads, hot, scale);
             }
         }
     }
@@ -304,12 +331,12 @@ mod tests {
             Step::If(0, vec![Step::Const(1, 1)], vec![Step::Const(1, 2)]),
             Step::Copy(2, 1),
             Step::Const(1, 9),
-            Step::Loop(vec![], 0, vec![Step::Copy(3, 1), Step::Const(1, 5)]),
+            Step::Loop(vec![(vec![], 0)], vec![Step::Copy(3, 1), Step::Const(1, 5)]),
             Step::Copy(4, 1),
         ];
         let out = fold(body, &mut [None; 5]);
         assert!(matches!(out[1], Step::Copy(2, 1)));
-        assert!(matches!(&out[3],Step::Loop(_,_,b) if matches!(b[0],Step::Copy(3,1))));
+        assert!(matches!(&out[3],Step::Loop(_,b) if matches!(b[0],Step::Copy(3,1))));
         assert!(matches!(out[4], Step::Copy(4, 1)));
     }
 }

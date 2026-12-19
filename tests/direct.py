@@ -95,6 +95,53 @@ fn main() uses Console {
 """
 
 
+BRANCHES = """
+fn identity(n:Int)->Int {return n}
+fn probe(i:Int)->Bool uses Console {print(i) return i<3}
+fn score(x:Int, initial:Int)->Int {
+    var total=initial
+    if x<0 { total=total-7 }
+    else { if x<4096 { total=total+1 } else { total=total+2147483648 } }
+    return total
+}
+fn choose(n:Int, x:Int)->Int {
+    var y=x
+    if n>0 { y=y+1 } else { if 10/(n-1)>1 { y=y-1 } else { y=y+2 } }
+    if n>=0 { y=y+1 }
+    return y
+}
+fn limits(n:Int)->Int {
+    if n<=4095 {return n}
+    return identity(n-4096)*3
+}
+fn main() uses Console {
+    var i=0
+    while i<4 && probe(i) && 24/(3-i)>0 { i=i+1 }
+    print(i)
+    while i<3 && probe(i) { i=i+1 }
+    print(score(-1,-9223372036854775801))
+    print(score(4095,9223372036854775806))
+    print(score(4096,0))
+    print(choose(1,4))
+    print(choose(-1,4))
+    print(limits(4095))
+    print(limits(4097))
+    var d=3
+    for round in 0..4 {
+        print(97%d)
+        d=d+2
+    }
+    print(-9223372036854775808/d)
+    print(6*identity(7))
+    print(7-identity(3))
+    print(identity(11)-identity(4))
+    print(identity(3)<identity(7))
+    print(identity(4)+identity(5))
+    print(4294967297%identity(4294967296))
+}
+"""
+
+
 def verify_pe(data):
     assert data[:2] == b"MZ"
     offset, = struct.unpack_from("<I", data, 60)
@@ -188,15 +235,23 @@ def exercise(root):
         assert run(CLI, "run", SAMPLES / "main.kg", "--target", target) == "Vértice · 68 points\n"
         print(f"{target} matched Rust for recursion, branches, short circuit, UTF-8 and integer limits")
 
+    (root / "branches.kg").write_text(BRANCHES)
+    branches = run(CLI, "run", "branches.kg", direct=False)
+    assert branches.splitlines()[:5] == ["0", "1", "2", "3", "3"]
     arithmetic, expected = arithmetic_vectors()
     (root / "vectors.kg").write_text(arithmetic)
     (root / "tail.kg").write_text(TAIL)
     for target in ([LOCAL, "wasm"] if LOCAL else ["wasm"]):
+        assert run(CLI, "run", "branches.kg", "--target", target) == branches, target
         actual = run(CLI, "run", "vectors.kg", "--target", target)
         assert actual.splitlines() == expected, target
         print(f"{target} matched {len(expected)} signed arithmetic and comparison results")
         assert run(CLI, "run", "tail.kg", "--target", target) == "83\n0\n10\n1\n11\n2\n12\n20\n"
     if LOCAL:
+        # All measured programs must still compile with the C compiler disabled.
+        for case in ("race", "fib", "primes", "calls"):
+            src = ROOT / "benchmarks" / case / "main.kg"
+            assert "1 passed" in run(CLI, "test", src, "--target", "native")
         # Cross 4 KiB stack pages, the 4096-slot addressing boundary and
         # multiple code pages. Exercise nonconstant, checked arithmetic.
         stmts = "x=x+n\n" * 4400
