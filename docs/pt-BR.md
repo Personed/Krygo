@@ -71,11 +71,17 @@ O tempo de execução inclui a inicialização de cada processo, inclusive da JV
 
 Para compartilhar uma medição, informe o commit e o ambiente e anexe os arquivos `summary.md` e `samples.json` de `target/benchmarks/`. A CI publica os dois no artefato `krygo-benchmarks-linux-x64`.
 
+### Atualizações de listas e mapas no C11
+
+A [comparação de coleções](../benchmarks/results/collections/README.md) usa como base o commit `4ce6140`, que já inclui as melhorias posteriores à 0.7.1. O programa `list` registra uma sessão de 4.096 voltas. O programa conserva os tempos originais e aplica penalidades a uma segunda versão. Em `map`, são distribuídas 16.384 pontuações a 1.024 pilotos. A classificação anterior continua disponível depois de 256 remoções. Nos quatro ambientes, `list` rodou de 6,71 a 31,84 vezes mais rápido e `map` de 4,72 a 19,69 vezes mais rápido. A compilação de `map` levou de 4,1% a 17,7% mais tempo.
+
+Para comparar com essa base, use `git worktree add --detach ../krygo-base 4ce61402621b2ede693afd14e3d234fe58dee455` e passe `--baseline ../krygo-base` ao script abaixo.
+
 ### Comparar o backend C11 com a versão 0.7.1
 
 Veja os [tempos de compilação, tamanhos e tempos de execução](../benchmarks/results/c11-builds/README.md) no Linux, Windows e macOS. A comparação com a [versão 0.7.0](../benchmarks/results/c11/README.md) continua disponível.
 
-Use a mesma máquina para as duas versões. O script compila os cinco programas com `--target host`, alterna a ordem das versões e verifica a saída de cada execução. Use GCC no Linux, Clang no macOS ou GCC do MinGW-w64 no Windows. No Windows, substitua `python3` por `python` se necessário.
+Use a mesma máquina para as duas versões. O script atual compila sete programas com `--target host`, alterna a ordem das versões e verifica a saída de cada execução. Use GCC no Linux, Clang no macOS ou GCC do MinGW-w64 no Windows. No Windows, substitua `python3` por `python` se necessário.
 
 ```sh
 git worktree add --detach ../krygo-071 v0.7.1

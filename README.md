@@ -28,6 +28,8 @@ This is [a complete program](examples/session.kg). The greeting has no external 
 
 ## C11 development builds
 
+The compiler can now reuse storage when a program updates its own lists, arrays and ordered maps. In [paired collection benchmarks](benchmarks/results/collections/README.md) on Linux, Windows and macOS, the 4,096-lap list ran **6.71–31.84× faster** and the score table ran **4.72–19.69× faster**. The score table took **4.1–17.7% longer to compile**. These measurements compare development commits after 0.7.1.
+
 See the [comparison with 0.7.1](benchmarks/results/c11-builds/README.md) for build times, executable sizes and runtime measurements on Linux, Windows and macOS. Use `--target host` to select C11 on every platform.
 
 ## New in 0.7.1

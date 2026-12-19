@@ -1,6 +1,14 @@
-# Krygo 0.7.0 benchmark results
+# Krygo benchmark results
 
-[C11 build times and binary sizes against 0.7.1](c11-builds/README.md) · [C11 execution and allocation counts against 0.7.0](c11/README.md)
+| Comparison | Workloads | Reports |
+| --- | --- | --- |
+| C11 collection updates after 0.7.1 | Lap lists, ordered standings and five control programs | [Paired runs on four hosts](collections/README.md) |
+| C11 build times and executable sizes against 0.7.1 | Numeric programs, lap records and Unicode labels | [Build and size measurements](c11-builds/README.md) |
+| C11 execution and allocator calls against 0.7.0 | Scalar operations and UTF-8 handling | [Runtime measurements](c11/README.md) |
+
+[Latest cross-language report](collections/ci-suite/summary.md) · [Raw samples](collections/ci-suite/samples.json) · [Run the benchmarks](../README.md)
+
+## Krygo 0.7.0 benchmark results
 
 [Source at dc966a4](https://github.com/Personed/Krygo/tree/dc966a48db54fa44bf60b7ad5ea0a96fcf33b7de/benchmarks) · [Method and reproduction](../README.md) · [CI run](https://github.com/Personed/Krygo/actions/runs/50502248492)
 
