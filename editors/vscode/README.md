@@ -4,7 +4,7 @@ Open a `.kg` file to activate Krygo. Install the [Krygo compiler](https://github
 
 - **Go to Symbol in Workspace** searches open buffers and the reachable modules in projects with a `krygo.toml`. The extension refreshes its index on source, manifest or lock changes.
 - **Krygo: Show Package Dependencies** prints direct and transitive dependencies in the Krygo output channel. Run the command from a file in the package root.
-- Enable `krygo.incrementalChecks` to cache successful checks. With a CLI built after 0.9.0, editing function or test bodies also reuses unchanged modules. The cache lives in workspace storage and defaults to off.
+- Enable `krygo.incrementalChecks` to cache successful checks. With Krygo 0.9.1 or later, the compiler can reuse checks for unchanged modules when you edit a function or test body. The cache lives in workspace storage and defaults to off.
 - **Go to Definition** (F12) follows local variables, package imports, aliases, public functions, types and qualified enum variants. It uses the current buffer and saved dependencies.
 - **Format Document** uses `krygo fmt --stdin`. Set `"editor.defaultFormatter": "personed.krygo"` in your `[krygo]` settings to format on save.
 - **Problems** shows the first compiler error as you edit. The active buffer can be unsaved. Imported modules are read from disk. Disable automatic checks with `krygo.diagnostics`.
@@ -15,7 +15,7 @@ Open a `.kg` file to activate Krygo. Install the [Krygo compiler](https://github
 
 ## Install a local VSIX
 
-Download the matching VSIX from [Krygo releases](https://github.com/Personed/Krygo/releases) and choose **Extensions → Install from VSIX**. You can also run `code --install-extension krygo-0.9.0.vsix`.
+Download the matching VSIX from [Krygo releases](https://github.com/Personed/Krygo/releases) and choose **Extensions → Install from VSIX**. You can also run `code --install-extension krygo-0.9.1.vsix`.
 
 ## Develop
 

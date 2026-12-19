@@ -1,11 +1,14 @@
 # Changelog
 
-## Unreleased
+## 0.9.1 · December 19, 2026
 
-- Recheck edited modules when only function or test bodies change. Keep checking all declarations, fall back to full discovery after interface edits and preserve JSON diagnostics for unsaved buffers.
-- Borrow tokens from the source and discard intermediate code after validation. Reuse the resolved project root while checking every import path.
-- Build a smaller release compiler with size optimization and link-time optimization. Internal panics abort the release CLI. Ordinary Krygo errors still return diagnostics.
-- Compare [incremental edits, compiler size and cache costs](benchmarks/results/incremental/README.md) against 0.9.0.
+[PR #9](https://github.com/Personed/Krygo/pull/9) speeds up incremental checks after edits and makes the compiler smaller. Run `krygo check --incremental target/checks` before and after editing a function, or enable `krygo.incrementalChecks` in VS Code.
+
+- When you edit only function or test bodies, Krygo checks the edited modules and reuses the other bodies. It still validates imports, package metadata and declarations. Changes outside the bodies trigger a [full check](docs/tooling.md#incremental-checks).
+- A failed check preserves the last successful cache. Module counts go to stderr, so tools can still read JSON diagnostics from stdout, including for unsaved buffers.
+- The compiler borrows token text, releases intermediate data earlier and uses link-time optimization. Unexpected internal Rust panics abort the release CLI. Ordinary errors still produce diagnostics. Build settings for Krygo programs are unchanged.
+
+In the [49-module benchmark](benchmarks/results/incremental/README.md), checking after one function edit in a transitive dependency took 56.8% less time on Linux, 46.1% less on Windows and 36.8% less on macOS than in 0.9.0. The compiler executable shrank by 28.9% to 42.2%. The check cache grew from 4,052 to 9,083 bytes for this project.
 
 ## 0.9.0 · December 19, 2026
 

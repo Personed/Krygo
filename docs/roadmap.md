@@ -2,9 +2,9 @@
 
 Krygo's goal is to keep effects visible as programs grow. For a proposed feature, consider how it reads, how failures are diagnosed and what a recording must contain to replay it. Future milestones are proposals without release dates.
 
-## In development
+## Implemented in 0.9.1
 
-- Reuse unchanged modules' bodies [after local edits](tooling.md#incremental-checks) and reduce the size of the release compiler.
+- The compiler reuses unchanged modules’ bodies [after local edits](tooling.md#incremental-checks). [Paired benchmarks](../benchmarks/results/incremental/README.md) track check times, compiler size and cache costs on Linux, Windows and macOS.
 
 ## Implemented in 0.9.0
 

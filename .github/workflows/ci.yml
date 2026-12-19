@@ -240,3 +240,19 @@ jobs:
           fi
           gh release create "$tag" --target "$GITHUB_SHA" --title "Krygo $VERSION" \
             --notes-file target/release-notes.md --latest target/release-assets/*
+      - name: Verify published downloads against the tested packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.package.outputs.version }}
+        run: |
+          downloads=$(mktemp -d)
+          for attempt in 1 2 3; do
+            if gh release download "v$VERSION" --dir "$downloads" --clobber; then
+              break
+            fi
+            if [ "$attempt" = 3 ]; then exit 1; fi
+            sleep 5
+          done
+          cmp target/release-assets/SHA256SUMS "$downloads/SHA256SUMS"
+          cd "$downloads"
+          sha256sum --strict --check SHA256SUMS

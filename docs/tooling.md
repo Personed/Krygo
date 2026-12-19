@@ -38,7 +38,7 @@ Use a trusted local directory. After success the cache stores logical names, sou
 - **Body edits.** Krygo parses edited modules. If the bytes outside their bodies still match, it rebuilds the declaration and visibility tables from every module and checks only the changed modules' bodies. For example, `incremental check: checked 1, reused 48` counts modules. Krygo's signatures, generic constraints and effects are explicit. A changed body must still satisfy its declaration.
 - **Full check.** The first check and edits to imports, signatures, effects, visibility, types or any text outside the bodies require a full traversal. Missing or damaged cache entries also trigger a fresh check. The CLI reports `incremental check: checked` on success.
 
-Status goes to stderr. Diagnostics on stdout keep the same JSON format and source positions. A failed check leaves the last successful entry intact. The extra metadata costs disk space and work on a cold cache. Omit `--incremental` to check without reading or writing a cache. The released 0.9.0 CLI only reuses unchanged projects.
+Status goes to stderr. Diagnostics on stdout keep the same JSON format and source positions. A failed check leaves the last successful entry intact. The extra metadata costs disk space and work on a cold cache. Omit `--incremental` to check without reading or writing a cache. Reusing checks after body edits requires Krygo 0.9.1 or later. Krygo 0.9.0 only reuses checks for unchanged projects.
 
 ## Project symbols
 

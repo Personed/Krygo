@@ -26,7 +26,7 @@ test "names keep their accents" {
 
 This is [a complete program](examples/session.kg). The greeting has no external effects. The compiler checks that every caller of an effectful function declares the effects it uses, including indirect calls.
 
-## Incremental checks after 0.9.0
+## Krygo 0.9.1 · Faster incremental checks and a smaller compiler
 
 Run `krygo check --incremental target/checks` before and after editing a function. If only function or test bodies change, Krygo checks the edited modules and reuses the remaining bodies. Changes to declarations or imports trigger a full check. See [cache behavior and diagnostics](docs/tooling.md#incremental-checks).
 

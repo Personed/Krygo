@@ -2,7 +2,7 @@
   "name": "krygo",
   "displayName": "Krygo",
   "description": "Navigate, format, check, test and run native Krygo programs.",
-  "version": "0.9.0",
+  "version": "0.9.1",
   "publisher": "personed",
   "license": "UNLICENSED",
   "engines": {
