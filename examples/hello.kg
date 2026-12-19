@@ -1,0 +1,4 @@
+fn main() uses Console {
+    let language = "Krygo"
+    print("Hello, {language}!")
+}

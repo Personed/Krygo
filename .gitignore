@@ -1,0 +1,6 @@
+/target/
+*.ktr
+*.exe
+*.pdb
+*.dSYM/
+.DS_Store

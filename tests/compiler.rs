@@ -1,0 +1,153 @@
+use krygo::{compile, Diagnostic, Target};
+
+fn bad(source: &str, code: &str) -> Diagnostic {
+    let d = compile(source, Target::Check).expect_err(source);
+    assert_eq!(d.code, code, "{source}\n{d:?}");
+    d
+}
+
+#[test]
+fn effects_are_checked_through_calls() {
+    let src =
+        "fn tick() -> Int uses Clock { return now_ms() }\nfn main() uses Console { print(tick()) }";
+    let d = bad(src, "E040");
+    assert!(d.message.contains("uses Console, Clock"));
+    assert_eq!((d.at.line, d.at.column), (2, 32));
+    let fixed = src.replace("uses Console", "uses Console, Clock");
+    compile(&fixed, Target::Application).unwrap();
+    bad("fn hidden() { if false { print(1) } }", "E040");
+    bad("fn main() uses Internet {}", "E023");
+    bad("fn main() uses Clock, Clock {}", "E020");
+    bad("test \"pure tests\" { let t = now_ms() }", "E040");
+}
+
+#[test]
+fn returns_are_checked_on_all_paths() {
+    bad("fn f(x: Int) -> Int { if x>0 { return x } }", "E031");
+    bad("fn f() -> Int { return true }", "E030");
+    bad("fn f() -> Int { return 1 return 2 }", "E033");
+    bad("fn f() -> String { while true { return \"x\" } }", "E031");
+    compile(
+        "fn f(x: Bool) -> Int { if x {return 1} else {return 2} }",
+        Target::Check,
+    )
+    .unwrap();
+}
+
+#[test]
+fn bindings_have_lexical_scope() {
+    bad("fn f(){ let a=2 a=3 }", "E035");
+    bad("fn f(){ var n=1 n=false }", "E030");
+    bad("fn f(){ let a=2 var a=3 }", "E020");
+    bad("fn f(){ if true { let inner=1 } let out=inner }", "E032");
+    bad("fn f(){ for i in 0..5 {} let x=i }", "E032");
+    bad("fn f(a:Int) { a=1 }", "E035");
+    bad("fn f(){let n: Float = 1}", "E030");
+    bad("fn f(){let x=assert(true)}", "E034");
+    compile(
+        "fn f(){let n=1 if true {let n=n+1 assert_eq(n,2)}}",
+        Target::Check,
+    )
+    .unwrap();
+}
+
+#[test]
+fn math_and_logic_are_statically_typed() {
+    bad("fn f(){ let x=true+false }", "E051");
+    bad("fn f(){ let x=5+0.5 }", "E030");
+    bad("fn f(){ let x=!42 }", "E051");
+    bad("fn f(){ if 2 {} }", "E030");
+    bad("fn f(){ for n in 0..true {} }", "E030");
+    bad("fn f(){ let x = 9223372036854775808 }", "E014");
+    bad("fn f(){ assert_eq(1,true) }", "E030");
+}
+
+#[test]
+fn records_are_nominal_and_finite() {
+    bad("struct User{ next: User }", "E022");
+    bad("struct A{ b:B } struct B{ a:A }", "E022");
+    bad("struct U{ x: Int, x: Bool }", "E020");
+    bad("struct A{ n:Thing }", "E021");
+    bad("struct A{ x:Int } fn f(){let a=A(1)}", "E055");
+    bad("struct A{ x:Int } fn f(){let a=A(y:1)}", "E052");
+    bad("struct A{ x:Int } fn f(a:A){let s=\"{a.y}\"}", "E052");
+    bad("struct A{ x:Int, y:Int } fn f(){let a=A(x:1,x:2)}", "E020");
+    bad("struct A{} struct B{} fn f(){assert_eq(A(),B())}", "E030");
+    compile(
+        "struct A{ b:B } struct B{ ok:Bool } fn f(a:A)->Bool {return a.b.ok}",
+        Target::Check,
+    )
+    .unwrap();
+}
+
+#[test]
+fn signatures_checked_before_invocation() {
+    bad("fn f(x:Int,x:Int) {}", "E020");
+    bad("fn print() {}", "E020");
+    bad("fn f(){} fn f(){}", "E020");
+    bad("fn f(){g()}", "E056");
+    bad("fn f(){f(42)}", "E054");
+    bad("fn f(){let z=len(s:\"abc\")}", "E055");
+    bad("fn main(x:Int){}", "E024");
+    bad("fn main()->Int{return 1}", "E024");
+    bad("test \"twice\" {} test \"twice\" {}", "E020");
+    bad("test \"oops\" {return 0}", "E036");
+    assert_eq!(
+        compile("fn one()->Int{return 1}", Target::Application)
+            .unwrap_err()
+            .code,
+        "E024"
+    );
+    assert_eq!(
+        compile("fn main(){}", Target::Tests).unwrap_err().code,
+        "E025"
+    );
+}
+
+#[test]
+fn diagnostics_are_located_in_the_original_text() {
+    let src = "fn demo() {\n    let x = \"á🦀\" @\n}";
+    let d = bad(src, "E003");
+    assert_eq!(d.render("demo.kg",src),"demo.kg:2:18  error[E003] unexpected character '@'\n2 |     let x = \"á🦀\" @\n  |                  ^");
+    bad("fn main(){ let a=\"oops", "E001");
+    bad("fn main(){ let s=\"\\x\" }", "E002");
+    bad("fn main(){let s=\"{1+2}\"}", "E053");
+    bad("fn main(){let s=\"}\"}", "E053");
+    bad("fn main(){let s=\"{}\"}", "E053");
+    bad("fn main(){", "E011");
+    bad("fn main(){let if=true}", "E012");
+    bad("fn f(){let x= }", "E015");
+    bad("fn f(){ @ }", "E003");
+}
+
+#[test]
+fn nested_input_is_bounded() {
+    let source = format!("fn f(){{let x={}1{} }}", "(".repeat(2000), ")".repeat(2000));
+    bad(&source, "E013");
+    bad(&format!("fn f(){{let x={}1 }}", "1+".repeat(1000)), "E013");
+}
+
+#[test]
+fn examples_pass_static_checks() {
+    for src in [
+        include_str!("../examples/hello.kg"),
+        include_str!("../examples/fibonacci.kg"),
+        include_str!("../examples/podium.kg"),
+        include_str!("../examples/session.kg"),
+    ] {
+        assert_eq!(compile(src, Target::Check).unwrap(), "");
+        compile(src, Target::Application).unwrap();
+    }
+}
+
+#[test]
+fn truncated_programs_are_diagnostics_instead_of_panics() {
+    for src in [
+        include_str!("../examples/podium.kg"),
+        include_str!("../examples/session.kg"),
+    ] {
+        for (i, _) in src.char_indices() {
+            let _ = compile(&src[..i], Target::Application);
+        }
+    }
+}

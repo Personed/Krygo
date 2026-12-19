@@ -1,0 +1,15 @@
+fn greeting(name: String) -> String {
+    return "Welcome, {name}!"
+}
+
+fn main() uses Console, Clock {
+    print("Driver name?")
+    let name = input()
+    let timestamp = now_ms()
+    print(greeting(name))
+    print("Registered at {timestamp}")
+}
+
+test "names keep their accents" {
+    assert_eq(greeting("João"), "Welcome, João!")
+}

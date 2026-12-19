@@ -1,0 +1,26 @@
+fn fib(n: Int) -> Int {
+    var a = 0
+    var b = 1
+    for i in 0..n {
+        let next = a + b
+        a = b
+        b = next
+    }
+    return a
+}
+
+fn main() uses Console {
+    for i in 0..11 {
+        let value = fib(i)
+        print("fib({i}) = {value}")
+    }
+}
+
+test "base cases" {
+    assert_eq(fib(0), 0)
+    assert_eq(fib(1), 1)
+}
+
+test "the tenth Fibonacci number is 55" {
+    assert_eq(fib(10), 55)
+}

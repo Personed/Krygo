@@ -1,0 +1,30 @@
+// One pure rule can be tested independently of the console.
+struct Finish {
+    driver: String,
+    place: Int,
+}
+
+fn prize(place: Int) -> Int {
+    if place == 1 { return 1000 }
+    if place == 2 { return 600 }
+    if place == 3 { return 350 }
+    return 0
+}
+
+fn announce(result: Finish) uses Console {
+    let reward = prize(result.place)
+    print("{result.driver} earned {reward} credits")
+}
+
+fn main() uses Console {
+    announce(Finish(driver: "Maya", place: 2))
+}
+
+test "the winner earns the top prize" {
+    assert_eq(prize(1), 1000)
+}
+
+test "only the podium pays" {
+    assert_eq(prize(3), 350)
+    assert_eq(prize(4), 0)
+}

@@ -1,0 +1,104 @@
+# The Krygo language
+
+This page describes the implemented subset in 0.1.0-alpha.1. Each UTF-8 `.kg` file defines one module. Top-level items are functions, records and tests. They can refer to later declarations.
+
+## Values
+
+| Type | Example | Rules |
+| --- | --- | --- |
+| `Int` | `-42` | Signed 64-bit decimal integer. Arithmetic checks for overflow, including optimized builds. Division truncates toward zero. |
+| `Float` | `4.25` | Double precision. Literals need digits on each side of the decimal point. Supports IEEE floating-point division. |
+| `Bool` | `true`, `false` | Used in conditions and logical operations |
+| `String` | `"Café"` | UTF-8. Equality compares exact contents. |
+| `Unit` | `print(1)` | The result of a procedure. Cannot be stored in a binding or field. |
+
+No implicit numeric conversions occur. The compiler infers local types and verifies any explicit annotation. Arguments, bindings and fields have value semantics. Copying a string or record can allocate in the bootstrap backend.
+
+```rust
+struct Finish {
+    driver: String,
+    place: Int,
+}
+
+fn describe(result: Finish) -> String {
+    return "{result.driver} finished in position {result.place}"
+}
+
+test "named fields" {
+    let finish = Finish(place: 2, driver: "Maya")
+    assert_eq(describe(finish), "Maya finished in position 2")
+}
+```
+
+Record fields are immutable. Supply each field once by name, in any order. Two record types remain distinct even if their fields match. Recursive records have no finite layout in this version.
+
+## Names and strings
+
+Identifiers start with an ASCII letter or underscore and continue with letters, digits or underscores. Names are case sensitive. The keywords are `fn`, `uses`, `let`, `var`, `if`, `else`, `while`, `for`, `in`, `return`, `true`, `false`, `struct` and `test`. Use `//` for line comments. A semicolon after a statement is optional. Spaces and line breaks separate tokens.
+
+Strings support `\n`, `\r`, `\t`, `\"` and `\\`. Interpolate a scalar binding or a field path with `{name}` or `{item.name}`. Double literal braces as `{{` and `}}`. Bind a computed expression to a local before interpolating it.
+
+## Functions and effects
+
+A function with no declared result returns `Unit`. A function with a value result must explicitly return a value on every path. The checker treats a loop as potentially empty. Function calls take positional arguments. `main` takes no arguments and returns `Unit`. Libraries and pure tests can omit `main`.
+
+```rust
+fn read_time() -> Int uses Clock {
+    return now_ms()
+}
+
+fn main() uses Console, Clock {
+    print(read_time())
+}
+```
+
+An omitted `uses` list means the function has no console or clock effects. Every caller must cover all declared effects of its callee, including calls in branches. The effect checker accepts a superset. Assertions can fail and integer arithmetic can trap in any function. A pure function may still diverge. The effect declarations are checked language contracts. They do not sandbox a native process.
+
+| Built-in | Result | Effect | Behavior |
+| --- | --- | --- | --- |
+| `print(value)` | `Unit` | Console | Writes one scalar followed by a newline |
+| `input()` | `String` | Console | Reads one line, removing LF or CRLF. EOF is an error. |
+| `now_ms()` | `Int` | Clock | Returns milliseconds since the Unix epoch |
+| `len(text)` | `Int` | None | Counts Unicode scalar values |
+| `str(value)` | `String` | None | Formats a scalar |
+| `assert(condition)` | `Unit` | None | Stops the program if the condition is false |
+| `assert_eq(a, b)` | `Unit` | None | Checks two values of the same type and reports a difference |
+
+## Control flow
+
+`let` bindings are immutable. Use `var` for reassignment. Inner scopes can shadow an outer name. The checker rejects duplicate bindings in the same scope. Parameters and loop indices are immutable.
+
+```rust
+fn score(laps: Int) -> Int {
+    var total: Int = 0
+    for i in 0..laps {
+        if i == 0 {
+            total = total + 20
+        } else {
+            total = total + 10
+        }
+    }
+    return total
+}
+
+test "first lap bonus" {
+    assert_eq(score(3), 40)
+}
+```
+
+`for i in start..end` evaluates both integer bounds once and excludes the upper bound. `while condition` repeats while the condition is true. Conditions for `if`, `else if` and `while` must be `Bool`. Only expressions returning `Unit` may stand alone as statements. Test bodies use `test "name" { ... }` and have no effects. The test runner executes them in declaration order.
+
+## Operators
+
+In decreasing precedence, field access comes first, then unary `!` and `-`, then the binary groups below. Binary operators associate to the left. Parentheses override precedence. Arguments evaluate left to right.
+
+| Operators | Operands |
+| --- | --- |
+| `*`, `/`, `%` | Same numeric type |
+| `+`, `-` | Same numeric type. Addition also concatenates strings. |
+| `<`, `<=`, `>`, `>=` | Matching numbers or matching strings |
+| `==`, `!=` | Two values of the same type including records |
+| `&&` | Boolean, short-circuiting |
+| `\|\|` | Boolean, short-circuiting |
+
+The parser reports deeply nested constructs as E013. Source lines and columns start at one. Columns count Unicode scalar values.
