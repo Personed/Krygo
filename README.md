@@ -32,6 +32,8 @@ Find the [scoring library](docs/projects.md#package-registry) with `krygo search
 
 Run `krygo check --incremental target/checks` to reuse a successful check of an unchanged project. `krygo symbols --json` lists declarations across reachable modules. [VS Code](editors/vscode/README.md) adds workspace symbol search, dependency inspection and optional incremental diagnostics. [Read how changes invalidate the cache](docs/tooling.md#incremental-checks).
 
+On a 24-package project, a repeated check with no edits took **91.5% less time on Linux**, **63.4% less on Windows** and **55.9% less on macOS** than a full 0.8.0 check. Changes trigger a full check. [See the costs after edits, executable sizes and raw timings](benchmarks/results/v0.9/README.md).
+
 ## Native performance after 0.8.0
 
 Compared with the merge of [#6](https://github.com/Personed/Krygo/pull/6), native process time fell **23.1% on Windows x86-64**, **29.1% on macOS ARM64** and **30.9% on Linux x86-64**. These are geometric means of the ratios of four program medians on GitHub Actions. Both versions generated direct machine code. [See the results, C11 comparison and raw samples](benchmarks/results/native-runtime/README.md).

@@ -21,6 +21,8 @@ A biblioteca de exemplo exporta `scoring::score([1, 2, 1])`, que devolve 68. Use
 
 A [verificação incremental](tooling.md#incremental-checks) reutiliza o último resultado válido se o código e os módulos importados permanecerem idênticos. Alterar uma dependência exige uma nova verificação completa. No VS Code, ative `krygo.incrementalChecks` para usar esse cache. A busca de símbolos inclui arquivos abertos e projetos com manifesto. O comando **Krygo: Show Package Dependencies** exibe o grafo de dependências da pasta atual.
 
+No projeto com 24 pacotes, a verificação incremental sem alterações levou **91,5% menos tempo no Linux**, **63,4% menos no Windows** e **55,9% menos no macOS** em relação à verificação completa da 0.8.0. Veja os [tempos após uma edição, tamanhos de executáveis e amostras brutas](../benchmarks/results/v0.9/README.md).
+
 ## Execução nativa após a 0.8.0
 
 Em relação ao merge da [PR #6](https://github.com/Personed/Krygo/pull/6), o tempo de execução caiu **23,1% no Windows x86-64**, **29,1% no macOS ARM64** e **30,9% no Linux x86-64**. Os percentuais usam a média geométrica das razões entre as medianas de quatro programas no GitHub Actions. Cada versão gerou código nativo diretamente e executou cada programa 20 vezes após o aquecimento.

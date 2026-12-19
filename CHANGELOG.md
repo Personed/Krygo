@@ -5,7 +5,7 @@
 - Search a [Git-hosted package registry](docs/projects.md#package-registry), install a named library and inspect the dependency graph with `krygo tree --json`. Projects store ordinary Git sources and keep the existing lock format.
 - Reconcile compatible stable tags and ranges for shared dependencies. Validate the full graph before editing project files and restore exact revisions offline from a verified cache.
 - Use [incremental checks and project symbols](docs/tooling.md#incremental-checks) from the CLI and VS Code. Search declarations across workspaces and inspect dependencies in the editor.
-- Compare full checks, repeated checks and transitive edits on 24 packages. Normalize file order, modes and timestamps in compiler ZIP archives.
+- Compare [full checks, repeated checks and transitive edits](benchmarks/results/v0.9/README.md) on 24 packages. Normalize file order, modes and timestamps in compiler ZIP archives.
 
 - Speed up [native loops and recursive calls](benchmarks/results/native-runtime/README.md) on Windows x86-64, macOS ARM64 and Linux x86-64. Reuse comparison flags and result registers, select constant increments and skip redundant divisor checks for proven positive counters.
 - Preserve short-circuit evaluation in compound loop tests and exercise the four scalar benchmarks with the external C compiler disabled.
