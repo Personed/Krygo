@@ -1,19 +1,25 @@
 /* Strings are UTF-8 byte ranges. A trailing zero is for C APIs only. */
-typedef struct { char *p; size_t n, cap; } Buffer;
+typedef struct { char *p; size_t n, cap; bool borrowed; } Buffer;
+static __attribute__((cold)) void grow_buffer(Buffer *b, size_t end) {
+    b->cap=plus(end,plus(end/2,32));
+    if (b->borrowed) {
+        char *p=reserve(NULL,b->cap);
+        memcpy(p,b->p,b->n);
+        b->p=p;
+        b->borrowed=false;
+    } else b->p=reserve(b->p,b->cap);
+}
 static void append(Buffer *b, const char *s, size_t n) {
     if (!n) return;
     size_t end=plus(b->n,n);
-    if (end>b->cap) {
-        b->cap=plus(end,plus(end/2,32));
-        b->p=reserve(b->p,b->cap);
-    }
+    if (end>b->cap) grow_buffer(b,end);
     memcpy(b->p+b->n,s,n);
     b->n=end;
 }
 static void put_byte(Buffer *b, char c) { append(b,&c,1); }
 /* Only freshly allocated heap strings have writable storage. */
 static char *storage(V v) { return (char *)v.obj->data; }
-static V fresh_text(size_t n) {
+static __attribute__((noinline)) V fresh_text(size_t n) {
     V v=object(KG_STRING,n,plus(n,1));
     storage(v)[n]=0;
     return v;
@@ -29,7 +35,7 @@ static V string(const char *s) { return text(s,strlen(s)); }
 static V err(const char *s) { return variant("Err",string(s)); }
 static V take_text(Buffer *b) {
     V t=text(b->p,b->n);
-    free(b->p);
+    if (!b->borrowed) free(b->p);
     return t;
 }
 static V concat(V a, V b) {
@@ -66,9 +72,21 @@ static bool utf8(const char *p,size_t n) {
     return true;
 }
 static V k_len(V v) {
-    if (v.kind!=KG_STRING) return integer((int64_t)count(v));
-    size_t len=0;
-    for (size_t i=0; i<count(v); i++) len+=((bytes(v)[i]&192)!=128);
+    if (v.obj->chars) return integer(v.obj->chars);
+    size_t n=count(v), len=n, i=0;
+    const char *s=bytes(v);
+    /* Count bytes other than 10xxxxxx. Each byte of bits is zero or one.
+     * Multiplying by eight ones sums these flags in the high byte. memcpy
+     * needs no alignment, and the sum is independent of byte order. */
+    const uint64_t ones=UINT64_C(0x0101010101010101);
+    for (; n-i>=8; i+=8) {
+        uint64_t word;
+        memcpy(&word,s+i,sizeof word);
+        uint64_t bits=(word & ~(word<<1) & (ones<<7))>>7;
+        len-=(size_t)((bits*ones)>>56);
+    }
+    for (; i<n; i++) len-=((s[i]&192)==128);
+    if (len<=UINT32_MAX) v.obj->chars=(uint32_t)len;
     return integer((int64_t)len);
 }
 static bool whitespace(int c) {
@@ -77,14 +95,23 @@ static bool whitespace(int c) {
            c==0x202f || c==0x205f || c==0x3000;
 }
 static V k_trim(V v) {
-    size_t start=0,end=0;
-    for (size_t i=0; i<count(v);) {
-        int c=decode(bytes(v),count(v),&i);
-        if (!whitespace(c)) end=i;
-        else if (!end) start=i;
+    const char *s=bytes(v);
+    size_t start=0, end=count(v);
+    while (start<end) {
+        size_t next=start;
+        if (!whitespace(decode(s,end,&next))) break;
+        start=next;
+    }
+    /* Valid UTF-8 lets us walk backwards to the start of the last scalar. */
+    while (end>start) {
+        size_t last=end-1;
+        while (((unsigned char)s[last]&192)==128) last--;
+        size_t at=last;
+        if (!whitespace(decode(s,end,&at))) break;
+        end=last;
     }
     if (!start && end==count(v)) return v;
-    return end ? text(bytes(v)+start,end-start) : string("");
+    return text(s+start,end-start);
 }
 static bool parse_integer(V v, int64_t *result) {
     const char *p=bytes(v);
@@ -103,6 +130,7 @@ static V k_parse_int_or(V v,V fallback) {
     int64_t x;
     return parse_integer(v,&x) ? integer(x) : fallback;
 }
+#ifdef KG_MATH
 /* Find a decimal precision that round-trips, expanding scientific notation
  * for console display. Json::Float retains a decimal point or exponent. */
 static V decimal(double x, bool json) {
@@ -142,28 +170,25 @@ static V decimal(double x, bool json) {
     }
     return take_text(&b);
 }
+#endif
 static V k_str(V v) {
     if (v.kind==KG_STRING) return v;
     if (v.kind==KG_BOOLEAN) return string(v.i ? "true" : "false");
+#ifdef KG_MATH
     if (v.kind==KG_FLOATVAL) return decimal(v.f,false);
+#endif
     char buf[32];
     snprintf(buf,sizeof buf,"%" PRId64,v.i);
     return string(buf);
-}
-static V k_print_int(V v) {
-    if (printf("%" PRId64 "\n",v.i)<0 || fflush(stdout)) die("console write failed");
-    return unit();
-}
-static V k_print_bool(V v) {
-    if (puts(v.i ? "true" : "false")==EOF || fflush(stdout)) die("console write failed");
-    return unit();
 }
 static V k_print_text(V v) {
     if (fwrite(bytes(v),1,count(v),stdout)!=count(v) ||
         putchar('\n')==EOF || fflush(stdout)) die("console write failed");
     return unit();
 }
+#ifdef KG_MATH
 static V k_print_float(V value) { return k_print_text(decimal(value.f,false)); }
+#endif
 static int input_byte(void) {
 #if defined(__APPLE__) || defined(__linux__)
     /* The C11 runtime is single-threaded and owns stdin. Keep stdio's
@@ -220,6 +245,9 @@ static V join_strings(const V *parts,size_t n,const char *sep,size_t width) {
         out+=count(parts[i]);
     }
     return v;
+}
+static V join_parts(const V *parts,size_t n,V sep) {
+    return join_strings(parts,n,bytes(sep),count(sep));
 }
 static V k_text_join(V parts,V sep) {
     return join_strings(parts.obj->data,count(parts),bytes(sep),count(sep));
@@ -334,7 +362,8 @@ static V k_text_replace(V s, V from, V to) {
     if (count(from)==count(to)) return k_replace_fixed(s,from,to);
     size_t at=find_text(s,from,0);
     if (at==count(s)) return s;
-    Buffer out={0};
+    char small[128];
+    Buffer out={.p=small, .cap=sizeof small, .borrowed=true};
     size_t start=0;
     do {
         append(&out,bytes(s)+start,at-start);

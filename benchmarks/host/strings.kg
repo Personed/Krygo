@@ -1,0 +1,29 @@
+import std::text
+
+// Build a race feed, strip Unicode padding and measure both the original
+// and the displayed message in scalar values.
+fn display(feed: String, driver: String, state: String) -> String {
+    let row = text::join([feed, driver, state], " | ")
+    return trim(row)
+}
+
+fn main() uses Console {
+    let sector = "São Paulo • 東京 • Nürburgring • Côte d’Azur 🚗"
+    let feed = "　 " + text::join([sector, sector, sector, sector], " → ")
+    let names = ["Álex", "Zoë", "李", "André"]
+    let states = ["pit stop   ", "volta rápida　", "🏁 chegada  "]
+    var total = 0
+    for i in 0..80000 {
+        let line = display(feed, names[i % 4].unwrap_or(""), states[i % 3].unwrap_or(""))
+        total = total + len(line) - len(feed)
+        if text::contains(line, "🏁") {
+            total = total + len(line)
+        }
+    }
+    print(total)
+}
+
+test "trim the edges and keep interior whitespace" {
+    assert_eq(display("　 Q1", "李", "🚗  "), "Q1 | 李 | 🚗")
+    assert_eq(len(display("  A", "B", "C  ")), 9)
+}

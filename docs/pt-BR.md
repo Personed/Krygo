@@ -18,7 +18,7 @@ krygo run examples/collections.kg --target native
 krygo run examples/data.kg --target host
 ```
 
-O destino `host` sempre usa a ferramenta C. Ele aceita strings UTF-8, floats, arrays, listas, mapas ordenados, estruturas, genéricos, enums, JSON e arquivos com permissões explícitas. O coletor da Krygo percorre os valores vivos e libera blocos sem referências. Defina `KRYGO_MEMORY_STATS=1` para conferir a memória gerenciada e o número de coletas.
+O destino `host` sempre usa a ferramenta C. Ele aceita strings UTF-8, floats, arrays, listas, mapas ordenados, estruturas, genéricos, enums, JSON e arquivos com permissões explícitas. O coletor da Krygo percorre os valores vivos e libera blocos sem referências. Defina `KRYGO_MEMORY_STATS=1` para conferir a memória gerenciada e o número de coletas. Com `KRYGO_GC_STATS=1`, também é possível ver quantos blocos foram reutilizados, o pico de memória com o cache e os bytes que ficaram em cache ao encerrar.
 
 No Linux x86-64, `native` ainda gera ELF diretamente para programas escalares. Para gerar esse mesmo formato a partir de outro sistema, use `--target elf`. O compilador simplifica constantes e desvios, preserva erros de aritmética e usa registradores para os valores mais lidos. Rede, relógio, tarefas, TLS, gravação e replay continuam no destino padrão `rust`.
 
@@ -81,7 +81,7 @@ Para comparar com essa base, use `git worktree add --detach ../krygo-base 4ce614
 
 Veja os [tempos de compilação, tamanhos e tempos de execução](../benchmarks/results/c11-builds/README.md) no Linux, Windows e macOS. A comparação com a [versão 0.7.0](../benchmarks/results/c11/README.md) continua disponível.
 
-Use a mesma máquina para as duas versões. O script atual compila sete programas com `--target host`, alterna a ordem das versões e verifica a saída de cada execução. Use GCC no Linux, Clang no macOS ou GCC do MinGW-w64 no Windows. No Windows, substitua `python3` por `python` se necessário.
+Use a mesma máquina para as duas versões. O script atual compila nove programas com `--target host`, alterna a ordem das versões e verifica a saída de cada execução. Use GCC no Linux, Clang no macOS ou GCC do MinGW-w64 no Windows. No Windows, substitua `python3` por `python` se necessário.
 
 ```sh
 git worktree add --detach ../krygo-071 v0.7.1

@@ -152,6 +152,12 @@ fn main() uses Console {
     assert_eq(text::join([], ","), "")
     assert_eq(text::join(["x"], ","), "x")
     assert_eq(text::join(["a","b",""], "🔥"), "a🔥b🔥")
+    // A separator with effects must run last, even for an empty list.
+    assert_eq(text::join([str(number()), str(index())], fallback()), "123other 39990")
+    assert_eq(text::join([], fallback()), "")
+    assert_eq(trim("　   　"), "")
+    assert_eq(trim("　🚗  🚗　"), "🚗  🚗")
+    assert_eq(trim("🚗"), "🚗")
     assert(text::contains("x🚗é", "🚗é"))
     assert(text::contains("", ""))
     assert(!text::contains("abc", "abcde"))
@@ -232,7 +238,8 @@ def mixed_collections(run):
 
 
 def exercise(root):
-    env = dict(os.environ, RUSTC=str(root / "missing-rustc"), KRYGO_MEMORY_STATS="1")
+    env = dict(os.environ, RUSTC=str(root / "missing-rustc"),
+               KRYGO_MEMORY_STATS="1", KRYGO_GC_STATS="1")
 
     def run(*cmd, stdin="", fail=False):
         data = stdin.encode() if isinstance(stdin, str) else stdin
@@ -273,12 +280,35 @@ def exercise(root):
         # Leave headroom for object layout differences. Never gate on timing.
         assert int(re.search(r"collections=(\d+)", stats)[1]) < 50, stats
 
+    for case, expected in [("strings", "6799862"), ("gc", "62040586285")]:
+        source = ROOT / "benchmarks/host" / f"{case}.kg"
+        out, stats = run(CLI, "run", source, "--target", "host")
+        assert out.strip() == expected and "live=0 " in stats, (out, stats)
+        peak = int(re.search(r" peak=(\d+)", stats)[1])
+        reuse = re.search(r"reused=(\d+) reserved_peak=(\d+) cached=(\d+)", stats)
+        assert reuse, stats
+        hits, reserved, cached = map(int, reuse.groups())
+        assert hits > 0 and peak <= reserved <= peak + 128 * 1024 and cached == 0, stats
+        print(f"{case} verified. {stats.strip()}")
+
     mixed = ROOT / "benchmarks/host/utf8.kg"
     out, _ = run(CLI, "test", mixed, "--target", "host")
     assert out.endswith("1 passed\n"), out
     app, _ = build(mixed, "utf8", "host")
     out, stats = run(app)
     assert out == "1275000\n" and "live=0 " in stats, (out, stats)
+
+    # The emitter selects math independently of text. No string expression
+    # in either program can implicitly pull in formatting or math headers.
+    (root / "float.kg").write_text(
+        'import std::math fn main() uses Console { print(math::sqrt(36.0).unwrap_or(0.0)) }')
+    out, stats = run(CLI, "run", "float.kg", "--target", "host")
+    assert out == "6\n" and "live=0 " in stats, (out, stats)
+    (root / "keys.kg").write_text(
+        'fn main() { var xs = {true: 7} xs = put(xs, false, 3) xs = put(xs, true, 9) '
+        'assert_eq(keys(xs), [false, true]) assert_eq(xs[true], Some(9)) '
+        'xs = remove(xs, false) assert_eq(len(xs), 1) }')
+    run(CLI, "run", "keys.kg", "--target", "host")
 
     (root / "scalars.kg").write_text(SCALARS, encoding="utf-8")
     scalars, _ = build("scalars.kg", "scalars", "host")
@@ -294,7 +324,7 @@ def exercise(root):
     long_line = "à" * 32768
     payload = f"retained 🚗\r\n-9223372036854775808\n{row}\r\n{long_line}\r\nlast"
     out, stats = run(text, stdin=payload)
-    assert out == ("list\nindex\nfallback\nnumber\nretained 🚗\n"
+    assert out == ("list\nindex\nfallback\nnumber\nnumber\nindex\nfallback\nfallback\nretained 🚗\n"
                    + row.replace(",", "|") + "\n" + long_line + "\nlast\n"), out
     assert "live=0 " in stats
     for invalid in (b"\xc0\x80", b"\xed\xa0\x80", b"\xf4\x90\x80\x80", b"x" * 255 + b"\xf0\x9f"):
