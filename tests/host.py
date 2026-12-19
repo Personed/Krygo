@@ -3,6 +3,7 @@ import json
 import os
 from pathlib import Path
 import platform
+import random
 import re
 import subprocess
 import tempfile
@@ -180,6 +181,56 @@ fn main() uses FileRead, FileWrite {
 '''
 
 
+def mixed_collections(run):
+    """Model each edit with independent Python snapshots and compare every row."""
+    rng = random.Random(74)
+    laps, scores, saved, prior = [], {}, [], {}
+    stream, expected = [], []
+
+    def get(xs, i, default=0):
+        return xs[i] if 0 <= i < len(xs) else default
+
+    for _ in range(12000):
+        op, i, v = rng.randrange(10), rng.randint(-12, 52), rng.randrange(-25000, 25000)
+        stream.append(f"{op},{i},{v}")
+        if op == 0:
+            laps.append(v)
+        elif op == 1:
+            if 0 <= i < len(laps):
+                laps[i] = v
+        elif op == 2:
+            scores[i] = v
+        elif op == 3:
+            scores.pop(i, None)
+        elif op == 4:
+            saved, prior = laps.copy(), scores.copy()
+        elif op == 5:
+            laps, scores = saved.copy(), prior.copy()
+        elif op == 6:
+            scores[i] = scores.get(i, 0) + v
+        elif op == 7:
+            if 0 <= i < len(laps):
+                laps[i] = scores.get(i, 0)
+            else:
+                laps = saved.copy()
+        elif op == 8:
+            laps.append(get(laps, i, -1))
+        else:
+            saved = laps + [v]
+            prior = {**scores, i: v}
+        total = sum((k + 3) * value for k, value in scores.items())
+        expected.append(f"{len(laps)} {get(laps, i)} {len(saved)} {get(saved, i)} "
+                        f"{len(scores)} {total} {len(prior)} {prior.get(i, 0)}")
+
+    data = "\n".join([str(len(stream)), *stream, ""])
+    out, stats = run(CLI, "run", ROOT / "tests/host_collections.kg", "--target", "host",
+                     stdin=data)
+    assert "live=0 " in stats, stats
+    for step, (actual, reference) in enumerate(zip(out.splitlines(), expected, strict=True)):
+        assert actual == reference, (step, stream[step], actual, reference)
+    print(f"Verified {len(stream)} collection edits. {stats.strip()}")
+
+
 def exercise(root):
     env = dict(os.environ, RUSTC=str(root / "missing-rustc"), KRYGO_MEMORY_STATS="1")
 
@@ -213,6 +264,7 @@ def exercise(root):
 
     out, stats = run(CLI, "test", ROOT / "tests/host_collections.kg", "--target", "host")
     assert out.endswith("5 passed\n") and "live=0 " in stats, (out, stats)
+    mixed_collections(run)
     for case, expected in [("list", "737130486"), ("map", "81995244")]:
         source = ROOT / "benchmarks/host" / f"{case}.kg"
         out, stats = run(CLI, "run", source, "--target", "host")

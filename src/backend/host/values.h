@@ -278,7 +278,9 @@ static V editable(V v, size_t extra) {
     if (v.obj->exclusive && capacity>=need) return v;
     /* Never realloc a linked object. The previous version remains valid
      * for any snapshot and will be reclaimed by the usual sweep. */
-    size_t room=extra ? plus(n,plus(n/2,4)) : n;
+    /* A snapshot can outlive many updates. Start a detached copy with
+     * four free slots. Repeated growth adds another eighth of its length. */
+    size_t room=extra ? plus(n,plus(v.obj->exclusive ? n/8 : 0,4)) : n;
     V copy=aggregate(v.kind,room);
     if (n) memcpy(copy.obj->data,v.obj->data,n*sizeof(V));
     copy.obj->len=n;

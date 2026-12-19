@@ -103,3 +103,55 @@ test "updates retain an old value passed into another collection" {
     assert_eq(history[2], Some(["lap one", "lap two"]))
     assert_eq(recent, ["changed", "lap two"])
 }
+
+// Consume the deterministic edit stream from tests/host.py. Report a row
+// after every step so a later restore cannot hide a mutation of a snapshot.
+fn main() uses Console {
+    var xs: List<Int> = []
+    var m: Map<Int, Int> = {}
+    var old = xs
+    var prior = m
+    let n = parse_int(input()).unwrap_or(0)
+    for j in 0..n {
+        let parts = split(input(), ",")
+        let op = parse_int(parts[0].unwrap_or("")).unwrap_or(0)
+        let i = parse_int(parts[1].unwrap_or("")).unwrap_or(-1)
+        let v = parse_int(parts[2].unwrap_or("")).unwrap_or(-1)
+        if op == 0 {
+            xs = push(xs, v)
+        } else if op == 1 {
+            xs = set(xs, i, v).unwrap_or(xs)
+        } else if op == 2 {
+            m = put(m, i, v)
+        } else if op == 3 {
+            m = remove(m, i)
+        } else if op == 4 {
+            old = xs
+            prior = m
+        } else if op == 5 {
+            xs = old
+            m = prior
+        } else if op == 6 {
+            m = put(m, i, m[i].unwrap_or(0) + v)
+        } else if op == 7 {
+            xs = set(xs, i, m[i].unwrap_or(0)).unwrap_or(old)
+        } else if op == 8 {
+            xs = push(xs, xs[i].unwrap_or(-1))
+        } else {
+            old = push(xs, v)
+            prior = put(m, i, v)
+        }
+        var total = 0
+        for id in m {
+            total = total + (id + 3) * m[id].unwrap_or(0)
+        }
+        let xlen = len(xs)
+        let x = xs[i].unwrap_or(0)
+        let olen = len(old)
+        let o = old[i].unwrap_or(0)
+        let mlen = len(m)
+        let plen = len(prior)
+        let p = prior[i].unwrap_or(0)
+        print("{xlen} {x} {olen} {o} {mlen} {total} {plen} {p}")
+    }
+}
