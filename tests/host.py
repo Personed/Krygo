@@ -58,6 +58,71 @@ fn main() uses Console {
 }
 '''
 
+TEXT = r'''
+import std::text
+
+fn field() -> List<String> uses Console {
+    print("list")
+    return [input()]
+}
+fn index() -> Int uses Console {
+    print("index")
+    return 0
+}
+fn fallback() -> String uses Console {
+    print("fallback")
+    var v = ""
+    for i in 0..4000 { v = "other {i}" }
+    return v
+}
+fn number() -> Int uses Console {
+    print("number")
+    return 123
+}
+fn main() uses Console {
+    let chosen = field()[index()].unwrap_or(fallback())
+    assert_eq(chosen, "retained 🚗")
+    assert_eq(parse_int(input()).unwrap_or(number()), -9223372036854775808)
+    assert_eq(parse_int("9223372036854775808").unwrap_or(99), 99)
+    assert_eq(parse_int(" +1").unwrap_or(99), 99)
+    assert_eq(parse_int("+17").unwrap_or(99), 17)
+    let table = {"key": chosen}
+    assert_eq(table["key"].unwrap_or("other"), chosen)
+    assert_eq(table["absent"].unwrap_or(chosen), chosen)
+    let xs = [chosen]
+    assert_eq(xs[-1].unwrap_or("low"), "low")
+    assert_eq(xs[1].unwrap_or("high"), "high")
+    assert_eq(xs[0], Some(chosen))
+    let stored = parse_int("bad")
+    assert_eq(stored.unwrap_or(7), 7)
+    assert_eq(text::lower("İÇ-HELLO 🚗"), "i̇ç-hello 🚗")
+    assert_eq(text::upper("aß-é🚗z"), "ASS-É🚗Z")
+    assert_eq(text::upper("ABC 🚗"), "ABC 🚗")
+    assert_eq(text::lower(""), "")
+    assert_eq(text::replace("a🚗b🚗", "🚗", "元"), "a元b元")
+    assert_eq(text::replace("", "", "X"), "X")
+    assert_eq(text::replace("aaaaa", "aa", "b"), "bba")
+    assert_eq(text::replace("ñ", "n", "no"), "ñ")
+    assert_eq(split("界x界界","界"), ["","x","",""])
+    assert_eq(split("",""), ["",""])
+    assert_eq(split("",","), [""])
+    assert_eq(split("a","abc"), ["a"])
+    assert_eq(text::lines(""), [])
+    assert_eq(text::lines("a\r\n\n\r"), ["a","","\r"])
+    assert_eq(text::join([], ","), "")
+    assert_eq(text::join(["x"], ","), "x")
+    assert_eq(text::join(["a","b",""], "🔥"), "a🔥b🔥")
+    assert(text::contains("x🚗é", "🚗é"))
+    assert(text::contains("", ""))
+    assert(!text::contains("abc", "abcde"))
+    print(chosen)
+    let row = input()
+    print(text::join(split(row, ","), "|"))
+    print(input())
+    print(input())
+}
+'''
+
 FILES = r'''
 import std::fs
 fn main() uses FileRead, FileWrite {
@@ -80,7 +145,8 @@ def exercise(root):
     env = dict(os.environ, RUSTC=str(root / "missing-rustc"), KRYGO_MEMORY_STATS="1")
 
     def run(*cmd, stdin="", fail=False):
-        proc = subprocess.run(cmd, input=stdin.encode(), capture_output=True, env=env,
+        data = stdin.encode() if isinstance(stdin, str) else stdin
+        proc = subprocess.run(cmd, input=data, capture_output=True, env=env,
                               cwd=root, timeout=120)
         out = proc.stdout.decode().replace("\r\n", "\n")
         errors = proc.stderr.decode(errors="replace")
@@ -105,6 +171,35 @@ def exercise(root):
     for name, expected in [("data.kg", 4), ("collections.kg", 3), ("vertice", 10)]:
         out, stats = run(CLI, "test", EXAMPLES / name, "--target", "native")
         assert out.endswith(f"{expected} passed\n") and "live=0 " in stats, (out, stats)
+
+    mixed = ROOT / "benchmarks/host/utf8.kg"
+    out, _ = run(CLI, "test", mixed, "--target", "host")
+    assert out.endswith("1 passed\n"), out
+    app, _ = build(mixed, "utf8", "host")
+    out, stats = run(app)
+    assert out == "1275000\n" and "live=0 " in stats, (out, stats)
+
+    # The first field spans two input chunks inside a four-byte scalar.
+    # Preserve embedded NULs, a CRLF boundary, and a final line without LF.
+    (root / "text.kg").write_text(TEXT, encoding="utf-8")
+    text, _ = build("text.kg", "text", "host")
+    row = "x" * 255 + "🚗,a\0b"
+    long_line = "à" * 32768
+    payload = f"retained 🚗\r\n-9223372036854775808\n{row}\r\n{long_line}\r\nlast"
+    out, stats = run(text, stdin=payload)
+    assert out == ("list\nindex\nfallback\nnumber\nretained 🚗\n"
+                   + row.replace(",", "|") + "\n" + long_line + "\nlast\n"), out
+    assert "live=0 " in stats
+    for invalid in (b"\xc0\x80", b"\xed\xa0\x80", b"\xf4\x90\x80\x80", b"x" * 255 + b"\xf0\x9f"):
+        _, error = run(text, stdin=invalid + b"\n", fail=True)
+        assert "invalid UTF-8 input" in error, error
+
+    # A literal and a consumed integer result need no per-iteration objects.
+    (root / "static.kg").write_text(
+        'fn main() { for i in 0..10000 { assert_eq(parse_int("12").unwrap_or(0),12) } }')
+    constant, _ = build("static.kg", "constant", "host")
+    _, stats = run(constant)
+    assert "live=0 peak=0 collections=1" in stats, stats
 
     (root / "heap.kg").write_text(HEAP, encoding="utf-8")
     cache = ["--incremental", "cache"]

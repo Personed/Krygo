@@ -129,6 +129,18 @@ jobs:
           python -m unittest discover -s benchmarks
           python benchmarks/run.py
           cat target/benchmarks/summary.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Check out the pull request base for paired C11 measurements
+        if: github.event_name == 'pull_request'
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: target/host-base
+          persist-credentials: false
+      - name: Compare C11 runtime and allocation counts on the same runner
+        if: github.event_name == 'pull_request'
+        run: |
+          python benchmarks/compare_host.py --baseline target/host-base --out target/benchmarks/c11
+          cat target/benchmarks/c11/summary.md >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         with:
           name: krygo-benchmarks-linux-x64

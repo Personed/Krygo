@@ -1,0 +1,26 @@
+import std::text
+
+fn label(row: String) -> String {
+    let fields = split(trim(row), "🚗")
+    let name = text::upper(fields[0].unwrap_or(""))
+    let city = text::lower(fields[1].unwrap_or(""))
+    let route = text::join([name, city], " → ")
+    return text::replace(route, " ", "_")
+}
+
+fn main() uses Console {
+    let rows = ["  João🚗SÃO PAULO  ", "Straße🚗ZÜRICH", "李🚗東京", "Alex🚗LONDON"]
+    var total = 0
+    for i in 0..100000 {
+        let result = label(rows[i % 4].unwrap_or(""))
+        total = total + len(result)
+    }
+    print(total)
+}
+
+test "mixed scripts and expanding uppercase mappings" {
+    assert_eq(label("  João🚗SÃO PAULO  "), "JOÃO_→_são_paulo")
+    assert_eq(label("Straße🚗ZÜRICH"), "STRASSE_→_zürich")
+    assert_eq(label("李🚗東京"), "李_→_東京")
+    assert_eq(label("Alex🚗LONDON"), "ALEX_→_london")
+}
