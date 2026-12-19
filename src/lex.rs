@@ -17,6 +17,14 @@ pub struct Token {
 }
 
 pub fn tokens(source: &str, file: usize) -> Result<Vec<Token>> {
+    scan(source, file, |_, _| {})
+}
+
+pub(crate) fn scan(
+    source: &str,
+    file: usize,
+    mut comment: impl FnMut(Pos, String),
+) -> Result<Vec<Token>> {
     let mut stream = source.chars().peekable();
     let mut tokens = Vec::new();
     let mut pos = Pos {
@@ -36,9 +44,11 @@ pub fn tokens(source: &str, file: usize) -> Result<Vec<Token>> {
             }
             c if c.is_whitespace() => continue,
             '/' if stream.peek() == Some(&'/') => {
-                while stream.next_if(|c| *c != '\n').is_some() {
+                while let Some(c) = stream.next_if(|c| *c != '\n') {
+                    value.push(c);
                     pos.column += 1;
                 }
+                comment(at, value);
                 continue;
             }
             'a'..='z' | 'A'..='Z' | '_' => {

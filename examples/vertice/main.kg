@@ -14,19 +14,32 @@ fn main() uses Console {
             running = false
         } else if line == "save" {
             print("BEGIN VERTICE 1")
-            for saved in journal { print(saved) }
+            for saved in journal {
+                print(saved)
+            }
             print("END VERTICE 1")
         } else if line != "" {
             match parse_command(line) {
-                Err(message) => { print("Erro | {message}") }
+                Err(message) => {
+                    print("Erro | {message}")
+                }
                 Ok(command) => {
                     match apply(profile, command) {
-                        Err(message) => { print("Erro | {message}") }
+                        Err(message) => {
+                            print("Erro | {message}")
+                        }
                         Ok(updated) => {
-                            let changes = match command { Table(_) => false, _ => true }
-                            if changes { journal = push(journal, line) }
+                            let changes = match command {
+                                Table(_) => false,
+                                _ => true
+                            }
+                            if changes {
+                                journal = push(journal, line)
+                            }
                             let payout = updated.credits - profile.credits
-                            if payout > 0 { print("Prêmio | +{payout} créditos") }
+                            if payout > 0 {
+                                print("Prêmio | +{payout} créditos")
+                            }
                             profile = updated
                             show(profile, cup_id(command))
                         }

@@ -1,6 +1,6 @@
 # Replay a run
 
-A trace captures the order and values of console, clock, file and HTTP operations in one sequential execution. Use a trace as a regression test when a change should preserve those observations.
+A trace captures the order and values of console, clock, file and HTTP operations during one execution. Use a trace as a regression test when a change should preserve those observations.
 
 ```sh
 krygo run examples/session.kg --record driver.ktr
@@ -59,3 +59,9 @@ The first line is `krygo-trace 1`. Each event occupies one line containing the e
 Recording uses exclusive file creation. On Unix the requested permissions are owner read and write. The default Git ignore rules exclude `*.ktr`. **Anyone with access to a trace can recover inputs, outputs, file data, URLs, request bodies, responses and errors.** Use fictional data. Never commit recordings containing secrets.
 
 A passing replay establishes equality of the recorded effects for that run. It cannot inspect intermediate memory, step backward through instructions or reconstruct failed executions from incomplete traces. Replay still executes the current program. Use trusted code and traces.
+
+## Tasks and native listeners
+
+[Tasks](concurrency.md) recompute pure results. Side effects used to construct their arguments belong to the caller and appear in its normal event order.
+
+A finite [HTTP server](server.md) records `server.bind` with its address and request limit, `server.request` with a frame or a rejection status, and `server.reply` with the exact serialized response and delivery result. Effects performed by a handler appear between its request and reply. Replay reruns the handler, checks the generated response and never binds a port. Use a positive request count when recording so the program can write its end marker. Keep requests with credentials, cookies or personal data out of recordings.

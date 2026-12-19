@@ -5,9 +5,15 @@ struct Finish {
 }
 
 fn prize(place: Int) -> Int {
-    if place == 1 { return 1000 }
-    if place == 2 { return 600 }
-    if place == 3 { return 350 }
+    if place == 1 {
+        return 1000
+    }
+    if place == 2 {
+        return 600
+    }
+    if place == 3 {
+        return 350
+    }
     return 0
 }
 

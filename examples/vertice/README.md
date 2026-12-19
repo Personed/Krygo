@@ -4,7 +4,7 @@ Programa de terminal para registrar as chegadas e acompanhar a classificação d
 
 ## Salvar um perfil em JSON
 
-Com a Krygo 0.3.0 instalada, use uma pasta nova para cada perfil. O pacote seleciona [profile.kg](profile.kg) pelo [manifesto](krygo.toml). Execute na raiz do repositório em Bash ou Zsh.
+Com a Krygo 0.4.0 instalada, use uma pasta nova para cada perfil. O pacote seleciona [profile.kg](profile.kg) pelo [manifesto](krygo.toml). Execute na raiz do repositório em Bash ou Zsh.
 
 ```sh
 mkdir saves
@@ -105,3 +105,25 @@ Os dois formatos são locais e editáveis. Use dados fictícios e mantenha o arq
 - [main.kg](main.kg) mantém o perfil e o histórico da sessão no terminal.
 - [saves.kg](saves.kg) valida, migra e armazena perfis.
 - [profile.kg](profile.kg) retoma a sessão em disco e [recover.kg](recover.kg) recupera a cópia anterior.
+
+## API local em Krygo 0.4
+
+O [servidor](api.kg) usa o mesmo histórico e as mesmas regras de pagamento da aplicação de terminal. Inicie com uma pasta nova. Evite abrir outra sessão sobre a mesma pasta enquanto o servidor estiver ativo.
+
+```sh
+mkdir api-saves
+krygo run examples/vertice/api.kg --allow-listen 127.0.0.1:8080 --allow-read api-saves --allow-write api-saves
+```
+
+Em outro terminal Bash ou Zsh, registre a inscrição e a primeira vitória.
+
+```sh
+curl http://127.0.0.1:8080/health
+curl -H 'Content-Type: application/json' -d '{"command":"start 0 0 7"}' http://127.0.0.1:8080/commands
+curl -H 'Content-Type: application/json' -d '{"command":"race 0 costa 0 69000 me,bot0,bot1,bot2,bot3,bot4,bot5,bot6"}' http://127.0.0.1:8080/commands
+curl http://127.0.0.1:8080/profile
+```
+
+A consulta final devolve o histórico e `5000` créditos. O servidor grava cada operação aceita. Repetir a chegada gera HTTP 409 sem outro pagamento. O corpo de `POST /commands` deve conter uma propriedade `command` do tipo string. O serviço responde com 400 para um JSON inválido, 415 para um tipo de conteúdo incompatível e 500 para falhas de armazenamento.
+
+A API é uma demonstração local sem autenticação ou TLS. Mantenha o endereço de loopback e use Ctrl+C para encerrar. A integração com o jogo do navegador continua separada. O [teste de integração](../../tests/server.py) executa uma temporada completa em uma porta temporária e repete a sessão sem o diretório de dados.

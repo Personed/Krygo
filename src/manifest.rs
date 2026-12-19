@@ -1,5 +1,6 @@
 //! The CLI owns paths and manifest I/O. Only the small, documented subset of
 //! TOML is accepted, so typos and unsupported settings can't go unnoticed.
+use super::packages;
 use super::{fs, io, path_error, OpenOptions, Path, PathBuf, Result, STARTER};
 use krygo::is_identifier;
 use std::collections::BTreeMap;
@@ -45,7 +46,19 @@ impl Manifest {
         let mut deps = false;
         let mut result = Self::default();
         for (i, line) in source.lines().enumerate() {
-            let line = line.split('#').next().unwrap().trim();
+            // This TOML subset has plain quoted values. A hash inside
+            // a quoted Git selector is data, outside it starts a comment.
+            let mut quoted = false;
+            let end = line
+                .char_indices()
+                .find_map(|(offset, c)| {
+                    if c == '"' {
+                        quoted = !quoted
+                    }
+                    (c == '#' && !quoted).then_some(offset)
+                })
+                .unwrap_or(line.len());
+            let line = line[..end].trim();
             let error = |msg: &str| format!("{FILE}:{}: {msg}", i + 1);
             match line {
                 "" => continue,
@@ -73,13 +86,17 @@ impl Manifest {
             if deps {
                 if !is_identifier(key)
                     || key == "std"
-                    || !relative(value)
+                    || (if value.starts_with("git+") {
+                        !packages::valid(value)
+                    } else {
+                        !relative(value)
+                    })
                     || result
                         .dependencies
                         .insert(key.into(), value.into())
                         .is_some()
                 {
-                    return Err(error("invalid or duplicate local dependency"));
+                    return Err(error("invalid or duplicate dependency"));
                 }
                 result.lines.insert(key.into(), i);
             } else if package {
@@ -113,7 +130,7 @@ impl Manifest {
         }
         Ok(result)
     }
-    fn load(dir: &Path) -> Result<Option<Self>> {
+    pub fn load(dir: &Path) -> Result<Option<Self>> {
         let path = dir.join(FILE);
         match fs::read_to_string(&path) {
             Ok(s) => Self::parse(&s).map(Some),
@@ -127,6 +144,7 @@ pub struct Project {
     pub entry: PathBuf,
     root: PathBuf,
     manifest: Option<Manifest>,
+    remote: BTreeMap<String, PathBuf>,
 }
 fn within(root: &Path, path: &Path) -> Result<()> {
     let base = if root.as_os_str().is_empty() {
@@ -159,7 +177,12 @@ impl Project {
         } else {
             input.to_owned()
         };
+        let remote = match &manifest {
+            Some(m) => packages::installed(root, m)?,
+            None => BTreeMap::new(),
+        };
         Ok(Self {
+            remote,
             entry,
             root: root.into(),
             manifest,
@@ -193,7 +216,9 @@ impl Project {
             .manifest
             .as_ref()
             .and_then(|m| m.dependencies.get(prefix));
-        let mut path = if let Some(dir) = dependency {
+        let mut path = if let Some(cached) = self.remote.get(prefix) {
+            cached.clone()
+        } else if let Some(dir) = dependency {
             self.root.join(dir)
         } else {
             self.entry.with_file_name(prefix)
@@ -237,7 +262,7 @@ pub fn init(dir: &Path, new: bool, library: bool) -> Result<()> {
     }
     let ignore = dir.join(".gitignore");
     if !ignore.try_exists().map_err(|e| path_error(&ignore, e))? {
-        create(&ignore, "*.ktr\n/main\n/main.exe\n")?
+        create(&ignore, "/.krygo/\n*.ktr\n/main\n/main.exe\n")?
     }
     println!("created {}", path.display());
     Ok(())
@@ -251,16 +276,21 @@ pub fn change(name: &str, dir: Option<&str>) -> Result<()> {
     let m = Manifest::parse(&source)?;
     let mut lines: Vec<_> = source.lines().map(str::to_owned).collect();
     if let Some(dir) = dir {
-        if !is_identifier(name) || name == "std" || !relative(dir) {
+        if dir.starts_with("git+") && !packages::valid(dir) {
+            return Err("expected a public HTTPS Git URL, revision or version range and optional subdirectory".into());
+        }
+        if !is_identifier(name) || name == "std" || (!packages::valid(dir) && !relative(dir)) {
             return Err("expected a package name and relative directory".into());
         }
         if m.dependencies.contains_key(name) {
             return Err(format!("dependency '{name}' already exists"));
         }
-        let lib = Path::new(dir).join("lib.kg");
-        within(Path::new("."), &lib)?;
-        if !lib.is_file() {
-            return Err("expected a local library with lib.kg".into());
+        if !packages::valid(dir) {
+            let lib = Path::new(dir).join("lib.kg");
+            within(Path::new("."), &lib)?;
+            if !lib.is_file() {
+                return Err("expected a local library with lib.kg".into());
+            }
         }
         let pos = match m.section {
             Some(i) => i + 1,
@@ -283,12 +313,23 @@ pub fn change(name: &str, dir: Option<&str>) -> Result<()> {
         "\n"
     }) + "\n";
     Manifest::parse(&next)?;
-    let tmp = PathBuf::from(format!(".krygo-{}.toml.tmp", std::process::id()));
-    create(&tmp, &next)?;
+    if dir.is_some_and(packages::valid)
+        || m.dependencies.get(name).is_some_and(|s| packages::valid(s))
+    {
+        packages::edit(name, dir, path, &next)?;
+    } else {
+        replace(path, &next)?
+    }
+    println!("updated {FILE}");
+    Ok(())
+}
+
+pub fn replace(path: &Path, next: &str) -> Result<()> {
+    let tmp = path.with_file_name(format!(".krygo-{}.tmp", std::process::id()));
+    create(&tmp, next)?;
     if let Err(e) = fs::rename(&tmp, path) {
         let _ = fs::remove_file(tmp);
         return Err(path_error(path, e));
     }
-    println!("updated {FILE}");
     Ok(())
 }

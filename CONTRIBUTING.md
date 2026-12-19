@@ -1,13 +1,19 @@
 # Working on Krygo
 
-Run from the repository root with Rust, Cargo, rustfmt, Clippy, curl and a host linker available. HTTP tests use a loopback server.
+Run from the repository root with Rust, Cargo, rustfmt, Clippy, curl Python 3.12, Node.js 22, Git and a host linker available. HTTP tests use a loopback server.
 
 ```sh
 cargo fmt --check
-rustfmt --edition 2021 --check src/runtime.rs src/runtime/files.rs src/runtime/http.rs src/runtime/json.rs src/runtime/stdlib.rs
+rustfmt --edition 2021 --check src/runtime.rs src/runtime/files.rs src/runtime/http.rs src/runtime/json.rs src/runtime/stdlib.rs src/runtime/tasks.rs src/runtime/server.rs
 cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
 cargo build --release --locked
+cargo run --locked -- fmt --check examples
+cargo run --locked -- test examples/tasks.kg
+cargo run --locked -- test examples/vertice/api.kg
+python3 tests/git_packages.py
+python3 tests/server.py
+node --test editors/vscode/test/core.test.js
 cargo run --locked -- test examples/collections.kg
 cargo run --locked -- test examples/vertice/main.kg
 cargo run --locked -- test examples/data.kg
@@ -24,6 +30,9 @@ The compiler has no third-party crate dependencies. After installing the toolcha
 | [parse.rs](src/parse.rs) | Parse declarations, blocks and expressions by precedence |
 | [ast.rs](src/ast.rs) | Define the syntax tree |
 | [project.rs](src/project.rs) | Resolve module paths, visibility, namespaces and dependency cycles |
+| [format.rs](src/format.rs) | Format source using parser roles and lexer comments |
+| [callbacks.rs](src/check/callbacks.rs) | Type-check task and HTTP handler boundaries |
+| [packages.rs](src/packages.rs) | Resolve Git sources, caches and locks |
 | [manifest.rs](src/manifest.rs) | Read project metadata and edit local dependencies in the CLI |
 | [stdlib.rs](src/stdlib.rs) | Define standard library signatures, effects and native symbols |
 | [runtime/](src/runtime/) | Implement standard functions in the generated application |

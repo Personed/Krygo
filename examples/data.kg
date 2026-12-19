@@ -15,8 +15,12 @@ fn leaderboard(driver: String, scores: List<Int>) -> Result<String, String> {
 
 fn main() uses Console {
     match leaderboard("José", [25, 18, 25]) {
-        Ok(data) => { print(data) }
-        Err(message) => { print(message) }
+        Ok(data) => {
+            print(data)
+        }
+        Err(message) => {
+            print(message)
+        }
     }
 }
 
@@ -51,10 +55,34 @@ test "Unicode code points, escapes and number types" {
 
 test "malformed JSON is recoverable" {
     for raw in [
-        "", "nil", "-", "-.4", "+1", "01", "2.", "12e", "2e-", "1e309", "9223372036854775808",
-        "true false", "[]x", "[1,]", "[,1]", "{{a:1}}", "{{\"a\":1,}}", "{{\"a\":0,\"\\u0061\":1}}",
-        "\"\\uD800\"", "\"\\uD800\\u00E9\"", "\"\\uDC00\"", "\"\\uZZZZ\"", "\"\\x00\"", "\"\n\"", "\""
-    ] { assert(!json::parse(raw).is_ok()) }
+        "",
+        "nil",
+        "-",
+        "-.4",
+        "+1",
+        "01",
+        "2.",
+        "12e",
+        "2e-",
+        "1e309",
+        "9223372036854775808",
+        "true false",
+        "[]x",
+        "[1,]",
+        "[,1]",
+        "{{a:1}}",
+        "{{\"a\":1,}}",
+        "{{\"a\":0,\"\\u0061\":1}}",
+        "\"\\uD800\"",
+        "\"\\uD800\\u00E9\"",
+        "\"\\uDC00\"",
+        "\"\\uZZZZ\"",
+        "\"\\x00\"",
+        "\"\n\"",
+        "\""
+    ] {
+        assert(!json::parse(raw).is_ok())
+    }
     var nested = "0"
     var value = Json::Int(0)
     for i in 0..64 {

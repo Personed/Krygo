@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.4.0 · December 19, 2026
+
+- [Concurrency](docs/concurrency.md) adds `Task<T>` and `std::task` with bounded workers, repeated joins and ordered parallel maps.
+- [Remote Git dependencies](docs/projects.md) add revision and range selection, a source cache, `krygo.lock`, `fetch --locked` and `update`.
+- [Developer tools](docs/tooling.md) add `krygo fmt`, checks from stdin, JSON diagnostics, and a [VS Code extension](editors/vscode) packaged and tested in CI.
+- [HTTP serving](docs/server.md) adds the `Listen` effect, exact bind grants, request and response types and offline replay. The [Vértice API](examples/vertice/api.kg) reuses the validated championship profile.
+
+### Migration from 0.3
+
+`Task`, `HttpRequest` and `HttpReply` are now built-in types. Rename conflicting user declarations. Outbound `Network` access does not imply `Listen`. Existing local packages and version 1 traces remain supported. New traces can include HTTP server events.
+
 ## 0.3.0 · December 19, 2026
 
 - [Local packages](docs/projects.md) add `krygo.toml`, namespaces, `import … as …`, directory entry points and `new --lib`, `init`, `info`, `add` and `remove` commands.

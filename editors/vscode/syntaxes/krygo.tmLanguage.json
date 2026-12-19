@@ -1,0 +1,61 @@
+{
+  "name": "Krygo",
+  "scopeName": "source.krygo",
+  "patterns": [
+    {
+      "name": "comment.line.double-slash.krygo",
+      "match": "//.*$"
+    },
+    {
+      "name": "string.quoted.double.krygo",
+      "begin": "\"",
+      "end": "\"",
+      "patterns": [
+        {
+          "name": "constant.character.escape.krygo",
+          "match": "\\\\[nrt\"\\\\]|\\{\\{|\\}\\}"
+        },
+        {
+          "name": "variable.other.interpolation.krygo",
+          "match": "\\{[A-Za-z_][\\w.]*\\}"
+        }
+      ]
+    },
+    {
+      "name": "entity.name.function.krygo",
+      "match": "\\b[A-Za-z_]\\w*(?=\\s*(?:<[^()\\n]*>)?\\()"
+    },
+    {
+      "name": "storage.type.krygo",
+      "match": "\\b(fn|struct|enum|test|var|let|pub|uses|import|as)\\b"
+    },
+    {
+      "name": "keyword.control.krygo",
+      "match": "\\b(return|if|else|match|for|in|while)\\b"
+    },
+    {
+      "name": "storage.modifier.effect.krygo",
+      "match": "\\b(Console|Clock|FileRead|FileWrite|Network|Listen)\\b"
+    },
+    {
+      "name": "constant.language.krygo",
+      "match": "\\b(true|false|None|Some|Ok|Err)\\b"
+    },
+    {
+      "name": "constant.numeric.krygo",
+      "match": "\\b[0-9]+(?:\\.[0-9]+)?\\b"
+    },
+    {
+      "name": "support.type.krygo",
+      "match": "\\b[A-Z][A-Za-z0-9_]*\\b"
+    },
+    {
+      "name": "entity.name.namespace.krygo",
+      "match": "\\b[a-z_]\\w*(?=::)"
+    },
+    {
+      "name": "keyword.operator.krygo",
+      "match": "::|\\.\\.|=>|->|&&|\\|\\||[+*/%!?=<>-]"
+    }
+  ]
+}

@@ -58,6 +58,7 @@ struct Runtime {
     read_root: Option<PathBuf>,
     write_root: Option<PathBuf>,
     origins: Vec<String>,
+    listeners: Vec<std::net::SocketAddr>,
     recording: Option<PathBuf>,
 }
 
@@ -89,6 +90,7 @@ impl Runtime {
         let mut read_root = None;
         let mut write_root = None;
         let mut origins = vec![];
+        let mut listeners = vec![];
         let mut recording = None;
         let mut log = None;
         for pair in args.chunks_exact(2) {
@@ -98,6 +100,13 @@ impl Runtime {
                 "--record" | "--replay" if log.is_none() => log = Some((flag, path)),
                 "--allow-read" if read_root.is_none() => read_root = Some(grant_root(path)),
                 "--allow-write" if write_root.is_none() => write_root = Some(grant_root(path)),
+                "--allow-listen" => {
+                    let addr = pair[1]
+                        .to_str()
+                        .and_then(|s| s.parse().ok())
+                        .unwrap_or_else(|| fail("expected --allow-listen IP:PORT"));
+                    listeners.push(addr);
+                }
                 "--allow-net" => {
                     let s = pair[1].to_str().unwrap_or("");
                     if http_origin(s) != Some(s) {
@@ -142,6 +151,7 @@ impl Runtime {
             read_root,
             write_root,
             origins,
+            listeners,
             recording,
         }
     }

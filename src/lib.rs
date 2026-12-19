@@ -5,6 +5,8 @@
 mod ast;
 mod check;
 mod emit;
+mod format;
+pub use format::format_source;
 mod ir;
 mod lex;
 mod parse;

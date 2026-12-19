@@ -13,21 +13,33 @@ fn play(initial: Session) uses Console, FileRead, FileWrite {
             running = false
         } else if line == "save" {
             match save_profile(session) {
-                Ok(bytes) => { print("Perfil salvo | {bytes} bytes gravados") }
-                Err(message) => { print("Falha ao salvar | {message}") }
+                Ok(bytes) => {
+                    print("Perfil salvo | {bytes} bytes gravados")
+                }
+                Err(message) => {
+                    print("Falha ao salvar | {message}")
+                }
             }
         } else if line != "" {
             match parse_command(line) {
-                Err(message) => { print("Erro | {message}") }
+                Err(message) => {
+                    print("Erro | {message}")
+                }
                 Ok(command) => {
                     match command {
-                        Table(id) => { show(session.profile, id) }
+                        Table(id) => {
+                            show(session.profile, id)
+                        }
                         _ => {
                             match advance(session, line) {
-                                Err(message) => { print("Erro | {message}") }
+                                Err(message) => {
+                                    print("Erro | {message}")
+                                }
                                 Ok(next) => {
                                     let payout = next.profile.credits - session.profile.credits
-                                    if payout > 0 { print("Prêmio | +{payout} créditos") }
+                                    if payout > 0 {
+                                        print("Prêmio | +{payout} créditos")
+                                    }
                                     session = next
                                     show(session.profile, cup_id(command))
                                 }
@@ -43,7 +55,11 @@ fn play(initial: Session) uses Console, FileRead, FileWrite {
 
 fn main() uses Console, FileRead, FileWrite {
     match load_profile() {
-        Ok(session) => { play(session) }
-        Err(message) => { print("Perfil não carregado | {message}") }
+        Ok(session) => {
+            play(session)
+        }
+        Err(message) => {
+            print("Perfil não carregado | {message}")
+        }
     }
 }

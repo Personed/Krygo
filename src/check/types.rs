@@ -2,9 +2,10 @@ use super::*;
 
 pub(super) type Subst = HashMap<Generic, Ty>;
 
-const BUILTIN_COUNT: usize = 4;
+const BUILTIN_COUNT: usize = 7;
 fn builtin_types() -> [Data; BUILTIN_COUNT] {
     let json = || Ty::Named("Json".into(), vec![]);
+    let headers = || Ty::Map(Box::new(Ty::Text), Box::new(Ty::Text));
     let param = |n: &str| Ty::Param(n.into());
     [
         Data {
@@ -44,6 +45,31 @@ fn builtin_types() -> [Data; BUILTIN_COUNT] {
             params: vec![],
             shape: Shape::Record(vec![("status".into(), Ty::Int), ("body".into(), Ty::Text)]),
         },
+        Data {
+            name: "Task".into(),
+            params: vec!["T".into()],
+            shape: Shape::Opaque,
+        },
+        Data {
+            name: "HttpRequest".into(),
+            params: vec![],
+            shape: Shape::Record(vec![
+                ("method".into(), Ty::Text),
+                ("path".into(), Ty::Text),
+                ("query".into(), Ty::Text),
+                ("headers".into(), headers()),
+                ("body".into(), Ty::Text),
+            ]),
+        },
+        Data {
+            name: "HttpReply".into(),
+            params: vec![],
+            shape: Shape::Record(vec![
+                ("status".into(), Ty::Int),
+                ("headers".into(), headers()),
+                ("body".into(), Ty::Text),
+            ]),
+        },
     ]
 }
 const CORE: &[&str] = &[
@@ -59,6 +85,9 @@ const CORE: &[&str] = &[
     "Result",
     "Json",
     "HttpResponse",
+    "HttpRequest",
+    "HttpReply",
+    "Task",
 ];
 
 pub(super) struct Symbols {
@@ -250,11 +279,12 @@ impl Symbols {
                     "FileRead" => Effect::FileRead,
                     "FileWrite" => Effect::FileWrite,
                     "Network" => Effect::Network,
+                    "Listen" => Effect::Listen,
                     _ => {
                         return Err(e.at.error(
                             "E023",
                             format!(
-                                "unknown effect '{}', expected Console, Clock, FileRead, FileWrite or Network",
+                                "unknown effect '{}', expected Console, Clock, FileRead, FileWrite, Network or Listen",
                                 e.text
                             ),
                         ))
@@ -306,7 +336,12 @@ impl Symbols {
                 _ => true,
             }
         }
-        let mut done: HashSet<&str> = ["Option", "Result", "Json", "HttpResponse"].into();
+        let mut done: HashSet<&str> = self
+            .data
+            .iter()
+            .take(BUILTIN_COUNT)
+            .map(|d| d.name.as_str())
+            .collect();
         let mut pending: Vec<_> = self.data.iter().skip(BUILTIN_COUNT).collect();
         while !pending.is_empty() {
             let prev = pending.len();
@@ -337,6 +372,7 @@ impl Symbols {
 
 fn members(shape: &Shape) -> Vec<&Ty> {
     match shape {
+        Shape::Opaque => vec![],
         Shape::Record(fields) => fields.iter().map(|(_, t)| t).collect(),
         Shape::Enum(tags) => tags.iter().flat_map(|(_, ts)| ts).collect(),
     }

@@ -2,6 +2,13 @@
 
 Krygo's goal is to keep effects visible as programs grow. For a proposed feature, consider how it reads, how failures are diagnosed and what a recording must contain to replay it. Future milestones are proposals without release dates.
 
+## Implemented in 0.4.0
+
+- [Concurrent pure tasks](concurrency.md) support bounded spawning, joining and ordered parallel mapping.
+- [Git dependencies](projects.md#remote-git-packages) support pinned commits, version selection, verified caching and updates.
+- A [parser-based formatter and JSON diagnostics](tooling.md) power the [VS Code extension](../editors/vscode).
+- A [native HTTP server](server.md) supports explicit bind grants, replay and the Vértice profile API.
+
 ## Implemented in 0.3.0
 
 - [Projects](projects.md) support namespaces, aliases, project manifests, local dependencies and application or library templates.
@@ -20,13 +27,13 @@ The previous alpha introduced native executables, typed bindings, effect declara
 
 ## Tools and performance
 
-- Explore a package registry, version resolution and reproducible lockfiles.
-- Add formatting, structured diagnostics, editor integration and reproducible compiler distributions.
+- Explore a hosted package registry and transitive version resolution.
+- Extend editor support with cross-file navigation, incremental checking and reproducible compiler distributions.
 - Measure compilation time, executable size, peak memory and runtime on portable benchmarks.
 - Explore a native backend behind the typed IR, a C calling convention and WebAssembly.
 
 ## Research
 
-- Evaluate structured concurrency with explicit sharing rules and a recorded task schedule.
+- Evaluate concurrent effectful tasks with cancellation and a recorded task schedule.
 - Explore replay checkpoints, trace redaction and source-level debugging.
 - Try the same core library in a service and a graphical application before committing to a UI toolkit.

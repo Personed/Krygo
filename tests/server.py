@@ -1,0 +1,152 @@
+"""Open ephemeral loopback listeners. Replay the same programs after removing data."""
+import http.client
+import json
+import os
+from pathlib import Path
+import shutil
+import socket
+import subprocess
+import tempfile
+
+CLI = Path("target/debug/krygo.exe" if os.name == "nt" else "target/debug/krygo").resolve()
+ADDR = "127.0.0.1:0"
+
+
+def raw(port, message):
+    with socket.create_connection(("127.0.0.1", port), timeout=5) as s:
+        s.sendall(message)
+        with s.makefile("rb") as stream:
+            status = int(stream.readline().split()[1])
+            headers = bytearray()
+            length = 0
+            while True:
+                line = stream.readline()
+                assert line, "truncated response headers"
+                headers.extend(line)
+                if line == b"\r\n":
+                    break
+                if line.lower().startswith(b"content-length:"):
+                    length = int(line.split(b":", 1)[1])
+            if message.startswith(b"HEAD "):
+                length = 0
+            body = stream.read(length)
+            assert len(body) == length
+            return status, bytes(headers) + body
+
+
+def start(root, file, grants=()):
+    # Compile before launching, so there is no compiler child left by a timeout.
+    binary = root / ("app.exe" if os.name == "nt" else "app")
+    subprocess.run([CLI, "build", file, "-o", binary], cwd=root, check=True, timeout=90)
+    denied = subprocess.run([binary], cwd=root, text=True, capture_output=True, timeout=5)
+    assert "Listen denied" in denied.stdout, denied
+    return subprocess.Popen([binary, "--allow-listen", ADDR, "--record", "http.ktr", *grants],
+                            cwd=root, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+
+
+def port(server):
+    first = server.stderr.readline().decode()
+    assert first.startswith("krygo: listening on http://127.0.0.1:"), first
+    return int(first.rsplit(":", 1)[1])
+
+
+def replay(root, file, live):
+    result = subprocess.run([CLI, "replay", file, "http.ktr"], cwd=root,
+                            capture_output=True, check=True, timeout=60)
+    assert result.stdout == live and b"replay verified" in result.stderr, result
+
+
+def protocol(root):
+    source = r'''
+import std::http
+fn route(req: HttpRequest) -> HttpReply {
+    if req.path == "/injection" {
+        return HttpReply(status: 200, headers: {"X-Bad": "a\r\nb"}, body: "unsafe")
+    }
+    let tag = req.headers["x-name"].unwrap_or("-")
+    return HttpReply(status: 201, headers: {"X-Result": "ok"}, body: "{req.method}|{req.path}|{req.query}|{tag}|{req.body}")
+}
+fn main() uses Console, Listen {
+    match http::serve("127.0.0.1:0", 8, route) {
+        Ok(n) => { print(n) }
+        Err(msg) => { print(msg) }
+    }
+}
+'''
+    file = root / "main.kg"
+    file.write_text(source, encoding="utf-8")
+    server = start(root, "main.kg")
+    try:
+        address = port(server)
+        line = b"POST /cup?lap=2 HTTP/1.1\r\nHost: test\r\n"
+        body = "João".encode()
+        status, response = raw(address, line + b"X-Name: M\r\nContent-Length: 5\r\n\r\n" + body)
+        assert status == 201 and response.endswith(b"POST|/cup|lap=2|M|" + body), response
+        assert b"X-Result: ok" in response
+        status, head = raw(address, b"HEAD / HTTP/1.1\r\nHost: test\r\n\r\n")
+        assert status == 201 and head.endswith(b"\r\n\r\n")
+        for data, expected in [
+            (b"GET / HTTP/1.1\r\n\r\n", 400),
+            (line + b"Content-Length: 0\r\nContent-Length: 2\r\n\r\n", 400),
+            (line + b"Transfer-Encoding: chunked\r\n\r\n", 400),
+            (line + b"Content-Length: 1048577\r\n\r\n", 413),
+            (line + b"X: " + b"x" * 16384 + b"\r\n\r\n", 431),
+            (b"GET /injection HTTP/1.1\r\nHost: test\r\n\r\n", 500),
+        ]:
+            assert raw(address, data)[0] == expected, expected
+        out, err = server.communicate(timeout=5)
+        assert server.returncode == 0 and out.strip() == b"8", (out, err)
+    finally:
+        if server.poll() is None:
+            server.kill()
+            server.wait()
+    replay(root, "main.kg", out)
+    file.write_text(source.replace("X-Result", "X-Changed"), encoding="utf-8")
+    mismatch = subprocess.run([CLI, "replay", "main.kg", "http.ktr"], cwd=root,
+                              capture_output=True, timeout=60)
+    assert mismatch.returncode and b"server.reply arguments changed" in mismatch.stderr, mismatch
+    print("HTTP: bounded framing, headers, Unicode, HEAD, invalid requests, injection, replay")
+
+
+def vertice(root):
+    shutil.copytree("examples/vertice", root / "game")
+    file = root / "game/api.kg"
+    source = file.read_text(encoding="utf-8").replace(':8080", 0,', ':0", 7,')
+    file.write_text(source, encoding="utf-8")
+    (root / "data").mkdir()
+    server = start(root, "game/api.kg", ["--allow-read", "data", "--allow-write", "data"])
+    try:
+        address = port(server)
+
+        def send(path, command=None):
+            connection = http.client.HTTPConnection("127.0.0.1", address, timeout=5)
+            payload = json.dumps({"command": command}) if command else None
+            connection.request("POST" if command else "GET", path, payload,
+                               {"Content-Type": "application/json"})
+            response = connection.getresponse()
+            data = response.read()
+            connection.close()
+            return response.status, data
+
+        assert send("/health")[0] == 200
+        for line in (root / "game/season.txt").read_text(encoding="utf-8").splitlines()[:4]:
+            assert send("/commands", line)[0] == 200
+        assert send("/commands", line)[0] == 409
+        profile = json.loads(send("/profile")[1])
+        assert profile["credits"] == 13350 and len(profile["journal"]) == 4
+        out, err = server.communicate(timeout=5)
+        assert server.returncode == 0, err
+    finally:
+        if server.poll() is None:
+            server.kill()
+            server.wait()
+    shutil.rmtree(root / "data")
+    replay(root, "game/api.kg", out)
+    assert not (root / "data").exists()
+    print("Vértice API: full season, duplicate settlement rejected, offline replay")
+
+
+if __name__ == "__main__":
+    for case in [protocol, vertice]:
+        with tempfile.TemporaryDirectory() as temp:
+            case(Path(temp))

@@ -1,4 +1,8 @@
 /target/
+.krygo/
+*.vsix
+.vscode-test/
+node_modules/
 *.ktr
 *.exe
 *.pdb

@@ -31,7 +31,7 @@ fn arguments(ts: &[Ty]) -> String {
 }
 fn parameters(ts: &[Generic], bounded: bool) -> String {
     let bounds = if bounded {
-        ":Clone+PartialEq+std::fmt::Debug"
+        ":Clone+PartialEq+std::fmt::Debug+Send+Sync+'static"
     } else {
         ""
     };
@@ -103,6 +103,29 @@ fn expr(e: &Expr) -> String {
             inputs.extend(values(args));
             format!("function_{n}{}({})", arguments(ts), inputs.join(", "))
         }
+        Kind::Spawn(n, ts, args) => {
+            // Evaluate all operands on the parent, once, before moving the captures.
+            let mut code = String::from("{");
+            let mut params = vec!["worker".to_owned()];
+            for (i, arg) in args.iter().enumerate() {
+                write!(code, "let capture_{i}={};", expr(arg)).unwrap();
+                params.push(format!("capture_{i}"));
+            }
+            write!(
+                code,
+                "spawn_task(move |worker|function_{n}{}({}))}}",
+                arguments(ts),
+                params.join(",")
+            )
+            .unwrap();
+            code
+        }
+        Kind::ParallelMap(items, n) => format!("parallel_map({},function_{n})", expr(items)),
+        Kind::Serve(addr, count, n) => format!(
+            "rt.serve({},{},|ctx,req|function_{n}(ctx,req).into())",
+            expr(addr),
+            expr(count)
+        ),
         Kind::Record(fields) => {
             let pairs = fields
                 .iter()
@@ -309,6 +332,8 @@ pub(crate) fn rust(program: &Program, target: Target) -> String {
         include_str!("runtime/json.rs"),
         include_str!("runtime/files.rs"),
         include_str!("runtime/http.rs"),
+        include_str!("runtime/tasks.rs"),
+        include_str!("runtime/server.rs"),
     ] {
         out.push_str(source);
         out.push('\n');
@@ -317,6 +342,7 @@ pub(crate) fn rust(program: &Program, target: Target) -> String {
         writeln!(out, "#[derive(Clone, Debug, PartialEq)]").unwrap();
         let decl = format!("Data_{}{}", data.name, parameters(&data.params, false));
         match &data.shape {
+            Shape::Opaque => unreachable!("opaque types are defined in the runtime"),
             Shape::Record(fields) => {
                 writeln!(out, "struct {decl} {{").unwrap();
                 for (n, t) in fields {

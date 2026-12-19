@@ -1,0 +1,51 @@
+{
+  "Entry point": {
+    "prefix": "main",
+    "body": [
+      "fn main() uses Console {",
+      "    print(\"${1:Hello, Krygo!}\")",
+      "    $0",
+      "}"
+    ]
+  },
+  "Function": {
+    "prefix": "fn",
+    "body": [
+      "fn ${1:name}(${2:value}: ${3:Int}) -> ${3:Int} {",
+      "    return ${4:$2}",
+      "}"
+    ]
+  },
+  "Pure test": {
+    "prefix": "test",
+    "body": [
+      "test \"${1:description}\" {",
+      "    assert_eq(${2:actual}, ${3:expected})",
+      "}"
+    ]
+  },
+  "Match result": {
+    "prefix": "match",
+    "body": [
+      "match ${1:result} {",
+      "    Ok(value) => { $2 }",
+      "    Err(message) => { $3 }",
+      "}"
+    ]
+  },
+  "Parallel call": {
+    "prefix": "spawn",
+    "body": [
+      "let job = task::spawn(${1:work}(${2:input}))",
+      "let ${3:result} = task::join(job)"
+    ]
+  },
+  "HTTP route": {
+    "prefix": "route",
+    "body": [
+      "fn route(req: HttpRequest) -> HttpReply {",
+      "    return http::text(200, \"${1:Hello}\")",
+      "}"
+    ]
+  }
+}

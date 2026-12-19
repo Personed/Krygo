@@ -2,7 +2,11 @@ import saves
 
 fn main() uses Console, FileRead, FileWrite {
     match restore_profile() {
-        Ok(bytes) => { print("Perfil recuperado | {bytes} bytes") }
-        Err(message) => { print("Falha ao recuperar | {message}") }
+        Ok(bytes) => {
+            print("Perfil recuperado | {bytes} bytes")
+        }
+        Err(message) => {
+            print("Falha ao recuperar | {message}")
+        }
     }
 }

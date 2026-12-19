@@ -1,6 +1,18 @@
-struct Player { name: String, points: Int }
-struct Pair<A, B> { first: A, second: B }
-enum Change<T> { Added(T), Replaced(T, T), Unchanged }
+struct Player {
+    name: String,
+    points: Int
+}
+
+struct Pair<A, B> {
+    first: A,
+    second: B
+}
+
+enum Change<T> {
+    Added(T),
+    Replaced(T, T),
+    Unchanged
+}
 
 fn first<T>(items: List<T>) -> Option<T> {
     return items[0]
@@ -8,9 +20,13 @@ fn first<T>(items: List<T>) -> Option<T> {
 
 fn change<T>(before: Option<T>, after: T) -> Change<T> {
     match before {
-        None => { return Added(after) }
+        None => {
+            return Added(after)
+        }
         Some(old) => {
-            if old == after { return Unchanged }
+            if old == after {
+                return Unchanged
+            }
             return Replaced(old, after)
         }
     }
@@ -18,7 +34,9 @@ fn change<T>(before: Option<T>, after: T) -> Change<T> {
 
 fn positive(text: String) -> Result<Int, String> {
     let n = parse_int(trim(text))?
-    if n <= 0 { return Err("expected a positive score") }
+    if n <= 0 {
+        return Err("expected a positive score")
+    }
     return Ok(n)
 }
 

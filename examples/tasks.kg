@@ -1,0 +1,34 @@
+import std::task
+
+fn square(n: Int) -> Int {
+    return n * n
+}
+
+fn total(scores: List<Int>) -> Int {
+    var sum = 0
+    for n in scores {
+        sum = sum + n
+    }
+    return sum
+}
+
+fn main() uses Console {
+    let blue: Task<Int> = task::spawn(total([25, 18, 25]))
+    let red = task::spawn(total([18, 25, 18]))
+    let difference = task::join(blue) - task::join(red)
+    print("Winning margin: {difference}")
+}
+
+test "parallel results retain input order" {
+    assert_eq(task::map([4, 1, 3, 2], square), [16, 1, 9, 4])
+    assert_eq(task::map([], square), [])
+}
+
+test "a task owns a snapshot of its arguments" {
+    var scores = [3, 4]
+    let job = task::spawn(total(scores))
+    scores = push(scores, 5)
+    assert_eq(task::join(job), 7)
+    assert_eq(task::join(job), 7)
+    assert_eq(total(scores), 12)
+}

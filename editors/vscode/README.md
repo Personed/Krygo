@@ -1,0 +1,17 @@
+# Krygo for Visual Studio Code
+
+Open a `.kg` file to activate Krygo. Install the [Krygo compiler](https://github.com/Personed/Krygo) on your PATH or set `krygo.compilerPath` to an absolute executable path in user settings. The compiler and extension should both be version 0.4 or later.
+
+- **Format Document** uses `krygo fmt --stdin`. Set `"editor.defaultFormatter": "personed.krygo"` in your `[krygo]` settings to format on save.
+- **Problems** shows the first compiler error as you edit. The active buffer can be unsaved. Imported modules are read from disk. Disable automatic checks with `krygo.diagnostics`.
+- Type `std::` to list modules, then use `task::` or an imported alias to list its functions. The Outline lists functions, records, enums and tests.
+- Use **Krygo: Run Current File**, **Test Current File**, **Build Current File** or **Check Current File**. Run, test and build save the current file and launch a process task in its directory.
+- The extension requires a trusted local workspace to run the compiler. Grants are never added automatically. Run the CLI in a terminal when a project needs file or network permissions.
+
+## Install a local VSIX
+
+Download the `krygo-vscode` artifact from a successful [Compiler workflow](https://github.com/Personed/Krygo/actions), extract the archive and choose **Extensions → Install from VSIX**. You can also run `code --install-extension krygo-0.4.0.vsix`.
+
+## Develop
+
+Open `editors/vscode` in VS Code and press F5. Build the compiler with `cargo build --locked` from the repository root and run `node --test editors/vscode/test/core.test.js`. With Node 22 or newer, run `npx --yes @vscode/vsce@3.6.2 package --no-dependencies --skip-license` from this directory to generate a VSIX. The extension has no npm runtime dependencies.

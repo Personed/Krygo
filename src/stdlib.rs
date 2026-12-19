@@ -2,7 +2,7 @@
 //! become native runtime calls. They use the same checker as user functions.
 use crate::ir::{Effect, Ty};
 
-pub const MODULES: &[&str] = &["text", "math", "json", "fs", "http"];
+pub const MODULES: &[&str] = &["text", "math", "json", "fs", "http", "task"];
 pub struct Function {
     pub symbol: &'static str,
     pub params: Vec<Ty>,
@@ -54,6 +54,24 @@ pub fn function(path: &str) -> Option<Function> {
             vec![Text, Text],
             result(Int),
             Some(Effect::FileWrite),
+        ),
+        "http::text" => (
+            "http_text",
+            vec![Int, Text],
+            Named("HttpReply".into(), vec![]),
+            None,
+        ),
+        "http::html" => (
+            "http_html",
+            vec![Int, Text],
+            Named("HttpReply".into(), vec![]),
+            None,
+        ),
+        "http::json" => (
+            "http_json",
+            vec![Int, Text],
+            Named("HttpReply".into(), vec![]),
+            None,
         ),
         "http::get" => (
             "http_get",

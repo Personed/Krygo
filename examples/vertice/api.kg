@@ -1,0 +1,85 @@
+import std::http
+import std::json
+import saves
+import championship
+
+fn snapshot(session: Session) -> HttpReply {
+    match encode_profile(session) {
+        Ok(data) => {
+            return http::json(200, data)
+        }
+        Err(message) => {
+            return http::text(500, message)
+        }
+    }
+}
+
+fn command(raw: String) -> Result<String, String> {
+    let doc = json::parse(raw)?
+    let value = require(json::field(doc, "command"), "Comando ausente")?
+    return require(json::as_string(value), "Comando inválido")
+}
+
+fn route(req: HttpRequest) -> HttpReply uses FileRead, FileWrite {
+    if req.path == "/health" && req.method == "GET" {
+        return http::json(200, "{{\"service\":\"vertice\",\"ok\":true}}")
+    }
+    if req.path != "/profile" && req.path != "/commands" {
+        return http::text(404, "Rota desconhecida")
+    }
+    let read = req.path == "/profile" && (req.method == "GET" || req.method == "HEAD")
+    if !read && !(req.path == "/commands" && req.method == "POST") {
+        return http::text(405, "Método inválido")
+    }
+    if !read && req.headers["content-type"] != Some("application/json") {
+        return http::text(415, "Envie application/json")
+    }
+    match load_profile() {
+        Err(message) => {
+            return http::text(500, message)
+        }
+        Ok(current) => {
+            if read {
+                return snapshot(current)
+            }
+            match command(req.body) {
+                Err(message) => {
+                    return http::text(400, message)
+                }
+                Ok(line) => {
+                    match advance(current, line) {
+                        Err(message) => {
+                            return http::text(409, message)
+                        }
+                        Ok(updated) => {
+                            match save_profile(updated) {
+                                Err(message) => {
+                                    return http::text(500, message)
+                                }
+                                Ok(bytes) => {
+                                    return snapshot(updated)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn main() uses Listen, FileRead, FileWrite, Console {
+    match http::serve("127.0.0.1:8080", 0, route) {
+        Ok(count) => {
+            print("Requisições | {count}")
+        }
+        Err(message) => {
+            print(message)
+        }
+    }
+}
+
+test "JSON command envelope" {
+    assert_eq(command("{{\"command\":\"start 0 0 7\"}}"), Ok("start 0 0 7"))
+    assert(!command("{{\"command\":7}}").is_ok())
+}

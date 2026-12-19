@@ -10,13 +10,41 @@ pub(crate) const RESERVED: &[&str] = &[
 ];
 
 pub fn module(tokens: Vec<Token>) -> Result<Module> {
+    parse(tokens, None)
+}
+
+// Formatting uses the same parse as compilation. Only the formatter allocates
+// a parallel table of token roles (e.g. generic '<' versus comparison '<').
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Layout {
+    pub line: bool,
+    pub section: bool,
+    pub block: bool,
+    pub record: bool,
+    pub angle: bool,
+    pub unary: bool,
+    pub index: bool,
+}
+
+pub(crate) fn layout(tokens: &[Token]) -> Result<Vec<Layout>> {
+    let mut marks = vec![Layout::default(); tokens.len()];
+    parse(tokens.to_vec(), Some(&mut marks))?;
+    Ok(marks)
+}
+fn parse(tokens: Vec<Token>, layout: Option<&mut [Layout]>) -> Result<Module> {
     let mut p = Parser {
+        layout,
         tokens,
         i: 0,
         depth: 0,
     };
     let mut module = Module::default();
     while p.here().tag != Tag::End {
+        let import = p.is("import");
+        p.mark(|m| {
+            m.line = true;
+            m.section = !import
+        });
         if p.take("import") {
             let path = p.path()?;
             let alias = if p.take("as") { Some(p.name()?) } else { None };
@@ -59,6 +87,7 @@ pub fn module(tokens: Vec<Token>) -> Result<Module> {
                 module.exports.push(name.clone());
             }
             let params = p.generics()?;
+            p.mark(|m| m.record = true);
             p.expect("{")?;
             let body = if is_enum {
                 let mut variants = Vec::new();
@@ -113,13 +142,19 @@ pub fn module(tokens: Vec<Token>) -> Result<Module> {
     Ok(module)
 }
 
-struct Parser {
+struct Parser<'a> {
+    layout: Option<&'a mut [Layout]>,
     tokens: Vec<Token>,
     i: usize,
     depth: usize,
 }
 
-impl Parser {
+impl Parser<'_> {
+    fn mark(&mut self, f: impl FnOnce(&mut Layout)) {
+        if let Some(items) = self.layout.as_mut() {
+            f(&mut items[self.i])
+        }
+    }
     fn here(&self) -> &Token {
         &self.tokens[self.i]
     }
@@ -186,12 +221,14 @@ impl Parser {
     }
     fn block(&mut self) -> Result<Block> {
         self.enter()?;
+        self.mark(|m| m.block = true);
         self.expect("{")?;
         let mut stmts = Vec::new();
         while !self.take("}") {
             if self.here().tag == Tag::End {
                 return Err(self.here().at.error("E011", "expected '}'"));
             }
+            self.mark(|m| m.line = true);
             stmts.push(self.statement()?);
             self.take(";");
         }
@@ -272,6 +309,9 @@ impl Parser {
             if priority < min {
                 break;
             }
+            if self.is("[") {
+                self.mark(|m| m.index = true)
+            }
             let op = self.bump();
             let kind = match op.value.as_str() {
                 "." => {
@@ -326,6 +366,7 @@ impl Parser {
                 return Ok(value);
             }
             _ if self.is("-") || self.is("!") => {
+                self.mark(|m| m.unary = true);
                 let op = self.bump().value;
                 if op == "-"
                     && self.here().tag == Tag::Integer
@@ -415,7 +456,9 @@ impl Parser {
     }
     fn generics(&mut self) -> Result<Vec<Generic>> {
         let mut names = vec![];
-        if self.take("<") {
+        if self.is("<") {
+            self.mark(|m| m.angle = true);
+            self.bump();
             loop {
                 let name = self.name()?;
                 let key = self.take(":");
@@ -427,6 +470,7 @@ impl Parser {
                     break;
                 }
             }
+            self.mark(|m| m.angle = true);
             self.expect(">")?;
         }
         Ok(names)
@@ -460,6 +504,7 @@ impl Parser {
         false
     }
     fn finish_type(&mut self) -> Result<()> {
+        self.mark(|m| m.angle = true);
         if self.is(">=") {
             self.tokens[self.i].value = "=".into();
             self.tokens[self.i].at.column += 1;
@@ -469,6 +514,7 @@ impl Parser {
         }
     }
     fn type_args(&mut self) -> Result<Vec<Spec>> {
+        self.mark(|m| m.angle = true);
         self.expect("<")?;
         let mut types = vec![self.spec()?];
         while self.take(",") {
@@ -510,7 +556,9 @@ impl Parser {
         } else {
             let name = self.path()?;
             let mut size = None;
-            let args = if name.text == "Array" && self.take("<") {
+            let args = if name.text == "Array" && self.is("<") {
+                self.mark(|m| m.angle = true);
+                self.bump();
                 let el = self.spec()?;
                 self.expect(",")?;
                 size = Some(self.size()?);
@@ -528,9 +576,11 @@ impl Parser {
     }
     fn match_expr(&mut self) -> Result<Kind> {
         let subject = self.expr(0)?;
+        self.mark(|m| m.block = true);
         self.expect("{")?;
         let mut arms = vec![];
         while !self.take("}") {
+            self.mark(|m| m.line = true);
             let tag = if self.is("true") || self.is("false") {
                 let tok = self.bump();
                 Name {

@@ -95,6 +95,7 @@ pub struct Data {
 }
 #[derive(Clone)]
 pub enum Shape {
+    Opaque,
     Record(Vec<(String, Ty)>),
     Enum(Vec<(String, Vec<Ty>)>),
 }
@@ -113,6 +114,7 @@ pub enum Effect {
     FileRead,
     FileWrite,
     Network,
+    Listen,
 }
 impl Effect {
     pub fn name(self) -> &'static str {
@@ -122,6 +124,7 @@ impl Effect {
             Self::FileRead => "FileRead",
             Self::FileWrite => "FileWrite",
             Self::Network => "Network",
+            Self::Listen => "Listen",
         }
     }
 }
@@ -153,6 +156,9 @@ pub enum Kind {
     Field(Box<Expr>, String),
     Join(Vec<Expr>),
     Call(String, Vec<Ty>, Vec<Expr>),
+    Spawn(String, Vec<Ty>, Vec<Expr>),
+    ParallelMap(Box<Expr>, String),
+    Serve(Box<Expr>, Box<Expr>, String),
     Record(Vec<(String, Expr)>),
     Variant(String, Vec<Expr>),
     Op(Op, Vec<Expr>),

@@ -1,0 +1,15 @@
+import rules
+import std::task
+
+pub fn score(places: List<Int>) -> Int {
+    var total = 0
+    for points in task::map(places, rules::points) {
+        total = total + points
+    }
+    return total
+}
+
+test "first, second and first" {
+    assert_eq(score([1, 2, 1]), 68)
+    assert_eq(score([0, 9]), 0)
+}

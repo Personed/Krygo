@@ -1,0 +1,33 @@
+import std::http
+
+fn route(req: HttpRequest) -> HttpReply {
+    if req.method == "GET" || req.method == "HEAD" {
+        if req.path == "/" {
+            return http::html(200, "<!doctype html><title>Krygo</title><h1>Krygo 0.4</h1><a href=\"/health\">Health</a>")
+        }
+        if req.path == "/health" {
+            return http::json(200, "{{\"ok\":true}}")
+        }
+    }
+    if req.method == "POST" && req.path == "/echo" {
+        return http::text(200, req.body)
+    }
+    return http::text(404, "Unknown route")
+}
+
+fn main() uses Console, Listen {
+    match http::serve("127.0.0.1:8080", 0, route) {
+        Ok(count) => {
+            print("Served {count} requests")
+        }
+        Err(message) => {
+            print(message)
+        }
+    }
+}
+
+test "route without opening a socket" {
+    let req = HttpRequest(method: "GET", path: "/health", query: "", headers: {}, body: "")
+    assert_eq(route(req).status, 200)
+    assert_eq(route(req).body, "{{\"ok\":true}}")
+}

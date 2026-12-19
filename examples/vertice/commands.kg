@@ -31,7 +31,9 @@ pub fn parse_grid(raw: String) -> Result<List<Finish>, String> {
 pub fn parse_command(line: String) -> Result<Command, String> {
     var fields: List<String> = []
     for part in split(trim(line), " ") {
-        if part != "" { fields = push(fields, part) }
+        if part != "" {
+            fields = push(fields, part)
+        }
     }
     let op = fields[0].unwrap_or("")
     let size = len(fields)
@@ -49,7 +51,9 @@ pub fn parse_command(line: String) -> Result<Command, String> {
         let order = parse_grid(fields[5].unwrap_or(""))?
         return Ok(Race(number(fields, 1)?, fields[2].unwrap_or(""), number(fields, 3)?, number(fields, 4)?, order))
     }
-    if op == "table" && size == 2 { return Ok(Table(number(fields, 1)?)) }
+    if op == "table" && size == 2 {
+        return Ok(Table(number(fields, 1)?))
+    }
     return Err("Comando inválido. Use start, restart, race, table, save ou end")
 }
 
@@ -63,10 +67,16 @@ pub fn cup_id(command: Command) -> Int {
 
 pub fn apply(db: Profile, command: Command) -> Result<Profile, String> {
     match command {
-        Start(id, car, seed, tune, restart) => { return enroll(db, id, car, seed, tune, restart) }
-        Race(id, event, track, ms, grid) => { return settle(db, id, event, track, ms, grid) }
+        Start(id, car, seed, tune, restart) => {
+            return enroll(db, id, car, seed, tune, restart)
+        }
+        Race(id, event, track, ms, grid) => {
+            return settle(db, id, event, track, ms, grid)
+        }
         Table(id) => {
-            if !contains(db.seasons, id) { return Err("Campeonato não iniciado") }
+            if !contains(db.seasons, id) {
+                return Err("Campeonato não iniciado")
+            }
             return Ok(db)
         }
     }
@@ -78,13 +88,17 @@ pub fn execute(db: Profile, line: String) -> Result<Profile, String> {
 
 pub fn show(db: Profile, id: Int) uses Console {
     match db.seasons[id] {
-        None => { print("Campeonato não iniciado") }
+        None => {
+            print("Campeonato não iniciado")
+        }
         Some(season) => {
             let count = len(season.history)
             let total = len(season.cup.tracks)
             let best = db.medals[id].unwrap_or(0)
             print("{season.cup.title} | etapas {count}/{total} | créditos {db.credits}")
-            if best > 0 { print("Melhor classificação {best}º") }
+            if best > 0 {
+                print("Melhor classificação {best}º")
+            }
             if count == 0 {
                 for driver in values(season.drivers) {
                     print("{driver.id} | {driver.name} | carro {driver.car}")
@@ -103,8 +117,12 @@ pub fn show(db: Profile, id: Int) uses Console {
                 }
                 None => {
                     match board[0] {
-                        Some(champion) => { print("Campeão | {champion.pilot.name}") }
-                        None => { assert(false) }
+                        Some(champion) => {
+                            print("Campeão | {champion.pilot.name}")
+                        }
+                        None => {
+                            assert(false)
+                        }
                     }
                 }
             }
@@ -177,14 +195,22 @@ test "three victories award 75 points and 15000 credits exactly once" {
                     assert_eq(row.wins, 3)
                     assert_eq(row.points, 75)
                 }
-                None => { assert(false) }
+                None => {
+                    assert(false)
+                }
             }
             match table[7] {
-                Some(row) => { assert_eq(row.points, 0) }
-                None => { assert(false) }
+                Some(row) => {
+                    assert_eq(row.points, 0)
+                }
+                None => {
+                    assert(false)
+                }
             }
         }
-        None => { assert(false) }
+        None => {
+            assert(false)
+        }
     }
     db = commit(db, "restart 0 3 41")
     assert(!is_ok(execute(db, "race 0 win0 0 1000 {win}")))
@@ -212,7 +238,9 @@ test "equal points use wins and then the more recent finish" {
             assert_eq(position(board, "me"), Some(2))
             assert_eq(position(board, "stranger"), None)
         }
-        None => { assert(false) }
+        None => {
+            assert(false)
+        }
     }
 }
 

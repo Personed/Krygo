@@ -26,9 +26,38 @@ test "names keep their accents" {
 
 This is [a complete program](examples/session.kg). The greeting has no external effects. The compiler checks that every caller of an effectful function declares the effects it uses, including indirect calls.
 
-## New in 0.3.0
+## New in 0.4.0
 
-Krygo programs can now read and write files, exchange JSON over HTTP and reuse the recorded results offline. The [standard library](docs/stdlib.md) also includes pure text and math functions. [Local packages](docs/projects.md) let modules share code without sharing all their names.
+Run independent calculations on worker threads, serve a local API directly from Krygo, and pin libraries to Git commits. The compiler now ships with a formatter and an [extension for VS Code](editors/vscode/README.md).
+
+```rust
+import std::task
+
+fn square(n: Int) -> Int {
+    return n * n
+}
+
+fn main() uses Console {
+    let job = task::spawn(square(9))
+    let scores = task::map([1, 2, 3], square)
+    print(task::join(job))
+    for score in scores {
+        print(score)
+    }
+}
+```
+
+| Try it | What to look for |
+| --- | --- |
+| `krygo test examples/tasks.kg` | [Parallel tasks](docs/concurrency.md) with stable ordering and value isolation |
+| `krygo run examples/server.kg --allow-listen 127.0.0.1:8080` | [Native HTTP](docs/server.md) with a health check and echo endpoint |
+| [Install the scoring library](docs/projects.md#remote-git-packages) | Version ranges, a lockfile and verified offline builds |
+| `krygo fmt --check examples` | [Formatting and JSON diagnostics](docs/tooling.md) for CLI and editor use |
+| [Run the Vértice API](examples/vertice/README.md) | Record championship results with POST and read the profile with GET |
+
+## Files and data
+
+Krygo programs can read and write files, exchange JSON over HTTP and reuse the recorded results offline. The [standard library](docs/stdlib.md) also includes pure text and math functions. [Local packages](docs/projects.md) let modules share code without sharing all their names.
 
 ```rust
 import std::fs
@@ -70,7 +99,7 @@ Try [the collection example](examples/collections.kg) for records, ordered maps,
 
 ## Get started
 
-Krygo needs Rust 1.80 or later, Cargo and a native linker. The compiler and generated programs have no third-party crate dependencies. Live HTTP and HTTPS requests use the system `curl` executable. From the repository root, run
+Krygo needs Rust 1.80 or later, Cargo and a native linker. The compiler and generated programs have no third-party crate dependencies. The HTTP client uses the system `curl` executable. The server uses native sockets. Remote package management requires Git. From the repository root, run
 
 ```sh
 cargo install --path . --locked --offline
@@ -121,6 +150,9 @@ Run the resulting program with `./main` on Linux or macOS, or `.\main.exe` on Wi
 | `krygo new [--lib] DIR` | Creates a package and a test |
 | `krygo init [DIR]`, `krygo info [DIR]` | Initializes or inspects a project |
 | `krygo add NAME DIR`, `krygo remove NAME` | Manages local libraries in `krygo.toml` |
+| `krygo add NAME --git URL [--rev REF] [--subdir DIR]` | Pins a remote library |
+| `krygo fetch [--locked]`, `krygo update [NAME]` | Restores or updates remote packages |
+| `krygo fmt [--check] [FILE]` | Formats a module or directory, or checks for differences |
 | `krygo check [FILE]` | Checks the root and its imported modules without invoking the backend |
 | `krygo run [FILE] [OPTIONS]` | Runs with optional recording and [explicit grants](docs/stdlib.md) |
 | `krygo replay FILE LOG` | Replays inputs and checks outputs in order |
@@ -144,7 +176,7 @@ Run the resulting program with `./main` on Linux or macOS, or `.\main.exe` on Wi
 
 The bootstrap compiler has its own lexer, parser, type checker and effect checker. It produces a [typed intermediate representation](src/ir.rs). A separate [emitter](src/emit.rs) lowers it to Rust. The CLI invokes `rustc` for native code generation. The [runtime](src/runtime.rs) is embedded in the generated program.
 
-**0.3.0** supports local packages and sequential execution. A package registry, concurrency and a source-level debugger remain on the [roadmap](docs/roadmap.md). Syntax and trace formats can change before 1.0.
+**0.4.0** supports direct Git dependencies and bounded concurrency. A hosted registry, transitive resolution and a source-level debugger remain on the [roadmap](docs/roadmap.md). Syntax and trace formats can change before 1.0.
 
 ## Contributing
 

@@ -2,6 +2,11 @@
 
 Use `import std::text` and call `text::upper("Krygo")`. A module can have a local alias, as in `import std::fs as files`. Each source file declares its own imports. The compiler checks arity, types and transitive effects before generating native code.
 
+## Parallel work and HTTP services
+
+- [`std::task`](concurrency.md) provides `spawn`, `join` and ordered parallel `map`. `Task<T>` values represent computations that return `T`.
+- [`std::http` as a server](server.md) provides `serve` plus `text`, `html` and `json` response builders. Inbound sockets require `Listen` and `--allow-listen IP:PORT`. See [the client section](#http) for outbound requests.
+
 ## Text and math
 
 These operations can run inside pure tests. The [data example](../examples/data.kg) uses them with JSON.

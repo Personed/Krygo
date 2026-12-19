@@ -6,6 +6,7 @@ use crate::{
     Pos, Result, Target,
 };
 use std::collections::{HashMap, HashSet};
+mod callbacks;
 mod calls;
 mod expression;
 mod patterns;
@@ -99,7 +100,7 @@ pub(crate) fn validate(
         types: table
             .data
             .into_iter()
-            .filter(|d| !matches!(d.name.as_str(), "Option" | "Result"))
+            .filter(|d| !matches!(d.name.as_str(), "Option" | "Result" | "Task"))
             .collect(),
         functions,
         tests,

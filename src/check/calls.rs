@@ -3,7 +3,7 @@ use super::*;
 type Argument<'a> = (Ty, &'a ast::Expr);
 type Instantiation = (Ty, Vec<Ty>, Vec<Expr>);
 
-fn arity(name: &Name, expected: usize, actual: usize) -> Result<()> {
+pub(super) fn arity(name: &Name, expected: usize, actual: usize) -> Result<()> {
     if expected == actual {
         Ok(())
     } else {
@@ -126,10 +126,16 @@ impl Context<'_> {
     ) -> Result<(Ty, Kind)> {
         let access = &self.table.access;
         if let Some(path) = access.standard(n.at, &n.text) {
+            positional(args)?;
+            if matches!(
+                path.as_str(),
+                "task::spawn" | "task::join" | "task::map" | "http::serve"
+            ) {
+                return self.callback_call(n, &path, explicit, args, hint);
+            }
             let spec = crate::stdlib::function(&path).ok_or_else(|| {
                 n.at.error("E056", format!("unknown standard function '{}'", n.text))
             })?;
-            positional(args)?;
             arity(n, spec.params.len(), args.len())?;
             if let Some(effect) = spec.effect {
                 self.effect(n, effect)?
@@ -148,6 +154,9 @@ impl Context<'_> {
         let name = resolved.as_str();
         access.check(n.at, name)?;
         if let Some(d) = self.table.data(name) {
+            if matches!(d.shape, Shape::Opaque) {
+                return Err(n.at.error("E090", "create tasks with task::spawn"));
+            }
             let Shape::Record(fields) = &d.shape else {
                 return Err(n
                     .at

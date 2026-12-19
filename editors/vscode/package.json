@@ -1,0 +1,121 @@
+{
+  "name": "krygo",
+  "displayName": "Krygo",
+  "description": "Edit, format, check, test and run native Krygo programs.",
+  "version": "0.4.0",
+  "publisher": "personed",
+  "license": "UNLICENSED",
+  "engines": {
+    "vscode": "^1.90.0"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Personed/Krygo.git",
+    "directory": "editors/vscode"
+  },
+  "categories": [
+    "Programming Languages",
+    "Formatters",
+    "Snippets"
+  ],
+  "keywords": [
+    "krygo",
+    "kg",
+    "replay"
+  ],
+  "main": "./extension.js",
+  "activationEvents": [
+    "onLanguage:krygo"
+  ],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": false,
+      "description": "Krygo commands invoke a local compiler."
+    },
+    "virtualWorkspaces": false
+  },
+  "scripts": {
+    "test": "node --test test/core.test.js",
+    "package": "vsce package --no-dependencies --skip-license"
+  },
+  "contributes": {
+    "languages": [
+      {
+        "id": "krygo",
+        "aliases": [
+          "Krygo",
+          "krygo"
+        ],
+        "extensions": [
+          ".kg"
+        ],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "krygo",
+        "scopeName": "source.krygo",
+        "path": "./syntaxes/krygo.tmLanguage.json"
+      }
+    ],
+    "snippets": [
+      {
+        "language": "krygo",
+        "path": "./snippets/krygo.json"
+      }
+    ],
+    "commands": [
+      {
+        "command": "krygo.check",
+        "category": "Krygo",
+        "title": "Check Current File",
+        "enablement": "editorLangId == krygo && isWorkspaceTrusted"
+      },
+      {
+        "command": "krygo.run",
+        "category": "Krygo",
+        "title": "Run Current File",
+        "enablement": "editorLangId == krygo && isWorkspaceTrusted",
+        "icon": "$(play)"
+      },
+      {
+        "command": "krygo.test",
+        "category": "Krygo",
+        "title": "Test Current File",
+        "enablement": "editorLangId == krygo && isWorkspaceTrusted"
+      },
+      {
+        "command": "krygo.build",
+        "category": "Krygo",
+        "title": "Build Current File",
+        "enablement": "editorLangId == krygo && isWorkspaceTrusted"
+      }
+    ],
+    "menus": {
+      "editor/title": [
+        {
+          "command": "krygo.run",
+          "when": "resourceLangId == krygo && isWorkspaceTrusted",
+          "group": "navigation"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "Krygo",
+      "properties": {
+        "krygo.compilerPath": {
+          "type": "string",
+          "scope": "machine",
+          "default": "krygo",
+          "description": "Path to the Krygo 0.4 or newer executable."
+        },
+        "krygo.diagnostics": {
+          "type": "boolean",
+          "default": true,
+          "description": "Check open Krygo buffers as you type."
+        }
+      }
+    }
+  }
+}

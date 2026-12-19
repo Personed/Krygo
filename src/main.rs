@@ -1,6 +1,8 @@
 #![forbid(unsafe_code)]
 
+mod format_cli;
 mod manifest;
+mod packages;
 use krygo::{compile_package, Target};
 use std::env::{self, consts::EXE_SUFFIX};
 use std::ffi::OsString;
@@ -17,8 +19,12 @@ Krygo — a native programming language with checked effects
   krygo init [DIR]                  Add a manifest to an existing directory
   krygo info [DIR]                  Inspect a local package
   krygo add NAME DIR                Register a project-local library
+  krygo add NAME --git URL [--rev REF] [--subdir DIR]
+  krygo fetch [--locked]            Cache pinned Git sources
+  krygo update [NAME]               Resolve new Git revisions
   krygo remove NAME                 Remove its manifest entry
-  krygo check [PATH]                Check syntax, types and effects
+  krygo check [PATH] [--json] [--stdin]  Check syntax, types and effects
+  krygo fmt [--check] [PATH]        Format a source or project, or use --stdin
   krygo run [PATH] [OPTIONS]        Compile and run a program
   krygo replay PATH LOG             Replay without file or network effects
   krygo test [PATH]                 Run pure tests across all imports
@@ -27,7 +33,8 @@ Krygo — a native programming language with checked effects
 
 PATH is a file or project directory, defaulting to the current directory.
 Run options are --record LOG, --allow-read DIR, --allow-write DIR and
---allow-net ORIGIN (repeatable). No file or network access by default.
+--allow-net ORIGIN or --allow-listen IP:PORT (both repeatable).
+File and network access are disabled by default.
 Compiling an executable requires rustc on PATH. Traces contain full payloads.";
 
 const STARTER: &str = r#"fn greet(name: String) -> String {
@@ -139,6 +146,7 @@ fn run(args: Vec<OsString>) -> Result<u8> {
             println!("{HELP}");
             return Ok(0);
         }
+        ("fmt", args) => return format_cli::run(args),
         ("new", [dir]) if !dir.to_string_lossy().starts_with('-') => {
             manifest::init(Path::new(dir), true, false)?;
             return Ok(0);
@@ -154,6 +162,48 @@ fn run(args: Vec<OsString>) -> Result<u8> {
             } else {
                 manifest::Project::open(dir)?.info()?
             }
+            return Ok(0);
+        }
+        ("add", [name, flag, url, options @ ..]) if flag == "--git" => {
+            let mut rev = None;
+            let mut sub = None;
+            for pair in options.chunks(2) {
+                let [key, value] = pair else {
+                    return Err(bad_args());
+                };
+                let value = value.to_str().ok_or_else(bad_args)?;
+                match key.to_str() {
+                    Some("--rev") if rev.is_none() => rev = Some(value),
+                    Some("--subdir") if sub.is_none() => sub = Some(value),
+                    _ => return Err(bad_args()),
+                }
+            }
+            let mut source = format!(
+                "git+{}#{}",
+                url.to_str().ok_or_else(bad_args)?,
+                rev.unwrap_or("HEAD")
+            );
+            if let Some(dir) = sub {
+                source.push(':');
+                source.push_str(dir)
+            }
+            manifest::change(name.to_str().ok_or_else(bad_args)?, Some(&source))?;
+            return Ok(0);
+        }
+        ("fetch", []) => {
+            packages::sync(false, false, None)?;
+            return Ok(0);
+        }
+        ("fetch", [flag]) if flag == "--locked" => {
+            packages::sync(true, false, None)?;
+            return Ok(0);
+        }
+        ("update", args) if args.len() <= 1 => {
+            let name = args
+                .first()
+                .map(|a| a.to_str().ok_or_else(bad_args))
+                .transpose()?;
+            packages::sync(false, true, name)?;
             return Ok(0);
         }
         ("add", [name, dir]) => {
@@ -172,6 +222,8 @@ fn run(args: Vec<OsString>) -> Result<u8> {
     let mut runtime_args: Vec<&std::ffi::OsStr> = Vec::new();
     let mut output = None;
     let mut input = None;
+    let mut json = false;
+    let mut stdin = false;
     if cmd == "replay" {
         let [path, trace] = rest else {
             return Err(bad_args());
@@ -182,10 +234,16 @@ fn run(args: Vec<OsString>) -> Result<u8> {
         let mut iter = rest.iter();
         while let Some(arg) = iter.next() {
             match (cmd, arg.to_str().unwrap_or_default()) {
-                ("run", "--allow-read" | "--allow-write" | "--allow-net" | "--record") => {
+                (
+                    "run",
+                    "--allow-read" | "--allow-write" | "--allow-net" | "--allow-listen"
+                    | "--record",
+                ) => {
                     let value = iter.next().ok_or_else(bad_args)?;
                     runtime_args.extend([arg.as_os_str(), value.as_os_str()]);
                 }
+                ("check", "--json") if !json => json = true,
+                ("check", "--stdin") if !stdin => stdin = true,
                 ("build", "-o") if output.is_none() => {
                     output = Some(PathBuf::from(iter.next().ok_or_else(bad_args)?))
                 }
@@ -203,7 +261,11 @@ fn run(args: Vec<OsString>) -> Result<u8> {
         "test" => Target::Tests,
         _ => Target::Application,
     };
-    let src = fs::read_to_string(file).map_err(|e| path_error(file, e))?;
+    let src = if stdin {
+        format_cli::stdin()?
+    } else {
+        fs::read_to_string(file).map_err(|e| path_error(file, e))?
+    };
     let mut imports = Vec::new();
     let root = file.file_stem().and_then(|s| s.to_str()).unwrap_or("");
     let code = compile_package(root, &src, target, &project.packages(), |name| {
@@ -211,17 +273,29 @@ fn run(args: Vec<OsString>) -> Result<u8> {
         let text = fs::read_to_string(&path).map_err(|e| path_error(&path, e))?;
         imports.push((path, text.clone()));
         Ok(text)
-    })
-    .map_err(|d| {
-        if d.at.file == 0 {
-            d.render(&file.to_string_lossy(), &src)
-        } else {
-            let (path, text) = &imports[d.at.file - 1];
-            d.render(&path.to_string_lossy(), text)
+    });
+    let code = match code {
+        Ok(code) => code,
+        Err(d) => {
+            let (path, text) = if d.at.file == 0 {
+                (file, &src)
+            } else {
+                let (p, t) = &imports[d.at.file - 1];
+                (p, t)
+            };
+            if json {
+                println!("{{\"ok\":false,\"file\":{},\"line\":{},\"column\":{},\"code\":\"{}\",\"message\":{}}}",json_string(&path.to_string_lossy()),d.at.line,d.at.column,d.code,json_string(&d.message));
+                return Ok(1);
+            }
+            return Err(d.render(&path.to_string_lossy(), text));
         }
-    })?;
+    };
     if target == Target::Check {
-        println!("checked {}", file.display());
+        if json {
+            println!("{{\"ok\":true}}")
+        } else {
+            println!("checked {}", file.display())
+        }
         return Ok(0);
     }
     let temp = Scratch::create()?;
@@ -247,4 +321,21 @@ fn run(args: Vec<OsString>) -> Result<u8> {
         .code()
         .and_then(|n| u8::try_from(n).ok())
         .unwrap_or(1))
+}
+
+fn json_string(value: &str) -> String {
+    use std::fmt::Write;
+    let mut s = String::from("\"");
+    for c in value.chars() {
+        match c {
+            '"' | '\\' => {
+                s.push('\\');
+                s.push(c)
+            }
+            c if c < ' ' => write!(s, "\\u{:04x}", c as u32).unwrap(),
+            c => s.push(c),
+        }
+    }
+    s.push('"');
+    s
 }

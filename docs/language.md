@@ -52,7 +52,7 @@ fn main() uses Console, Clock {
 }
 ```
 
-An omitted `uses` list means the function has no declared external effects. `Console`, `Clock`, `FileRead`, `FileWrite` and `Network` are checked separately. File and network operations also require [runtime grants](stdlib.md). Every caller must cover all declared effects of its callee, including calls in branches. The effect checker accepts a superset. Assertions can fail and integer arithmetic can trap in any function. A pure function may still diverge. The effect declarations are checked language contracts. They do not sandbox a native process.
+An omitted `uses` list means the function has no declared external effects. `Console`, `Clock`, `FileRead`, `FileWrite`, `Network` and `Listen` are checked separately. File and network operations also require [runtime grants](stdlib.md). Every caller must cover all declared effects of its callee, including calls in branches. The effect checker accepts a superset. Assertions can fail and integer arithmetic can trap in any function. A pure function may still diverge. The effect declarations are checked language contracts. They do not sandbox a native process.
 
 | Built-in | Result | Effect | Behavior |
 | --- | --- | --- | --- |
@@ -63,6 +63,8 @@ An omitted `uses` list means the function has no declared external effects. `Con
 | `str(value)` | `String` | None | Formats a scalar |
 | `assert(condition)` | `Unit` | None | Stops the program if the condition is false |
 | `assert_eq(a, b)` | `Unit` | None | Checks two values of the same type and reports a difference |
+
+The [native HTTP server](server.md) requires `Listen` and all effects declared by its handler. A callback passed to [concurrent tasks](concurrency.md) must be pure. The compiler checks these rules even if the caller already has other permissions.
 
 ## Control flow
 

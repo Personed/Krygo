@@ -22,16 +22,72 @@ jobs:
       - name: Check compiler and embedded runtime formatting
         run: |
           cargo fmt --check
-          rustfmt --edition 2021 --check src/runtime.rs src/runtime/files.rs src/runtime/http.rs src/runtime/json.rs src/runtime/stdlib.rs
+          rustfmt --edition 2021 --check src/runtime.rs src/runtime/files.rs src/runtime/http.rs src/runtime/json.rs src/runtime/stdlib.rs src/runtime/tasks.rs src/runtime/server.rs
       - run: cargo clippy --all-targets --locked -- -D warnings
       - run: cargo test --locked
       - run: cargo build --release --locked
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Exercise Git remotes and the native HTTP server on loopback
+        run: |
+          python tests/git_packages.py
+          python tests/server.py
       - run: cargo run --locked -- test examples/podium.kg
       - name: Check the optimized compiler on examples and the Vértice package
         run: |
+          cargo run --release --locked -- fmt --check examples
+          cargo run --release --locked -- test examples/scoring
+          cargo run --release --locked -- test examples/tasks.kg
+          cargo run --release --locked -- test examples/server.kg
+          cargo run --release --locked -- test examples/vertice/api.kg
           cargo run --release --locked -- test examples/collections.kg
           cargo run --release --locked -- test examples/vertice/main.kg
           cargo run --release --locked -- test examples/data.kg
           cargo run --release --locked -- check examples/http.kg
           cargo run --release --locked -- test examples/vertice
           cargo run --release --locked -- check examples/vertice/recover.kg
+
+      - name: Install the public sample library at this exact commit over HTTPS
+        if: github.event_name == 'push' && github.repository == 'Personed/Krygo' && runner.os == 'Linux'
+        shell: bash
+        run: |
+          export PATH="$GITHUB_WORKSPACE/target/release:$PATH"
+          cd "$RUNNER_TEMP"
+          krygo new scoring-demo
+          cd scoring-demo
+          krygo add cup --git https://github.com/Personed/Krygo.git --rev "$GITHUB_SHA" --subdir examples/scoring
+          echo 'import cup fn main() uses Console { print(cup::score([1, 2, 1])) }' > main.kg
+          krygo fetch --locked
+          test "$(krygo run)" = 68
+
+  vscode:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Check CLI integration
+        run: |
+          cargo build --locked
+          node --test editors/vscode/test/core.test.js
+          echo "$GITHUB_WORKSPACE/target/debug" >> "$GITHUB_PATH"
+      - name: Package the extension
+        working-directory: editors/vscode
+        run: |
+          npm install --prefix "$RUNNER_TEMP/vscode-tools" --no-package-lock --ignore-scripts --no-audit --no-fund @vscode/vsce@3.6.2 @vscode/test-electron@2.5.2
+          "$RUNNER_TEMP/vscode-tools/node_modules/.bin/vsce" package --no-dependencies --skip-license
+          unzip -q krygo-*.vsix -d "$RUNNER_TEMP/installed"
+      - name: Test the VSIX in the extension host
+        run: |
+          export NODE_PATH="$RUNNER_TEMP/vscode-tools/node_modules"
+          xvfb-run -a node editors/vscode/test/run.js "$RUNNER_TEMP/installed/extension"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: krygo-vscode
+          path: editors/vscode/*.vsix
+          if-no-files-found: error

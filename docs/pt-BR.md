@@ -2,7 +2,42 @@
 
 A Krygo compila arquivos `.kg` para executáveis nativos. O compilador verifica tipos e efeitos, constrói uma representação intermediária tipada e a traduz para Rust. A CLI usa o `rustc` para gerar o executável. Você precisa de Rust 1.80 ou mais recente, Cargo e um linker nativo para compilar.
 
-## Novidades da versão 0.3.0
+## Novidades da versão 0.4.0
+
+- **Concorrência** — `task::spawn` inicia um cálculo puro, `task::join` espera o resultado e `task::map` distribui uma lista entre threads, preservando a ordem. A quantidade de tarefas simultâneas é limitada.
+- **Pacotes Git** — Instale uma biblioteca pública por HTTPS e mantenha o `krygo.lock` no repositório. O compilador confere o cache local e funciona sem rede depois da instalação.
+- **Formatação** — `krygo fmt` formata o projeto e `krygo fmt --check` apenas lista arquivos fora do padrão. O formatador reconhece os comentários e a sintaxe da linguagem.
+- **VS Code** — Baixe o artefato `krygo-vscode` no [GitHub Actions](https://github.com/Personed/Krygo/actions/workflows/ci.yml), extraia o ZIP e escolha **Instalar do VSIX**. A extensão usa o compilador local e mostra erros durante a edição. Se precisar, configure `krygo.compilerPath`.
+- **Servidor HTTP** — `http::serve` recebe uma função em Krygo. A permissão `Listen` controla a abertura da porta. A [API do Vértice](../examples/vertice/README.md) registra corridas e recupera perfis sem abrir o jogo no navegador.
+
+```sh
+krygo test examples/tasks.kg
+krygo fmt --check examples
+krygo run examples/server.kg --allow-listen 127.0.0.1:8080
+```
+
+Abra `http://127.0.0.1:8080/health` enquanto o servidor estiver ativo. Use Ctrl+C para encerrar. Para gravar uma sessão completa, use uma contagem positiva de conexões em `serve`.
+
+### Instalar uma biblioteca pelo GitHub
+
+```sh
+krygo new corrida
+cd corrida
+krygo add cup --git https://github.com/Personed/Krygo.git --rev main --subdir examples/scoring
+krygo fetch --locked
+```
+
+Salve o programa abaixo em `main.kg` e execute `krygo run`. O resultado é `68`. Para atualizar a biblioteca, execute `krygo update cup`.
+
+```rust
+import cup
+
+fn main() uses Console {
+    print(cup::score([1, 2, 1]))
+}
+```
+
+## Projetos e biblioteca padrão
 
 Um projeto pode ter um `krygo.toml`, uma entrada própria e bibliotecas locais. Para criar uma aplicação com uma biblioteca de exemplo, execute
 
@@ -36,6 +71,7 @@ Os módulos `std::json`, `std::math` e `std::text` têm funções puras. Para ac
 | `std::fs` para ler ou verificar um arquivo | `FileRead` | `--allow-read PASTA` |
 | `std::fs` para criar ou substituir um arquivo | `FileWrite` | `--allow-write PASTA` |
 | `std::http` para GET e POST | `Network` | `--allow-net https://exemplo.com` |
+| `std::http` para servir requisições | `Listen` | `--allow-listen 127.0.0.1:8080` |
 
 O cliente HTTP usa o `curl` do sistema. O limite de cada arquivo, documento JSON ou corpo HTTP é de 1 MiB. O [guia do Vértice](../examples/vertice/README.md) mostra como salvar, migrar e recuperar um perfil.
 
