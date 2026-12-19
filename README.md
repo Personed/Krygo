@@ -26,6 +26,10 @@ test "names keep their accents" {
 
 This is [a complete program](examples/session.kg). The greeting has no external effects. The compiler checks that every caller of an effectful function declares the effects it uses, including indirect calls.
 
+## Native performance after 0.8.0
+
+Compared with the merge of [#6](https://github.com/Personed/Krygo/pull/6), native process time fell **23.1% on Windows x86-64**, **29.1% on macOS ARM64** and **30.9% on Linux x86-64**. These are geometric means of the ratios of four program medians on GitHub Actions. Both versions generated direct machine code. [See the results, C11 comparison and raw samples](benchmarks/results/native-runtime/README.md).
+
 ## Krygo 0.8.0
 
 Build the same [scoring program](examples/native/main.kg) for Linux, Windows and Apple silicon from any of the three systems. A prebuilt Krygo compiler can generate these [scalar programs](docs/backends.md#direct-language-subset) on its own.

@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Speed up native loops and recursive calls on Windows x86-64, macOS ARM64 and Linux x86-64. Reuse comparison flags and result registers, select constant increments and skip redundant divisor checks for proven positive counters.
+- Speed up [native loops and recursive calls](benchmarks/results/native-runtime/README.md) on Windows x86-64, macOS ARM64 and Linux x86-64. Reuse comparison flags and result registers, select constant increments and skip redundant divisor checks for proven positive counters.
 - Preserve short-circuit evaluation in compound loop tests and exercise the four scalar benchmarks with the external C compiler disabled.
 
 ## 0.8.0 · December 19, 2026
