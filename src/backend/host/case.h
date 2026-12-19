@@ -7,7 +7,7 @@ typedef struct {
 } Case;
 static V convert(V x,const Case *table,size_t n,const char *data,bool upper) {
     const char *s=bytes(x);
-    size_t len=count(x), start=0;
+    size_t len=byte_length(x), start=0;
     /* Spill only when the transformed bytes actually exceed the buffer.
      * A single scalar can expand to several characters. */
     char small[128];
@@ -19,7 +19,7 @@ static V convert(V x,const Case *table,size_t n,const char *data,bool upper) {
             i++;
             unsigned char first=upper ? 'a' : 'A';
             if (c<first || c>first+25) continue;
-            append(&out,s+start,begin-start);
+            if (begin>start) append(&out,s+start,begin-start);
             put_byte(&out,(char)(c-first+(upper ? 'A' : 'a')));
         } else {
             uint32_t scalar=(uint32_t)decode(s,len,&i);
@@ -36,7 +36,7 @@ static V convert(V x,const Case *table,size_t n,const char *data,bool upper) {
                 if (pos&1) continue;
                 pos/=2;
             }
-            append(&out,s+start,begin-start);
+            if (begin>start) append(&out,s+start,begin-start);
             append(&out,data+run->offset+pos*run->width,run->width);
         }
         start=i;

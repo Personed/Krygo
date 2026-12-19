@@ -49,7 +49,7 @@ enum { SMALL_PAYLOAD = 512, CACHE_LIMIT = 128 * 1024 };
 static Object *spare[SMALL_PAYLOAD+1];
 static size_t cached, reused, reserved_peak;
 
-static __attribute__((cold)) _Noreturn void die(const char *message) {
+static _Noreturn void die(const char *message) {
     fprintf(stderr, "krygo: %s\n", message);
     exit(1);
 }
@@ -236,17 +236,19 @@ static V k_count(V v) { return integer((int64_t)count(v)); }
 
 /* A literal stores its static bytes in tag. Heap strings have a null
  * tag and own their trailing bytes. Both representations include a NUL. */
+static size_t byte_length(V x) { return x.obj->len; }
 static const char *bytes(V x) {
     return x.obj->tag ? x.obj->tag : (const char *)x.obj->data;
 }
 static int compare(V a, V b) {
     if (a.kind!=KG_STRING) return (a.i>b.i) - (a.i<b.i);
-    size_t n=count(a), m=count(b);
+    size_t n=byte_length(a), m=byte_length(b);
     int c=memcmp(bytes(a), bytes(b), n<m?n:m);
     return c ? c : (n>m)-(n<m);
 }
 static bool same_text(V a,V b) {
-    return a.obj==b.obj || (count(a)==count(b) && !memcmp(bytes(a),bytes(b),count(a)));
+    return a.obj==b.obj || (byte_length(a)==byte_length(b) &&
+                            !memcmp(bytes(a),bytes(b),byte_length(a)));
 }
 static bool equal(V a, V b) {
     if (a.kind!=b.kind) return false;
