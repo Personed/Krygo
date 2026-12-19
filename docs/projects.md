@@ -85,7 +85,7 @@ krygo tree --json
 krygo fetch --locked
 ```
 
-The bundled entry points to a specific commit of the [scoring library](../examples/scoring). Import `scoring` and call `scoring::score([1, 2, 1])` to get 68. Commit `krygo.toml` and `krygo.lock`. A registry lookup writes the selected Git source to the manifest. After installation, fetching, updating or checking that dependency never reads the index. Changing the index alone has no effect on an installed package.
+The bundled entry points to a specific commit of the [scoring library](../examples/scoring). Import `scoring` and call `scoring::score([1, 2, 1])` to get 68. Run this example with the default Rust backend because it uses parallel tasks. Commit `krygo.toml` and `krygo.lock`. A registry lookup writes the selected Git source to the manifest. After installation, fetching, updating or checking that dependency never reads the index. Changing the index alone has no effect on an installed package.
 
 - `krygo search [TERM]` lists entries in name order. The optional substring matches names and descriptions case-insensitively.
 - `krygo add NAME` uses the indexed source. `--version '^1.2.0'` or `--version '~1.2.0'` overrides the package selector. An exact stable tag such as `--version v1.2.7` selects that literal tag. The package repository must provide matching tags.
@@ -130,7 +130,7 @@ cup = "git+https://github.com/Personed/Krygo.git#main:examples/scoring"
 
 Git is required for remote packages, including offline snapshot verification. A cached `check`, `test`, `run` or `build` never contacts the remote. If a cached source changes, move the reported snapshot folder aside and run `krygo fetch --locked` to restore it. A lock records what was selected. Review a dependency before trusting its code.
 
-Use a public HTTPS clone URL without credentials, queries or redirects. A static Git server on `http://127.0.0.1:PORT` is supported for local tests. The package manager reads Git objects directly, without checking out a working tree, running package hooks or fetching submodules. A package must contain `lib.kg`. A snapshot holds up to 256 regular UTF-8 files, including `.kg` modules and the optional package-root `krygo.toml`. Module path segments must be Krygo identifiers. Source limits are 1 MiB per file and 8 MiB per package.
+Use a public HTTPS clone URL without credentials, queries or redirects. If a managed network requires a custom CA bundle, set `GIT_SSL_CAINFO` to its absolute path. Certificate verification stays enabled. A static Git server on `http://127.0.0.1:PORT` is supported for local tests. The package manager reads Git objects directly, without checking out a working tree, running package hooks or fetching submodules. A package must contain `lib.kg`. A snapshot holds up to 256 regular UTF-8 files, including `.kg` modules and the optional package-root `krygo.toml`. Module path segments must be Krygo identifiers. Source limits are 1 MiB per file and 8 MiB per package.
 
 ## Transitive dependencies
 

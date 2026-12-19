@@ -145,12 +145,20 @@ fn save_pins(pins: &Pins) -> Result<()> {
     manifest::replace(Path::new(LOCK), &raw)
 }
 
+// Honor a caller-supplied CA bundle in managed networks. Relative paths
+// would resolve inside the temporary repository. No Git configuration,
+// credentials or certificate verification overrides are inherited.
+fn allow_env(key: &str, value: &std::ffi::OsStr) -> bool {
+    let key = key.to_ascii_uppercase();
+    !key.starts_with("GIT_") || (key == "GIT_SSL_CAINFO" && Path::new(value).is_absolute())
+}
+
 // No working tree, hooks, credential helpers or submodule recursion.
 // Run in an isolated directory with only HTTPS and loopback HTTP enabled.
 fn git(dir: &Path) -> Command {
     let mut cmd = Command::new("git");
-    for (k, _) in env::vars_os() {
-        if k.to_string_lossy().starts_with("GIT_") {
+    for (k, v) in env::vars_os() {
+        if !allow_env(&k.to_string_lossy(), &v) {
             cmd.env_remove(k);
         }
     }
@@ -407,6 +415,20 @@ pub use resolve::{edit, installed, sync, Libraries};
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn only_an_absolute_git_ca_bundle_is_inherited() {
+        let bundle = env::current_dir().unwrap().join("certs.pem");
+        assert!(allow_env("GIT_SSL_CAINFO", bundle.as_os_str()));
+        assert!(!allow_env("GIT_SSL_CAINFO", "relative.pem".as_ref()));
+        for key in [
+            "GIT_SSL_NO_VERIFY",
+            "git_ssl_no_verify",
+            "GIT_CONFIG_GLOBAL",
+            "GIT_ASKPASS",
+        ] {
+            assert!(!allow_env(key, bundle.as_os_str()));
+        }
+    }
     #[test]
     fn stable_versions_and_zero_major_ranges() {
         assert!(compatible([1, 2, 3], [1, 9, 0], false));

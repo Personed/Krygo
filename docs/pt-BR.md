@@ -17,7 +17,7 @@ krygo check --incremental target/checks
 krygo symbols --json
 ```
 
-A biblioteca de exemplo exporta `scoring::score([1, 2, 1])`, que devolve 68. Salve `krygo.toml` e `krygo.lock` no Git. Duas dependências da mesma origem e subpasta com faixas `^1.2.4` e `~1.2.0` compartilham uma revisão em `~1.2.4`. Um conflito interrompe a operação antes da alteração dos arquivos. Depois de restaurar o cache, o projeto pode ser verificado sem consultar a rede.
+A biblioteca de exemplo exporta `scoring::score([1, 2, 1])`, que devolve 68. Use o backend padrão Rust nesse exemplo, pois ele executa tarefas em paralelo. Em redes com certificados próprios, defina `GIT_SSL_CAINFO` com o caminho absoluto do arquivo de certificados. Salve `krygo.toml` e `krygo.lock` no Git. Duas dependências da mesma origem e subpasta com faixas `^1.2.4` e `~1.2.0` compartilham uma revisão em `~1.2.4`. Um conflito interrompe a operação antes da alteração dos arquivos. Depois de restaurar o cache, o projeto pode ser verificado sem consultar a rede.
 
 A [verificação incremental](tooling.md#incremental-checks) reutiliza o último resultado válido se o código e os módulos importados permanecerem idênticos. Alterar uma dependência exige uma nova verificação completa. No VS Code, ative `krygo.incrementalChecks` para usar esse cache. A busca de símbolos inclui arquivos abertos e projetos com manifesto. O comando **Krygo: Show Package Dependencies** exibe o grafo de dependências da pasta atual.
 
