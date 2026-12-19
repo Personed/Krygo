@@ -1,18 +1,18 @@
 # Krygo for Visual Studio Code
 
-Open a `.kg` file to activate Krygo. Install the [Krygo compiler](https://github.com/Personed/Krygo) on your PATH or set `krygo.compilerPath` to an absolute executable path in user settings. The compiler and extension should both be version 0.6 or later.
+Open a `.kg` file to activate Krygo. Install the [Krygo compiler](https://github.com/Personed/Krygo) on your PATH or set `krygo.compilerPath` to an absolute executable path in user settings. The compiler and extension should both be version 0.7 or later.
 
 - **Go to Definition** (F12) follows local variables, package imports, aliases, public functions, types and qualified enum variants. It uses the current buffer and saved dependencies.
 - **Format Document** uses `krygo fmt --stdin`. Set `"editor.defaultFormatter": "personed.krygo"` in your `[krygo]` settings to format on save.
 - **Problems** shows the first compiler error as you edit. The active buffer can be unsaved. Imported modules are read from disk. Disable automatic checks with `krygo.diagnostics`.
 - Type `std::` to list modules, then use `task::` or an imported alias to list its functions. The Outline lists functions, records, enums and tests.
 - Use **Krygo: Run Current File**, **Test Current File**, **Build Current File** or **Check Current File**. Run, test and build save the current file and launch a process task in its directory.
-- Choose `krygo.target` for Run, Test and Build. The default `rust` backend supports the full Krygo runtime. `native` emits Linux x86-64 executables and `wasm` runs via Node.js. Both direct targets support a numeric subset. Use the CLI for explicit C linking or a trusted incremental cache.
+- Choose `krygo.target` for Run, Test and Build. The default `rust` backend supports the full Krygo runtime. `native` selects a local executable. `host` always uses GCC or Clang. The scalar targets are `elf` for Linux x86-64 and `wasm` for Node.js. Use the CLI for explicit C linking or a trusted incremental cache.
 - The extension requires a trusted local workspace to run the compiler. Grants are never added automatically. Run the CLI in a terminal when a project needs file or network permissions.
 
 ## Install a local VSIX
 
-Download the `krygo-vscode` artifact from a successful [Compiler workflow](https://github.com/Personed/Krygo/actions), extract the archive and choose **Extensions → Install from VSIX**. You can also run `code --install-extension krygo-0.6.0.vsix`.
+Download the `krygo-vscode` artifact from a successful [Compiler workflow](https://github.com/Personed/Krygo/actions), extract the archive and choose **Extensions → Install from VSIX**. You can also run `code --install-extension krygo-0.7.0.vsix`.
 
 ## Develop
 

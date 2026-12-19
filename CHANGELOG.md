@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.7.0 · December 19, 2026
+
+- Build local PE, Mach-O and ELF executables with [`--target native`](docs/backends.md). The `host` path emits C11 from checked Krygo and invokes a local GCC or Clang driver.
+- Run [Vértice](examples/vertice/README.md) without `rustc`, including profile migration, JSON validation, payout history, backups and recovery.
+- Manage UTF-8 strings, floats, arrays, lists, maps, records, variants, generics and `?` in a new runtime. Inspect its mark-and-sweep collector with `KRYGO_MEMORY_STATS=1`.
+- Fold checked constants, simplify branches and retain arithmetic traps on direct targets. Use callee-saved x86-64 registers for frequently read values.
+- Select `host` and `elf` in VS Code, cache linked host images and measure all four compiler configurations in the benchmark suite.
+
+### Compatibility
+
+`rust` remains the default and provides tasks, networking, clocks, TLS and record/replay. `native` now follows the build host. Use `--target elf` to request the standalone Linux x86-64 encoder on any platform. The C object ABI and `--link` remain Linux x86-64 features.
+
 ## 0.6.0 · December 19, 2026
 
 - Generate [native code and WebAssembly](docs/backends.md) directly from checked scalar programs. Run tests on either target and choose the backend in VS Code.

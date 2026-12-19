@@ -3,7 +3,7 @@ import std::http
 fn route(req: HttpRequest) -> HttpReply {
     if req.method == "GET" || req.method == "HEAD" {
         if req.path == "/" {
-            return http::html(200, "<!doctype html><title>Krygo</title><h1>Krygo 0.6</h1><a href=\"/health\">Health</a>")
+            return http::html(200, "<!doctype html><title>Krygo</title><h1>Krygo 0.7</h1><a href=\"/health\">Health</a>")
         }
         if req.path == "/health" {
             return http::json(200, "{{\"ok\":true}}")

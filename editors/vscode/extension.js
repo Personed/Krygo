@@ -176,7 +176,7 @@ function activate(context) {
             const folder = vscode.workspace.getWorkspaceFolder(doc.uri);
             const target = cfg(doc).get('target', 'rust');
             const args = [action, doc.fileName];
-            if (target === 'native' || target === 'wasm') args.push('--target', target);
+            if (['native', 'host', 'elf', 'wasm'].includes(target)) args.push('--target', target);
             const execution = new vscode.ProcessExecution(binary(doc), args,
                 { cwd: path.dirname(doc.fileName) });
             const task = new vscode.Task({ type: 'krygo', action, file: doc.fileName },

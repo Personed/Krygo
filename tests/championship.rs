@@ -19,6 +19,15 @@ impl Shuffle {
 
 #[test]
 fn standings_match_the_reference_after_each_round() {
+    championship("rust");
+}
+
+#[test]
+fn native_championship_matches_the_reference_without_rustc() {
+    championship("native");
+}
+
+fn championship(backend: &str) {
     let mut input = String::new();
     let mut reference = vec![];
     let mut rng = Shuffle(142);
@@ -67,8 +76,14 @@ fn standings_match_the_reference_after_each_round() {
     }
     input.push_str("end\n");
     assert_eq!(reference.len(), 720);
-    let mut child = Command::new(env!("CARGO_BIN_EXE_krygo"))
-        .args(["run", "examples/vertice/main.kg"])
+    let mut command = Command::new(env!("CARGO_BIN_EXE_krygo"));
+    if backend == "native" {
+        command
+            .env("RUSTC", "unavailable-rustc")
+            .env("KRYGO_MEMORY_STATS", "1");
+    }
+    let mut child = command
+        .args(["run", "--target", backend, "examples/vertice/main.kg"])
         .current_dir(env!("CARGO_MANIFEST_DIR"))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -85,6 +100,19 @@ fn standings_match_the_reference_after_each_round() {
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
+    if backend == "native" {
+        let stats = String::from_utf8(out.stderr).unwrap();
+        assert!(stats.contains("live=0 "), "{stats}");
+        let collections: usize = stats
+            .split("collections=")
+            .nth(1)
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        assert!(collections > 10, "{stats}");
+        eprintln!("{stats}");
+    }
     let text = String::from_utf8(out.stdout).unwrap();
     assert!(!text.contains("Erro |"));
     let mut lines = text.lines();

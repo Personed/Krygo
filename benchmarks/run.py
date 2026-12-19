@@ -16,7 +16,7 @@ CASES = {"race": "3499903", "fib": "1346269"}
 
 
 def commands(src, work):
-    for target in ("native", "wasm", "rust"):
+    for target in ("native", "host", "wasm", "rust"):
         binary = work / f"krygo-{target}"
         build = [KRYGO, "build", src / "main.kg", "--target", target, "-o", binary]
         cmd = ["node", ROOT / "support/wasm/run.cjs", binary] if target == "wasm" else [binary]

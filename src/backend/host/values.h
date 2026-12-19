@@ -1,0 +1,270 @@
+/* Krygo host runtime. The generated translation unit owns the entire heap.
+ * Collection occurs only at compiler-inserted safe points. Runtime functions
+ * may allocate freely without registering intermediate C locals as roots. */
+#ifndef _WIN32
+#define _POSIX_C_SOURCE 200809L
+#else
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#define __USE_MINGW_ANSI_STDIO 1
+#include <windows.h>
+#include <io.h>
+#include <fcntl.h>
+#endif
+#include <stdbool.h>
+#include <stdint.h>
+#include <inttypes.h>
+#include <stdlib.h>
+#include <stdio.h>
+#include <string.h>
+#include <errno.h>
+#include <math.h>
+
+typedef struct Object Object;
+typedef struct {
+    enum { KG_UNIT, KG_INTVAL, KG_FLOATVAL, KG_BOOLEAN, KG_STRING, KG_SEQ, KG_MAP, KG_RECORD, KG_VARIANT } kind;
+    union { int64_t i; double f; Object *obj; };
+} V;
+struct Object {
+    Object *next, *gray;
+    size_t bytes, len;
+    const char *tag;
+    bool marked;
+    V data[];
+};
+typedef struct Frame {
+    struct Frame *parent;
+    V *slots;
+    size_t count;
+} Frame;
+static Frame *roots;
+static Object *heap, *pending;
+static size_t live, peak, cycles, threshold = 65536;
+
+static _Noreturn void die(const char *message) {
+    fprintf(stderr, "krygo: %s\n", message);
+    exit(1);
+}
+static void init_io(void) {
+#ifdef _WIN32
+    _setmode(_fileno(stdin), _O_BINARY);
+    _setmode(_fileno(stdout), _O_BINARY);
+#endif
+}
+static size_t plus(size_t a, size_t b) {
+    if (a > SIZE_MAX - b) die("size overflow");
+    return a + b;
+}
+static void *reserve(void *p, size_t bytes) {
+    void *q = realloc(p, bytes);
+    if (!q) die("out of memory");
+    return q;
+}
+static V object(int kind, size_t len, size_t bytes) {
+    bytes = plus(sizeof(Object), bytes);
+    Object *p = reserve(NULL, bytes);
+    *p = (Object){.next=heap, .bytes=bytes, .len=len};
+    heap = p;
+    live = plus(live, bytes);
+    if (live > peak) peak = live;
+    return (V){.kind=kind, .obj=p};
+}
+static void mark(V v) {
+    if (v.kind < KG_STRING || v.obj->marked) return;
+    v.obj->marked = true;
+    v.obj->gray = pending;
+    pending = v.obj;
+}
+static void collect(void) {
+    for (Frame *f = roots; f; f = f->parent)
+        for (size_t i=0; i<f->count; i++) mark(f->slots[i]);
+    while (pending) {
+        Object *p = pending;
+        pending = p->gray;
+        /* String storage includes its final NUL. Aggregates use V slots. */
+        if (p->tag)
+            for (size_t i=0; i<p->len; i++) mark(p->data[i]);
+    }
+    Object **link = &heap;
+    while (*link) {
+        Object *p = *link;
+        if (p->marked) {
+            p->marked = false;
+            link = &p->next;
+        } else {
+            *link = p->next;
+            live -= p->bytes;
+            free(p);
+        }
+    }
+    cycles++;
+    threshold = plus(65536, plus(live, live));
+}
+static void poll_heap(void) { if (live >= threshold) collect(); }
+static V leave(Frame *frame, V result) {
+    if (frame) roots = frame->parent;
+    return result;
+}
+static void shutdown_heap(void) {
+    collect();
+    if (getenv("KRYGO_MEMORY_STATS"))
+        fprintf(stderr, "krygo memory: live=%zu peak=%zu collections=%zu\n", live, peak, cycles);
+    if (live || roots) die("unreleased roots");
+}
+static V unit(void) { return (V){0}; }
+static V integer(int64_t n) { return (V){.kind=KG_INTVAL, .i=n}; }
+static V floating(double n) { return (V){.kind=KG_FLOATVAL, .f=n}; }
+static V k_bool(bool b) { return (V){.kind=KG_BOOLEAN, .i=b}; }
+static V aggregate(int kind, size_t n) {
+    if (n > SIZE_MAX / sizeof(V)) die("collection too large");
+    V v = object(kind, n, n * sizeof(V));
+    v.obj->tag = "";
+    return v;
+}
+static V pack(int kind, const char *tag, size_t n, const V *items) {
+    V v = aggregate(kind, n);
+    v.obj->tag = tag;
+    if (n) memcpy(v.obj->data, items, n * sizeof(V));
+    return v;
+}
+static V repeat(V x, size_t n) {
+    V v = aggregate(KG_SEQ, n);
+    for (size_t i=0; i<n; i++) v.obj->data[i] = x;
+    return v;
+}
+static V child(V v, size_t i) { return v.obj->data[i]; }
+static size_t count(V v) { return v.obj->len / (v.kind==KG_MAP ? 2 : 1); }
+static V item(V v, size_t i) { return child(v, v.kind==KG_MAP ? i*2 : i); }
+static bool tagged(V v, const char *s) { return strcmp(v.obj->tag,s)==0; }
+static V variant(const char *name, V x) { return pack(KG_VARIANT, name, 1, &x); }
+static V some(V x) { return variant("Some", x); }
+static V none(void) { return pack(KG_VARIANT,"None",0,NULL); }
+static V ok(V x) { return variant("Ok", x); }
+static V k_is_ok(V v) { return k_bool(tagged(v,"Ok")); }
+static V k_is_some(V v) { return k_bool(tagged(v,"Some")); }
+static bool success(V v) { return tagged(v,"Ok") || tagged(v,"Some"); }
+static V k_unwrap(V v, V fallback) { return success(v) ? child(v,0) : fallback; }
+
+static const char *arithmetic = "integer overflow or division by zero";
+static V add(int64_t x, int64_t y) {
+    int64_t z;
+    if (__builtin_add_overflow(x,y,&z)) die(arithmetic);
+    return integer(z);
+}
+static V sub(int64_t x, int64_t y) {
+    int64_t z;
+    if (__builtin_sub_overflow(x,y,&z)) die(arithmetic);
+    return integer(z);
+}
+static V mul(int64_t x, int64_t y) {
+    int64_t z;
+    if (__builtin_mul_overflow(x,y,&z)) die(arithmetic);
+    return integer(z);
+}
+static V divide(int64_t x, int64_t y) {
+    if (!y || (x==INT64_MIN && y==-1)) die(arithmetic);
+    return integer(x/y);
+}
+static V modulo(int64_t x, int64_t y) {
+    if (!y || (x==INT64_MIN && y==-1)) die(arithmetic);
+    return integer(x%y);
+}
+static V k_math_min(V x,V y) { return x.i<=y.i ? x : y; }
+static V k_math_max(V x,V y) { return x.i>=y.i ? x : y; }
+static V k_math_abs(V x) {
+    if (x.i==INT64_MIN) return none();
+    return some(integer(x.i<0 ? -x.i : x.i));
+}
+static V k_math_clamp(V x, V a, V b) {
+    return a.i>b.i ? none() : some(k_math_min(k_math_max(x,a),b));
+}
+static V k_math_sqrt(V x) {
+    return x.f>=0 && isfinite(x.f) ? some(floating(sqrt(x.f))) : none();
+}
+
+/* Sequences, records and sorted key/value pairs are immutable. */
+static char *bytes(V x) { return (char *)x.obj->data; }
+static int compare(V a, V b) {
+    if (a.kind!=KG_STRING) return (a.i>b.i) - (a.i<b.i);
+    size_t n=count(a), m=count(b);
+    int c=memcmp(bytes(a), bytes(b), n<m?n:m);
+    return c ? c : (n>m)-(n<m);
+}
+static bool equal(V a, V b) {
+    if (a.kind!=b.kind) return false;
+    switch (a.kind) {
+        case KG_UNIT: return true;
+        case KG_FLOATVAL: return a.f==b.f;
+        case KG_INTVAL: case KG_BOOLEAN: return a.i==b.i;
+        case KG_STRING: return compare(a,b)==0;
+        default:
+            if (a.obj->len!=b.obj->len || !tagged(a,b.obj->tag)) return false;
+            for (size_t i=0; i<a.obj->len; i++)
+                if (!equal(child(a,i),child(b,i))) return false;
+            return true;
+    }
+}
+static V k_assert(V v) {
+    if (!v.i) die("assertion failed");
+    return unit();
+}
+static V k_assert_eq(V a, V b) { return k_assert(k_bool(equal(a,b))); }
+static size_t lower_bound(V map, V key) {
+    size_t lo=0, hi=count(map);
+    while (lo<hi) {
+        size_t mid=lo+(hi-lo)/2;
+        if (compare(item(map,mid),key)<0) lo=mid+1;
+        else hi=mid;
+    }
+    return lo*2;
+}
+static V k_get(V v, V key) {
+    if (v.kind==KG_MAP) {
+        size_t at=lower_bound(v,key);
+        if (at==v.obj->len || !equal(child(v,at),key)) return none();
+        return some(child(v,at+1));
+    }
+    if (key.i<0 || (uint64_t)key.i>=count(v)) return none();
+    return some(child(v,(size_t)key.i));
+}
+static V k_contains(V v,V x) {
+    if (v.kind==KG_MAP) {
+        size_t at=lower_bound(v,x);
+        return k_bool(at<v.obj->len && equal(child(v,at),x));
+    }
+    for (size_t i=0; i<count(v); i++) if (equal(item(v,i),x)) return k_bool(true);
+    return k_bool(false);
+}
+static V k_set(V v, V key, V x) {
+    if (key.i<0 || (uint64_t)key.i>=count(v)) return none();
+    V copy=pack(KG_SEQ,"",count(v),v.obj->data);
+    copy.obj->data[key.i]=x;
+    return some(copy);
+}
+static V k_push(V v, V x) {
+    V copy=aggregate(KG_SEQ,plus(count(v),1));
+    memcpy(copy.obj->data, v.obj->data, count(v)*sizeof(V));
+    copy.obj->data[count(v)]=x;
+    return copy;
+}
+static V update(V v, V key, V x, bool erase) {
+    size_t n=v.obj->len, at=lower_bound(v,key);
+    bool found=at<n && equal(child(v,at),key);
+    if (erase && !found) return v;
+    size_t from=at+(found?2:0), to=at+(erase?0:2);
+    V copy=aggregate(KG_MAP,plus(to,n-from));
+    V *dst=copy.obj->data, *src=v.obj->data;
+    memcpy(dst,src,at*sizeof(V));
+    if (!erase) { dst[at]=key; dst[at+1]=x; }
+    memcpy(dst+to,src+from,(n-from)*sizeof(V));
+    return copy;
+}
+static V k_put(V v, V k, V x) { return update(v,k,x,false); }
+static V k_remove(V v, V k) { return update(v,k,unit(),true); }
+static V project_map(V v,size_t column) {
+    V xs=aggregate(KG_SEQ,count(v));
+    for (size_t i=0; i<count(v); i++) xs.obj->data[i]=child(v,2*i+column);
+    return xs;
+}
+static V k_keys(V v) { return project_map(v,0); }
+static V k_values(V v) { return project_map(v,1); }

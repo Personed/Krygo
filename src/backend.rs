@@ -2,7 +2,9 @@
 //! holds a signed 64-bit value. Checked booleans are represented by 0 and 1.
 use crate::{ir, Pos, Result, Target};
 mod elf;
+pub(crate) mod host;
 mod lower;
+mod opt;
 mod wasm;
 mod x86;
 
@@ -77,7 +79,10 @@ pub(crate) fn compile(
     backend: Backend,
     cache: &mut dyn CodeCache,
 ) -> Result<Binary> {
-    let unit = lower::lower(program, target, backend)?;
+    let mut unit = lower::lower(program, target, backend)?;
+    for function in &mut unit.functions {
+        opt::optimize(function);
+    }
     let header = if backend == Backend::Object {
         elf::header(&unit)
     } else {

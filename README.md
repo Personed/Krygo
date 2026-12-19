@@ -26,25 +26,38 @@ test "names keep their accents" {
 
 This is [a complete program](examples/session.kg). The greeting has no external effects. The compiler checks that every caller of an effectful function declares the effects it uses, including indirect calls.
 
-## New in 0.6.0
+## New in 0.7.0
 
-Krygo now emits **Linux x86-64 machine code** and **WebAssembly** directly for integer and boolean programs. A downloaded compiler can build either format without a local Rust installation. Try the same [three-round scoring function](examples/native/cup.kg) in a Krygo executable, a JavaScript host and a C application.
+Build and play the [Vértice championship](examples/vertice/README.md) on **Windows, macOS and Linux** without `rustc`. A prebuilt Krygo compiler translates the checked program to C11 and calls GCC or Clang. Use MinGW-w64 GCC on Windows. Once built, the executable can run without either compiler.
+
+From the repository root, run a full season in a POSIX shell.
+
+```sh
+mkdir cup-saves
+krygo test examples/vertice --target native
+krygo build examples/vertice --target native -o vertice
+./vertice --allow-read cup-saves --allow-write cup-saves < examples/vertice/season.txt
+```
+
+The player earns **68 points and 13,350 credits**. Run the same executable again with the two directory grants. Enter `table 0` to inspect the saved result, then `end` to quit. See the [PowerShell commands](examples/vertice/README.md) for Windows.
+
+The new runtime supports UTF-8 strings, floats, arrays, lists, ordered maps, records, generics, enums, JSON and permissioned files. Krygo tracks live values and reclaims unreachable allocations. Set `KRYGO_MEMORY_STATS=1` to see the managed heap peak and collection count on stderr.
+
+### Choosing a target
+
+- `native` chooses the system executable format. On Linux x86-64, scalar programs still use the built-in ELF encoder. `host` always uses the C toolchain.
+- `elf`, `object` and `wasm` use direct encoders for a [scalar subset](docs/backends.md#direct-language-subset). The optimizer folds checked constants, prunes unreachable branches and keeps frequently read x86-64 values in registers.
+- `rust` remains the default for the full runtime, including record/replay, clocks, tasks, HTTP and TLS.
+
+Try [the same scoring function](examples/native/cup.kg) in WebAssembly or run it directly.
 
 ```sh
 krygo build examples/native/cup.kg --target wasm
 node examples/native/host.mjs cup.wasm
-```
-
-On Linux x86-64, compile and run directly.
-
-```sh
 krygo run examples/native/main.kg --target native
-krygo test examples/native/main.kg --target native
 ```
 
-The example prints `Vértice · 68 points`. The [backend guide](docs/backends.md) covers WebAssembly exports, `extern "C"`, generated headers and incremental builds. Choose `krygo.target` in VS Code to run the same scalar programs from the editor. The [benchmark suite](benchmarks/README.md) compares all three Krygo backends with Rust, Go, Python and C++ on two checked workloads.
-
-**Scope.** The direct targets cover `Int`, `Bool`, control flow, calls, modules, tests and simple console output. Use the default Rust backend for the complete runtime, including collections, record/replay, networking and the [Vértice application](examples/vertice/README.md).
+The [backend guide](docs/backends.md) covers compiler selection, WebAssembly exports, `extern "C"`, generated headers and incremental builds. The [benchmark suite](benchmarks/README.md) compares four Krygo configurations with Rust, Go, Python and C++ on two checked workloads.
 
 ## Parallel tasks and replay
 
@@ -124,7 +137,7 @@ Try [the collection example](examples/collections.kg) for records, ordered maps,
 
 Download a compiler for Linux, macOS or Windows from the artifacts of a successful [Compiler run](https://github.com/Personed/Krygo/actions/workflows/ci.yml). Match the system and architecture, extract the ZIP and follow `INSTALL.txt`. Each compiler archive includes `SHA256SUMS`. The `krygo-vscode` artifact contains the extension.
 
-To build the compiler from source, install Rust 1.80 or later, Cargo and a native linker. The compiler and ordinary applications use only the Rust standard library. [TLS builds](docs/server.md#https) additionally use Cargo, Rust 1.85+, a C toolchain and pinned rustls dependencies. The HTTP client uses system `curl`. Remote packages require Git. From the repository root, run
+To build the compiler from source, install Rust 1.80 or later, Cargo and a native linker. The compiler itself has no third-party crate dependencies. [TLS builds](docs/server.md#https) additionally use Cargo, Rust 1.85+, a C toolchain and pinned rustls dependencies. The HTTP client uses system `curl`. Remote packages require Git. From the repository root, run
 
 ```sh
 cargo install --path . --locked --offline
@@ -184,7 +197,7 @@ Run the resulting program with `./main` on Linux or macOS, or `.\main.exe` on Wi
 | `krygo replay FILE LOG` | Replays inputs and checks outputs in order |
 | `krygo test [FILE]` | Runs the project's pure tests, stopping on the first failure |
 | `krygo build [FILE] [--tls] [-o PATH]` | Creates an optimized executable at a new path |
-| `--target rust`, `--target native`, `--target wasm` | Select a backend for build, run or test |
+| `--target rust`, `native`, `host`, `elf`, `wasm` | Select a backend for build, run or test |
 | `krygo build FILE --target object --header FILE.h` | Emit a Linux x86-64 object and C declarations |
 | `--incremental DIR` | Reuse code in a trusted local directory |
 
@@ -203,9 +216,9 @@ Run the resulting program with `./main` on Linux or macOS, or `.\main.exe` on Wi
 | [HTTP](examples/http.kg) | Origin grants, response handling and offline replay |
 | [Vértice](examples/vertice/profile.kg) | Multi-file programs, persistent profiles, migration and recovery |
 
-The bootstrap compiler has its own lexer, parser, type checker and effect checker. It produces a [typed intermediate representation](src/ir.rs). The [Rust emitter](src/emit.rs) embeds the [runtime](src/runtime.rs) and invokes `rustc` through the CLI. The [direct backends](src/backend) lower checked scalar functions to slots and structured instructions, then encode them as ELF or Wasm.
+The bootstrap compiler has its own lexer, parser, type checker and effect checker. It produces a [typed intermediate representation](src/ir.rs). The [Rust emitter](src/emit.rs) embeds the [runtime](src/runtime.rs) and invokes `rustc` through the CLI. The [host emitter](src/backend/host.rs) sequences expressions and registers live values for the [Krygo heap](src/backend/host/values.h). The [direct backends](src/backend) lower checked scalar functions to slots and structured instructions, then encode them as ELF or Wasm.
 
-**0.6.0** supports a single source per dependency name. A hosted registry, automatic reconciliation of version ranges and a source-level debugger remain on the [roadmap](docs/roadmap.md). Syntax and trace formats can change before 1.0.
+**0.7.0** supports a single source per dependency name. A hosted registry, automatic reconciliation of version ranges and a source-level debugger remain on the [roadmap](docs/roadmap.md). Syntax and trace formats can change before 1.0.
 
 ## Contributing
 

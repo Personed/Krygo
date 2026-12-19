@@ -4,9 +4,19 @@ A Krygo compila arquivos `.kg` para executáveis nativos e WebAssembly. O compil
 
 Baixe o compilador no [GitHub Actions](https://github.com/Personed/Krygo/actions/workflows/ci.yml). Abra uma execução bem-sucedida de **Compiler** e escolha o artefato do seu sistema e arquitetura. Extraia o ZIP e siga o `INSTALL.txt`. No Linux e no macOS, execute `chmod +x krygo`. O arquivo `SHA256SUMS` permite conferir o executável. O destino padrão usa `rustc` e o linker para compilar programas.
 
-## Novidades da versão 0.6.0
+## Novidades da versão 0.7.0
 
-Com o compilador já instalado, você pode gerar executáveis Linux x86-64 e módulos WebAssembly sem o `rustc`. Os novos destinos aceitam `Int`, `Bool`, funções, recursão, módulos, testes, laços e impressão simples. Para coleções, arquivos, rede e replay, continue usando o destino padrão `rust`.
+O destino `native` gera executáveis para o sistema atual. Para jogar o [campeonato do Vértice](../examples/vertice/README.md) sem `rustc`, instale GCC ou Clang no Linux ou macOS e GCC do MinGW-w64 no Windows. O compilador Krygo gera C11 temporário e chama essa ferramenta durante a compilação. Use `CC` para indicar o caminho do compilador C.
+
+```sh
+krygo test examples/vertice --target native
+krygo run examples/collections.kg --target native
+krygo run examples/data.kg --target host
+```
+
+O destino `host` sempre usa a ferramenta C. Ele aceita strings UTF-8, floats, arrays, listas, mapas ordenados, estruturas, genéricos, enums, JSON e arquivos com permissões explícitas. O coletor da Krygo percorre os valores vivos e libera blocos sem referências. Defina `KRYGO_MEMORY_STATS=1` para conferir a memória gerenciada e o número de coletas.
+
+No Linux x86-64, `native` ainda gera ELF diretamente para programas escalares. Para gerar esse mesmo formato a partir de outro sistema, use `--target elf`. O compilador simplifica constantes e desvios, preserva erros de aritmética e usa registradores para os valores mais lidos. Rede, relógio, tarefas, TLS, gravação e replay continuam no destino padrão `rust`.
 
 ### Testar no Windows, Linux ou macOS
 
@@ -18,7 +28,7 @@ node examples/native/host.mjs cup.wasm
 krygo test examples/native/main.kg --target wasm
 ```
 
-O primeiro resultado é `68`. A função pública `cup_total` recebe três colocações e devolve os pontos do campeonato. Você também pode importar esse módulo em um navegador. No VS Code, a configuração `krygo.target` permite escolher `rust`, `wasm` ou `native`.
+O primeiro resultado é `68`. A função pública `cup_total` recebe três colocações e devolve os pontos do campeonato. Você também pode importar esse módulo em um navegador. No VS Code, a configuração `krygo.target` permite escolher `rust`, `wasm`, `elf`, `host` ou `native`.
 
 ### Gerar código de máquina no Linux x86-64
 

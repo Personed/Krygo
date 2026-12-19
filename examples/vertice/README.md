@@ -2,9 +2,33 @@
 
 Programa de terminal para registrar as chegadas e acompanhar a classificação de três campeonatos. A lógica de calendário, grid, premiação, desempate e retomada está nos arquivos `.kg`. O programa recebe os resultados de cada prova. A física da corrida, o perfil do navegador e o servidor do jogo continuam separados.
 
-## Salvar um perfil em JSON
+## Jogar sem Rust com a Krygo 0.7
 
-Com a Krygo 0.4.0 instalada, use uma pasta nova para cada perfil. O pacote seleciona [profile.kg](profile.kg) pelo [manifesto](krygo.toml). Execute na raiz do repositório em Bash ou Zsh.
+Instale o compilador Krygo pré-compilado e GCC ou Clang. No Windows, use GCC do MinGW-w64. A variável `CC` permite indicar o caminho do compilador C. O executável gerado roda sem essas ferramentas.
+
+No Linux ou macOS, execute na raiz do repositório.
+
+```sh
+mkdir saves-native
+krygo test examples/vertice --target native
+krygo build examples/vertice --target native -o vertice
+./vertice --allow-read saves-native --allow-write saves-native < examples/vertice/season.txt
+```
+
+No PowerShell, use os mesmos arquivos de entrada.
+
+```powershell
+New-Item -ItemType Directory saves-native
+krygo test examples/vertice --target native
+krygo build examples/vertice --target native -o vertice.exe
+Get-Content examples/vertice/season.txt | .\vertice.exe --allow-read saves-native --allow-write saves-native
+```
+
+O campeão soma 68 pontos e 13.350 créditos. O comando `save` grava `saves-native/profile.json`. Para retomar, execute o binário com as duas permissões, digite `table 0` e depois `end`. Para recuperar um backup, use `krygo run examples/vertice/recover.kg --target native --allow-read saves-native --allow-write saves-native`. O perfil é compatível com o destino padrão.
+
+## Salvar um perfil em JSON com gravação e replay
+
+Com o destino padrão `rust`, use uma pasta nova para cada perfil. O pacote seleciona [profile.kg](profile.kg) pelo [manifesto](krygo.toml). Execute na raiz do repositório em Bash ou Zsh.
 
 ```sh
 mkdir saves

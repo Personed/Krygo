@@ -14,7 +14,7 @@ The report and individual samples are written to `target/benchmarks/summary.md` 
 | [race](race) | Update a bounded integer and accumulate points over 2,000,000 rounds | `3499903` |
 | [fib](fib) | Recursive Fibonacci at 31, without memoization | `1346269` |
 
-Each workload runs with the three Krygo backends, Rust, C++, Go and Python. A wrong result or failed command stops the run. No timing threshold gates a build.
+Each workload runs with four Krygo configurations (`native` direct ELF, `host` via C11, `wasm` and `rust`), Rust, C++, Go and Python. A wrong result or failed command stops the run. No timing threshold gates a build.
 
 ## How to read the numbers
 

@@ -34,6 +34,18 @@ jobs:
           node-version: 22
       - name: Cross-check direct code generation, WebAssembly and Linux C linking
         run: python tests/direct.py
+      - name: Build local executables and run the Vértice championship without rustc
+        run: python tests/host.py
+      - name: Check managed programs with address, leak and undefined behavior sanitizers
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          cat > "$RUNNER_TEMP/checked-cc" <<'EOF'
+          #!/bin/sh
+          exec gcc -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer -no-pie "$@"
+          EOF
+          chmod +x "$RUNNER_TEMP/checked-cc"
+          CC="$RUNNER_TEMP/checked-cc" ASAN_OPTIONS=detect_leaks=1 python tests/host.py
       - name: Exercise Git remotes and the native HTTP server on loopback
         run: |
           python tests/git_packages.py

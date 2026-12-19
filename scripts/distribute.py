@@ -26,6 +26,9 @@ def stage():
     with tempfile.TemporaryDirectory() as temp:
         output(executable, "new", "demo", cwd=temp)
         result = output(executable, "run", "demo", cwd=temp)
+        native = output(executable, "run", "demo", "--target", "native", cwd=temp)
+        if native != result:
+            raise ValueError(f"Unexpected native output from {name}: {native}")
         if result != "Hello, Krygo!":
             raise ValueError(f"Unexpected output from {name}: {result}")
     checksum = hashlib.sha256(executable.read_bytes()).hexdigest()
@@ -37,7 +40,9 @@ def stage():
         "Use krygo new demo, then krygo check demo to check your setup.\n\n"
         "The default backend needs stable Rust and a native linker.\n"
         "Use --target wasm for scalar programs (run and test require Node.js).\n"
-        "Use --target native for direct Linux x86-64 ELF generation.\n"
+        "Use --target native for local programs without rustc. Install GCC or Clang.\n"
+        "On Windows use MinGW-w64 gcc. Set CC to override the compiler path.\n"
+        "Use --target elf for direct Linux x86-64 scalar binaries.\n"
         "Optional HTTPS builds require Cargo, Rust 1.85+ and a C toolchain.\n"
         "Remote packages require Git. Outbound HTTP uses curl.\n"
         f"Read the guide at https://github.com/Personed/Krygo/blob/{commit}/README.md\n",

@@ -5,13 +5,40 @@ All targets use the same parser, project loader, type checker and effect checker
 | CLI option | Output | Requirements |
 | --- | --- | --- |
 | `--target rust` | Host executable | `rustc` and a native linker. [HTTPS](server.md#https) also uses Cargo and a C toolchain. |
-| `--target native` | Linux x86-64 ELF, default `NAME.elf` | Any compiler host can emit the file. Execution requires Linux x86-64. |
+| `--target native` | Local executable | Direct ELF when eligible on Linux x86-64, otherwise the host toolchain |
+| `--target host` | Windows PE (`NAME.exe`), macOS Mach-O (`NAME`) or Linux ELF (`NAME.elf`) | MinGW-w64 GCC on Windows, GCC or Clang on Unix |
+| `--target elf` | Linux x86-64 ELF, default `NAME.elf` | Any compiler host can emit the file. Execution requires Linux x86-64. |
 | `--target wasm` | WebAssembly module, default `NAME.wasm` | Any compiler host can emit the file. `run` and `test` use Node.js. |
 | `--target object` | Relocatable Linux x86-64 object, default `NAME.o` | Build only. Use a C linker to combine it with other objects. |
 
 Build commands require a fresh output path. Run and test use temporary directories. In VS Code, choose `krygo.target` for Run, Test and Build. The editor's live diagnostics use the target-independent `check` command.
 
-## A first program
+## Native applications
+
+`native` chooses a generator after checking the whole project. On Linux x86-64 it tries direct ELF first for programs without file grants. Only a scalar subset limitation (`E101`) triggers host generation. An explicit `--link` keeps the Linux object and linker path. On Windows and macOS, `native` selects `host`. To continue emitting Linux ELF from another OS as in 0.6, use `--target elf`.
+
+`host` lowers checked Krygo to a single temporary C11 translation unit. It invokes `gcc` on Windows or `cc` on Unix. Set `CC` to a trusted GCC or Clang driver path without shell arguments. Build uses `-O2` and run/test use `-O1`. Generate each binary on its target system. Only the building machine needs the compiler toolchain. A local executable still depends on the target's system libraries.
+
+```sh
+krygo test examples/collections.kg --target host
+krygo run examples/data.kg --target native
+krygo test examples/vertice --target native
+krygo build examples/vertice --target native -o vertice
+mkdir profiles
+./vertice --allow-read profiles --allow-write profiles < examples/vertice/season.txt
+```
+
+See the [Vértice guide](../examples/vertice/README.md) for Windows, migration and restoration. The host runtime implements `Console`, `FileRead` and `FileWrite`, plus `std::math`, `std::text` and `std::json`. File access is denied until the user grants directories at execution. Reads and writes accept relative regular files under those directories. The runtime rejects links and traversal, caps each file at 1 MiB, and stages replacements before renaming them. Use a user-controlled directory free of concurrent untrusted modifications. These checks operate within the application. Use OS isolation when running untrusted code.
+
+Float operations use binary64, including IEEE comparisons. Formatting uses the C library's round-trip conversion and can differ from Rust for ties. Unicode case mapping uses the compiler's per-character tables. Context-sensitive casing can differ from the Rust target. Invalid JSON returns `Err` and error text can differ between runtimes. The parser rejects duplicate keys, bad surrogate pairs, non-finite values, nesting above 64 containers and inputs over 1 MiB.
+
+### Memory and evaluation
+
+Every expression is evaluated once, in source order. The emitter generates explicit branches for short-circuit evaluation and early returns for `?`. Type parameters use the same runtime value representation after static checking. Values share immutable storage. Collection updates copy the affected container and preserve earlier snapshots.
+
+Krygo's [host runtime](../src/backend/host/values.h) traces live frame slots with an iterative mark-and-sweep collector. It clears expired temporaries, checks the allocation threshold at statement and loop boundaries and reclaims unreachable blocks. Scalar-only functions can omit root registration. The collector starts at 64 KiB and adjusts the next threshold to twice the retained heap plus 64 KiB. Set `KRYGO_MEMORY_STATS=1` for live bytes after final collection, peak allocated object bytes and collection count. These measurements exclude stack frames, transient I/O buffers and system library allocations.
+
+### A first scalar program
 
 From the repository root on Linux x86-64, run these commands.
 
@@ -30,7 +57,9 @@ The [season example](../examples/native/main.kg) imports [a scoring library](../
 - `Bool` supports comparisons, `!`, short-circuit `&&` and `||`, and boolean `match`. Functions can return `Int`, `Bool` or `Unit`. Direct x86-64 calls have up to six parameters.
 - Local `let` and `var` bindings, reassignment, lexical shadowing, recursion, `if`, `while`, half-open integer ranges, module imports and tests are available.
 - Console output supports integers, booleans, literal text, immutable literal bindings and interpolation of these values. Typed `assert` and scalar `assert_eq` work in tests and programs.
-- Use the default backend for floats, general string operations, records, collections, generics, input, files, networking, threads, clocks, TLS or record/replay. All function definitions in imported modules must fit the selected backend. Unsupported constructs produce `E101`. `check` alone only validates language rules.
+- Use `host` or `rust` for floats, general string operations, records, collections, generics, input and files. Use `rust` for networking, threads, clocks, TLS and record/replay. All function definitions in imported modules must fit the selected backend. Unsupported constructs produce `E101`. `check` alone only validates language rules.
+
+The scalar optimizer propagates constants and merges agreement across branches. It preserves checked arithmetic traps and discards variable assumptions at loop boundaries. The x86-64 encoder ranks slots by read frequency, weighting loops more heavily. It assigns up to five slots to callee-saved registers and restores the incoming registers on every return.
 
 The direct native runtime writes to standard output with Linux system calls and reports arithmetic and assertion failures to standard error before exiting with status 1. Wasm failures trap. A direct executable has no runtime flag parser.
 
@@ -96,7 +125,9 @@ krygo build examples/native/main.kg --target native --incremental .krygo/code -o
 krygo build examples/native/main.kg --target native --incremental .krygo/code -o second
 ```
 
-The second build reports reused and compiled functions on stderr. Try editing the point values in `cup.kg` before building to a third filename. The compiler validates the complete module graph on every invocation, reuses unchanged function bodies and rebuilds the final layout, data, relocations and exports. Changed indices or data offsets can require additional recompilation. A cache entry is checked against the complete lowered function key. Truncated or damaged entries are rebuilt.
+On the direct ELF path the second build reports reused and compiled functions on stderr. Try editing the point values in `cup.kg` before building to a third filename. The compiler validates the complete module graph on every invocation, reuses unchanged function bodies and rebuilds the final layout, data, relocations and exports. Changed indices or data offsets can require additional recompilation. A cache entry is checked against the complete lowered function key. Truncated or damaged entries are rebuilt.
+
+The host path caches one linked image per translation unit. The cache key includes the complete generated C source, driver name, version output and optimization flags. Use a fresh directory after changing the system SDK, linker or toolchain environment.
 
 The default backend forwards `--incremental DIR` to Rust's incremental compiler. It does not report the direct encoder's counters. TLS builds use a separate Cargo environment and reject this option. Use a private, trusted local cache directory. Keep it out of version control. Removing the directory between builds simply starts a fresh cache.
 

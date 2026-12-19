@@ -35,14 +35,15 @@ Krygo — a native programming language with checked effects
   krygo build --target object FILE [--header FILE] [-o FILE]
   krygo --version                   Show the compiler version
 
-Build, run and test accept --target rust (default), native or wasm
+Build, run and test accept --target rust (default), native, host, elf or wasm
 and --incremental DIR. Use --link FILE.o with native on Linux x86-64.
 PATH is a file or project directory, defaulting to the current directory.
 Run options are --record LOG, --allow-read DIR, --allow-write DIR and
 --allow-net ORIGIN or --allow-listen IP:PORT (both repeatable).
 Pass --tls-cert CHAIN.pem --tls-key KEY.pem to run a TLS server.
 File and network access are disabled by default.
-The default backend needs rustc. Direct targets support a scalar subset.
+Native uses direct ELF on Linux x86-64 when possible, otherwise host.
+Host needs GCC or Clang. Direct elf, object and wasm support scalar code.
 Traces contain full payloads.";
 
 const STARTER: &str = r#"fn greet(name: String) -> String {
@@ -364,7 +365,7 @@ fn run(args: Vec<OsString>) -> Result<u8> {
     if cert != key {
         return Err("provide both --tls-cert and --tls-key".into());
     }
-    let backend = opts.backend(cmd, tls || cert, !runtime_args.is_empty())?;
+    let backend = opts.backend(cmd, tls || cert, &runtime_args)?;
     let project = manifest::Project::open(input.unwrap_or(Path::new("")))?;
     let file = &project.entry;
     let target = match cmd {
@@ -408,11 +409,19 @@ fn run(args: Vec<OsString>) -> Result<u8> {
         return Ok(0);
     }
     let mut cache = incremental::Cache::open(opts.incremental.as_deref())?;
-    let code = if let Some(backend) = backend {
-        krygo::compile_binary(root, &src, target, backend, &packages, load, &mut cache)
-            .map(direct::Output::Direct)
-    } else {
-        compile_package(root, &src, target, &packages, load).map(direct::Output::Rust)
+    let code = match backend {
+        direct::Plan::Direct(b) => {
+            krygo::compile_binary(root, &src, target, b, &packages, load, &mut cache)
+                .map(krygo::NativeOutput::Machine)
+                .map(direct::Output::Native)
+        }
+        direct::Plan::Native(elf) => {
+            krygo::compile_native(root, &src, target, elf, &packages, load, &mut cache)
+                .map(direct::Output::Native)
+        }
+        direct::Plan::Rust => {
+            compile_package(root, &src, target, &packages, load).map(direct::Output::Rust)
+        }
     };
     let code = match code {
         Ok(code) => code,
@@ -432,9 +441,8 @@ fn run(args: Vec<OsString>) -> Result<u8> {
     };
     let code = match code {
         direct::Output::Rust(code) => code,
-        direct::Output::Direct(binary) => {
-            cache.finish()?;
-            return opts.finish(cmd, file, output, binary);
+        direct::Output::Native(binary) => {
+            return opts.finish(cmd, file, output, binary, &runtime_args, cache);
         }
     };
     if target == Target::Check {

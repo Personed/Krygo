@@ -11,14 +11,14 @@ const compiler = process.env.KRYGO_BIN || path.resolve(__dirname,
 test('manifest, syntax, snippets and command contributions', () => {
     const extension = require('../package.json');
     const c = extension.contributes;
-    assert.equal(extension.version, '0.6.0');
+    assert.equal(extension.version, '0.7.0');
     assert.deepEqual(c.languages[0].extensions, ['.kg']);
     assert.equal(require('../syntaxes/krygo.tmLanguage.json').scopeName, c.grammars[0].scopeName);
     assert.deepEqual(require('../language-configuration.json').comments, { lineComment: '//' });
     assert.ok(Object.keys(require('../snippets/krygo.json')).length >= 5);
     assert.equal(c.commands.length, 4);
     const setting = c.configuration.properties['krygo.target'];
-    assert.deepEqual(setting.enum, ['rust', 'native', 'wasm']);
+    assert.deepEqual(setting.enum, ['rust', 'native', 'host', 'elf', 'wasm']);
     assert.equal(setting.default, 'rust');
 });
 

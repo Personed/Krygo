@@ -1,7 +1,8 @@
-//! CLI boundary for binary targets. Only an explicit --link invokes a
-//! system linker. Plain ELF and Wasm builds need no external process.
+//! CLI boundary for native executables, direct encoders and explicit C links.
 use super::{env, fs, install, path_error, Command, Path, PathBuf, Result, Scratch};
 use krygo::{Backend, Binary};
+use krygo::{CodeCache, NativeOutput};
+use std::ffi::OsStr;
 
 #[derive(Default)]
 pub struct Options {
@@ -12,10 +13,15 @@ pub struct Options {
 }
 pub enum Output {
     Rust(String),
-    Direct(Binary),
+    Native(NativeOutput),
+}
+pub enum Plan {
+    Rust,
+    Direct(Backend),
+    Native(bool),
 }
 impl Options {
-    pub fn backend(&self, cmd: &str, tls: bool, runtime: bool) -> Result<Option<Backend>> {
+    pub fn backend(&self, cmd: &str, tls: bool, args: &[&OsStr]) -> Result<Plan> {
         let target = self.target.as_deref().unwrap_or("rust");
         if !self.link.is_empty() && target != "native" {
             return Err("--link requires --target native".into());
@@ -27,28 +33,30 @@ impl Options {
             return Err("--tls and --incremental cannot be combined".into());
         }
         if target == "rust" {
-            return Ok(None);
+            return Ok(Plan::Rust);
         }
-        if tls || runtime {
-            return Err("TLS, recording and runtime grants require the Rust backend".into());
+        let local = matches!(target, "native" | "host") && self.link.is_empty();
+        if tls
+            || !args.is_empty()
+                && (!local
+                    || args.chunks_exact(2).any(|pair| {
+                        !matches!(pair[0].to_str(), Some("--allow-read" | "--allow-write"))
+                    }))
+        {
+            return Err("TLS, recording and network grants require --target rust. File grants require rust, native or host".into());
         }
+        let linux = cfg!(all(target_os = "linux", target_arch = "x86_64"));
         match target {
-            "native" => {
-                if (cmd != "build" || !self.link.is_empty())
-                    && !cfg!(all(target_os = "linux", target_arch = "x86_64"))
-                {
-                    return Err("running or linking a native program requires Linux x86-64".into());
-                }
-                Ok(Some(if self.link.is_empty() {
-                    Backend::Native
-                } else {
-                    Backend::Object
-                }))
-            }
-            "object" if cmd == "build" => Ok(Some(Backend::Object)),
+            "native" if self.link.is_empty() => Ok(Plan::Native(linux && args.is_empty())),
+            "native" if linux => Ok(Plan::Direct(Backend::Object)),
+            "native" => Err("--link requires Linux x86-64".into()),
+            "host" => Ok(Plan::Native(false)),
+            "elf" if cmd == "build" || linux => Ok(Plan::Direct(Backend::Native)),
+            "elf" => Err("running an ELF requires Linux x86-64".into()),
+            "object" if cmd == "build" => Ok(Plan::Direct(Backend::Object)),
             "object" => Err("object output requires krygo build".into()),
-            "wasm" => Ok(Some(Backend::Wasm)),
-            _ => Err("expected --target rust, native, object or wasm".into()),
+            "wasm" => Ok(Plan::Direct(Backend::Wasm)),
+            _ => Err("expected --target rust, native, host, elf, object or wasm".into()),
         }
     }
     pub fn finish(
@@ -56,13 +64,26 @@ impl Options {
         cmd: &str,
         file: &Path,
         output: Option<PathBuf>,
-        binary: Binary,
+        binary: NativeOutput,
+        args: &[&OsStr],
+        mut cache: super::incremental::Cache,
     ) -> Result<u8> {
         let temp = Scratch::create()?;
         let wasm = self.target.as_deref() == Some("wasm");
         let object = self.target.as_deref() == Some("object");
-        let code = temp.0.join("unit");
-        fs::write(&code, binary.bytes).map_err(|e| path_error(&code, e))?;
+        let Binary {
+            bytes,
+            header: header_text,
+        } = match binary {
+            NativeOutput::Machine(binary) => binary,
+            NativeOutput::C(source) => Binary {
+                bytes: compile_c(&temp, &source, cmd == "build", &mut cache)?,
+                header: String::new(),
+            },
+        };
+        cache.finish()?;
+        let code = temp.0.join(format!("unit{}", env::consts::EXE_SUFFIX));
+        fs::write(&code, bytes).map_err(|e| path_error(&code, e))?;
         let program = if self.link.is_empty() {
             #[cfg(unix)]
             if !wasm && !object {
@@ -103,8 +124,10 @@ impl Options {
                     ".wasm"
                 } else if object {
                     ".o"
-                } else {
+                } else if self.target.as_deref() == Some("elf") || cfg!(target_os = "linux") {
                     ".elf"
+                } else {
+                    env::consts::EXE_SUFFIX
                 });
                 PathBuf::from(base)
             });
@@ -116,8 +139,7 @@ impl Options {
             install(&program, &dest).map_err(|e| path_error(&dest, e))?;
             if let Some(path) = &self.header {
                 let header = temp.0.join("krygo.h");
-                if let Err(e) =
-                    fs::write(&header, binary.header).and_then(|_| install(&header, path))
+                if let Err(e) = fs::write(&header, header_text).and_then(|_| install(&header, path))
                 {
                     let _ = fs::remove_file(&dest);
                     return Err(path_error(path, e));
@@ -137,6 +159,7 @@ impl Options {
                 .map_err(|e| format!("running WebAssembly requires Node.js: {e}"))?
         } else {
             Command::new(&program)
+                .args(args)
                 .status()
                 .map_err(|e| path_error(&program, e))?
         };
@@ -145,4 +168,66 @@ impl Options {
             .and_then(|n| u8::try_from(n).ok())
             .unwrap_or(1))
     }
+}
+
+// A host build is one translation unit. Cache its final linked image as a
+// whole so a new runtime, compiler driver or optimization mode invalidates it.
+fn compile_c(
+    temp: &Scratch,
+    source: &str,
+    optimized: bool,
+    cache: &mut dyn CodeCache,
+) -> Result<Vec<u8>> {
+    let cc = env::var_os("CC").unwrap_or_else(|| {
+        if cfg!(windows) {
+            "gcc".into()
+        } else {
+            "cc".into()
+        }
+    });
+    let flags = [
+        "-std=c11",
+        if optimized { "-O2" } else { "-O1" },
+        "-ffp-contract=off",
+    ];
+    let missing = |e| {
+        format!("cannot start {cc:?} ({e}). Install GCC or Clang and set CC to the driver path")
+    };
+    let key = if cache.enabled() {
+        let version = Command::new(&cc)
+            .arg("--version")
+            .output()
+            .map_err(missing)?;
+        let mut key = format!("host1:{cc:?}:{flags:?}:").into_bytes();
+        key.extend(version.stdout);
+        key.extend(source.as_bytes());
+        if let Some(bin) = cache.read(&key) {
+            return Ok(bin);
+        }
+        Some(key)
+    } else {
+        None
+    };
+    let unit = temp.0.join("program.c");
+    let app = temp.0.join(format!("program{}", env::consts::EXE_SUFFIX));
+    fs::write(&unit, source).map_err(|e| path_error(&unit, e))?;
+    let result = Command::new(&cc)
+        .args(flags)
+        .arg(unit)
+        .arg("-o")
+        .arg(&app)
+        .arg("-lm")
+        .output()
+        .map_err(missing)?;
+    if !result.status.success() {
+        return Err(format!(
+            "host compilation failed\n{}",
+            String::from_utf8_lossy(&result.stderr)
+        ));
+    }
+    let bin = fs::read(&app).map_err(|e| path_error(&app, e))?;
+    if let Some(key) = key {
+        cache.write(&key, &bin);
+    }
+    Ok(bin)
 }

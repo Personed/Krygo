@@ -66,6 +66,8 @@ An omitted `uses` list means the function has no declared external effects. `Con
 | `assert(condition)` | `Unit` | None | Stops the program if the condition is false |
 | `assert_eq(a, b)` | `Unit` | None | Checks two values of the same type and reports a difference |
 
+The [host runtime](backends.md#native-applications) implements console and file effects, UTF-8, collections, JSON and math. The default Rust runtime also implements clocks, tasks, record/replay and network effects. Backend selection happens after type and effect checking.
+
 The [native HTTP server](server.md) requires `Listen` and all effects declared by its handler. Workers passed to `spawn` and `map` must be pure. [Task batches](concurrency.md) also allow `FileRead`, `Network` and `Clock` when declared by the caller. The compiler checks these rules even if the caller already has other permissions.
 
 ## Control flow

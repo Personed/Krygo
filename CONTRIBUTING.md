@@ -1,6 +1,6 @@
 # Working on Krygo
 
-Run from the repository root with Rust, Cargo, rustfmt, Clippy, curl, Python 3.12, Node.js 22, Git and a host linker available. The HTTPS test uses OpenSSL to generate a temporary certificate and requires a C toolchain. HTTP tests use a loopback server.
+Run from the repository root with Rust, Cargo, rustfmt, Clippy, curl, Python 3.12, Node.js 22, Git, a host linker and GCC or Clang available. On Windows use MinGW-w64 GCC. The HTTPS test uses OpenSSL to generate a temporary certificate and requires a C toolchain. HTTP tests use a loopback server.
 
 ```sh
 cargo fmt --check
@@ -13,6 +13,7 @@ cargo run --locked -- test examples/tasks.kg
 cargo run --locked -- test examples/batch.kg
 cargo run --locked -- test examples/vertice/api.kg
 python3 tests/direct.py
+python3 tests/host.py
 python3 tests/git_packages.py
 python3 tests/server.py
 python3 tests/batch.py
@@ -51,6 +52,9 @@ The direct tests use Node.js and, on Linux x86-64, `cc` and `ar`. Run `python3 b
 | [calls.rs](src/check/calls.rs) | Infer generics and validate constructors, built-ins and calls |
 | [patterns.rs](src/check/patterns.rs) | Check coverage, scope and arm results |
 | [ir.rs](src/ir.rs) | Represent checked modules independently of Rust |
+| [host.rs](src/backend/host.rs) | Sequence typed expressions and generate C11 with explicit root slots |
+| [host/](src/backend/host/) | Implement managed values, text, file grants and JSON in the host executable |
+| [opt.rs](src/backend/opt.rs) | Fold scalar constants, simplify branches and estimate read frequency |
 | [lower.rs](src/backend/lower.rs) | Map checked scalar expressions to slots, calls and structured control flow |
 | [x86.rs](src/backend/x86.rs) and [elf.rs](src/backend/elf.rs) | Encode x86-64 routines, relocations, executables and object files |
 | [wasm.rs](src/backend/wasm.rs) | Write Wasm sections and instructions directly |
@@ -60,10 +64,10 @@ The direct tests use Node.js and, on Linux x86-64, `cc` and `ar`. Run `python3 b
 | [runtime.rs](src/runtime.rs) | Implement checked operations and the trace protocol in generated programs |
 | [main.rs](src/main.rs) | Drive the CLI, backend, temporary directory and executable installation |
 
-The public `krygo::compile` function takes source text and a `Target`. For multiple modules, use `compile_project` with a root name, source, target and a logical-path loader. Use `compile_package` to supply local package aliases. Check mode returns an empty string after validation and skips the emitter. Application and test modes return Rust source. Use `compile_binary` with a `Backend` and a `CodeCache` implementation (or `&mut ()` to disable caching) to generate direct targets. The CLI owns external processes and file I/O.
+The public `krygo::compile` function takes source text and a `Target`. For multiple modules, use `compile_project` with a root name, source, target and a logical-path loader. Use `compile_package` to supply local package aliases. Check mode returns an empty string after validation and skips the emitter. Application and test modes return Rust source. Use `compile_binary` with a `Backend` and a `CodeCache` implementation (or `&mut ()` to disable caching) to generate direct targets. Use `compile_native` to receive a direct ELF or C11 source after one validation pass. The CLI owns external processes and file I/O.
 
 Add a positive case and a diagnostic case in [compiler tests](tests/compiler.rs), [0.2 diagnostics](tests/v02.rs) or [0.3 diagnostics](tests/v03.rs) for syntax or type-system changes. Cover observable behavior in [CLI tests](tests/cli.rs). The runtime is embedded as text, so format it separately. Keep all source strings escaped at the backend boundary. For changes to the runtime protocol, test recording, successful replay, an intentional mismatch and truncated input.
 
 Use synthetic data in tests and examples. Recordings and local executables belong outside Git.
 
-The [championship regression test](tests/championship.rs) drives the native Vértice program through 180 reproducible seasons. It checks the payout and all eight standings rows after each of 720 rounds. Run it separately with `cargo test --locked --test championship`.
+The [championship regression test](tests/championship.rs) drives both Rust and native Vértice executables through the same 180 reproducible seasons. It checks the payout and all eight standings rows after each of 720 rounds. Run it separately with `cargo test --locked --test championship`.

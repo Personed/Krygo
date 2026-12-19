@@ -19,7 +19,16 @@ fn positive(n:Int)->Bool{return n>0 && n<=10}
 fn six(a:Int,b:Int,c:Int,d:Int,e:Int,f:Int)->Int {
     return a-b+c-d+e-f
 }
+fn hot(a:Int,b:Int,c:Int,d:Int,e:Int,f:Int)->Int {
+    var result=0
+    for i in 0..5 {
+        if i==4 {return result+a+b+c+d+e+f}
+        result=result+six(f,e,d,c,b,a)+fib(i)
+    }
+    return -1
+}
 fn main() uses Console {
+    print(hot(1,2,3,4,5,6))
     let label="Vértice 🏁"
     let n=fib(15)
     let enabled=positive(9)
@@ -75,7 +84,7 @@ def exercise(root):
 
     (root / "program.kg").write_text(PROGRAM, encoding="utf-8")
     reference = run(CLI, "run", "program.kg", direct=False)
-    for target in (["native", "wasm"] if NATIVE else ["wasm"]):
+    for target in (["native", "host", "wasm"] if NATIVE else ["native", "wasm"]):
         actual = run(CLI, "run", "program.kg", "--target", target)
         assert actual == reference, (actual, reference)
         assert "1 passed" in run(CLI, "test", "program.kg", "--target", target)

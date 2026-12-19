@@ -1,5 +1,6 @@
-//! System V x86-64. Locals live in fixed frame slots so every call site
-//! stays 16-byte aligned and no live value relies on a caller-saved register.
+//! System V x86-64. Keep hot slots in callee-saved registers for the whole
+//! function. Their original frame slots store the incoming register values.
+//! Other slots stay in memory. All call sites remain 16-byte aligned.
 use super::*;
 
 const WRITE: u32 = u32::MAX;
@@ -14,6 +15,8 @@ struct Code {
     b: Vec<u8>,
     refs: Vec<(usize, u32)>,
     in_rax: Option<Slot>,
+    registers: Vec<Option<u8>>,
+    saved: Vec<(Slot, u8)>,
 }
 impl Code {
     fn emit(&mut self, bytes: &[u8]) {
@@ -41,7 +44,29 @@ impl Code {
     fn here(&mut self, at: usize) {
         self.patch(at, self.b.len());
     }
+    fn allocate(&mut self, f: &Func) {
+        let mut reads = vec![0; f.slots];
+        opt::count_reads(&f.body, &mut reads, 1);
+        let mut hot: Vec<_> = (0..f.slots).filter(|&s| reads[s] > 1).collect();
+        hot.sort_by_key(|&s| std::cmp::Reverse(reads[s]));
+        self.registers.resize(f.slots, None);
+        // RBX, R12-R15 survive calls to both Krygo and external C functions.
+        for (slot, reg) in hot.into_iter().zip([3, 12, 13, 14, 15]) {
+            self.registers[slot] = Some(reg);
+            self.saved.push((slot, reg));
+            self.frame(reg, slot, 0x89);
+        }
+    }
     fn mem(&mut self, reg: u8, slot: Slot, op: u8) {
+        if let Some(physical) = self.registers[slot] {
+            let rex = 0x48 | ((reg >> 3) << 2) | (physical >> 3);
+            let operands = 0xc0 | ((reg & 7) << 3) | (physical & 7);
+            self.emit(&[rex, op, operands]);
+        } else {
+            self.frame(reg, slot, op);
+        }
+    }
+    fn frame(&mut self, reg: u8, slot: Slot, op: u8) {
         let rex = if reg < 8 { 0x48 } else { 0x4c };
         let field = (reg & 7) << 3;
         let offset = -8 * (slot as i32 + 1);
@@ -70,6 +95,10 @@ impl Code {
             self.load(0, s);
         } else {
             self.emit(&[0x31, 0xc0]);
+        }
+        for i in 0..self.saved.len() {
+            let (slot, reg) = self.saved[i];
+            self.frame(reg, slot, 0x8b);
         }
         self.emit(&[0xc9, 0xc3]); // leave, ret
     }
@@ -196,6 +225,7 @@ impl Code {
         let mut code = Self::default();
         code.emit(&[0x55, 0x48, 0x89, 0xe5, 0x48, 0x81, 0xec]); // rbp frame
         code.word((f.slots.div_ceil(2) * 16) as i32);
+        code.allocate(f);
         for (slot, reg) in ARGS.into_iter().take(f.params).enumerate() {
             code.mem(reg, slot, 0x89);
         }
@@ -235,7 +265,7 @@ impl Code {
         Some(Self {
             b: body.to_vec(),
             refs,
-            in_rax: None,
+            ..Self::default()
         })
     }
     fn append(&mut self, part: Self) {
@@ -308,7 +338,7 @@ pub(super) fn encode(unit: &Unit, backend: Backend, cache: &mut dyn CodeCache) -
             layout.push((0, 0));
             continue;
         }
-        let key = cache.enabled().then(|| format!("sysv1:{f:?}"));
+        let key = cache.enabled().then(|| format!("sysv2:{f:?}"));
         let part = key
             .as_ref()
             .and_then(|k| cache.read(k.as_bytes()))

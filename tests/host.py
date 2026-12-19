@@ -1,0 +1,183 @@
+"""Exercise native executables with Rust unavailable, including Vértice saves."""
+import json
+import os
+from pathlib import Path
+import platform
+import re
+import subprocess
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+EXT = ".exe" if os.name == "nt" else ""
+CLI = ROOT / "target" / "release" / ("krygo" + EXT)
+EXAMPLES = ROOT / "examples"
+CUP = EXAMPLES / "vertice"
+
+HEAP = r'''
+import std::text
+
+struct Pair<A,B> { left:A, right:B }
+
+fn pick(xs:List<String>, i:Int)->Option<String> {
+    let x=xs[i]?
+    return Some(x+"!")
+}
+fn step(i:Int)->String uses Console {
+    print(i)
+    return str(i)
+}
+fn main() uses Console {
+    let order=Pair(right:step(1),left:step(2))
+    assert_eq(order.left,"2")
+    assert_eq(order.right,"1")
+    assert_eq(len("Σ🚗á"),3)
+    assert_eq(split("a🚗",""),["","a","🚗",""])
+    assert_eq(trim("　olá "),"olá")
+    assert_eq(text::replace("ç","","."),".ç.")
+    let f=1.5 * -2.0
+    assert_eq(f % 2.0,-1.0)
+    assert_eq(str(0.125),"0.125")
+    assert_eq(str(100000.0),"100000")
+    var xs=["old","forever"]
+    let saved=xs
+    var m:Map<String, List<String>>={"z":saved,"b":xs}
+    let snapshot=m
+    for i in 0..25000 {
+        xs=set(xs,0,"{i}").unwrap_or(saved)
+        m=put(m,"a",xs)
+        let copy=Pair(left:m,right:xs)
+        assert_eq(copy.left["a"],Some(copy.right))
+        assert_eq(pick(copy.right,2),None)
+    }
+    assert_eq(pick(xs,0),Some("24999!"))
+    assert_eq(keys(m),["a","b","z"])
+    assert_eq(remove(m,"a"),snapshot)
+    assert_eq(saved,["old","forever"])
+    assert_eq(snapshot["z"],Some(saved))
+    print("done")
+}
+'''
+
+FILES = r'''
+import std::fs
+fn main() uses FileRead, FileWrite {
+    assert(!fs::read("../outside").is_ok())
+    assert(!fs::exists("/absolute").is_ok())
+    assert(!fs::write("a/../escape","x").is_ok())
+    assert(!fs::create("a\\b","x").is_ok())
+    assert(!fs::read("bad.txt").is_ok())
+    assert(!fs::read("big.txt").is_ok())
+    assert(!fs::read("link").is_ok())
+    assert(!fs::write("link","x").is_ok())
+    assert_eq(fs::create("a/é.txt","olá"),Ok(4))
+    assert(!fs::create("a/é.txt","overwrite").is_ok())
+    assert_eq(fs::read("a/é.txt"),Ok("olá"))
+}
+'''
+
+
+def exercise(root):
+    env = dict(os.environ, RUSTC=str(root / "missing-rustc"), KRYGO_MEMORY_STATS="1")
+
+    def run(*cmd, stdin="", fail=False):
+        proc = subprocess.run(cmd, input=stdin.encode(), capture_output=True, env=env,
+                              cwd=root, timeout=120)
+        out = proc.stdout.decode().replace("\r\n", "\n")
+        errors = proc.stderr.decode(errors="replace")
+        assert (proc.returncode != 0) == fail, (cmd, proc.returncode, out, errors)
+        return out, errors
+
+    def build(src, name, target="native", extra=()):
+        path = root / (name + EXT)
+        _, stats = run(CLI, "build", src, "--target", target, "-o", path, *extra)
+        data = path.read_bytes()
+        system = platform.system()
+        if system == "Windows":
+            assert data[:2] == b"MZ"
+            offset = int.from_bytes(data[60:64], "little")
+            assert data[offset:offset+4] == b"PE\0\0"
+        elif system == "Darwin":
+            assert data[:4] == b"\xcf\xfa\xed\xfe"
+        elif system == "Linux":
+            assert data[:4] == b"\x7fELF"
+        return path, stats
+
+    for name, expected in [("data.kg", 4), ("collections.kg", 3), ("vertice", 10)]:
+        out, stats = run(CLI, "test", EXAMPLES / name, "--target", "native")
+        assert out.endswith(f"{expected} passed\n") and "live=0 " in stats, (out, stats)
+
+    (root / "heap.kg").write_text(HEAP, encoding="utf-8")
+    cache = ["--incremental", "cache"]
+    app, stats = build("heap.kg", "first", "host", cache)
+    assert "0 reused, 1 compiled" in stats, stats
+    again, stats = build("heap.kg", "again", "host", cache)
+    assert "1 reused, 0 compiled" in stats and app.read_bytes() == again.read_bytes()
+    out, stats = run(again)
+    assert out == "1\n2\ndone\n", out
+    live, peak, cycles = map(int, re.search(r"live=(\d+) peak=(\d+) collections=(\d+)", stats).groups())
+    assert live == 0 and peak < 1024 * 1024 and cycles > 10, stats
+    print(f"{platform.system()} {platform.machine()} verified. {stats.strip()}")
+
+    (root / "heap.kg").write_text("fn main() uses Console { print(42) }")
+    changed, stats = build("heap.kg", "changed", "host", cache)
+    assert "0 reused, 1 compiled" in stats and run(changed)[0] == "42\n"
+    run(CLI, "build", "heap.kg", "--target", "host", "-o", app, fail=True)
+    assert app.read_bytes() == again.read_bytes()
+    for expr in ["9223372036854775807+1", "-9223372036854775808 % -1", "3/0"]:
+        (root / "trap.kg").write_text(f"fn main() {{ let x = {expr} }}")
+        _, errors = run(CLI, "run", "trap.kg", "--target", "host", fail=True)
+        assert "integer overflow or division by zero" in errors, errors
+    for args in [["--record", "x.ktr"], ["--allow-net", "http://localhost"]]:
+        run(CLI, "run", "heap.kg", "--target", "native", *args, fail=True)
+    _, errors = run(CLI, "build", EXAMPLES / "tasks.kg", "--target", "native", fail=True)
+    assert "E101" in errors, errors
+
+    data = root / "meus perfis"
+    data.mkdir()
+    grants = ["--allow-read", data, "--allow-write", data]
+    (root / "files.kg").write_text(FILES, encoding="utf-8")
+    (root / "outside").write_text("original")
+    (data / "bad.txt").write_bytes(b"\xff")
+    (data / "big.txt").write_bytes(b"a" * 1048577)
+    (data / "a").mkdir()
+    if os.name != "nt":
+        (data / "link").symlink_to(root / "outside")
+    else:
+        (data / "link").mkdir()
+    run(CLI, "run", "files.kg", "--target", "native", *grants)
+    assert (root / "outside").read_text() == "original"
+    assert (data / "a/é.txt").read_bytes() == "olá".encode()
+    assert not (data / "escape").exists()
+
+    play, _ = build(CUP, "vertice")
+    recover, _ = build(CUP / "recover.kg", "recover")
+    assert "FileRead denied" in run(play)[0]
+    season = (CUP / "season.txt").read_text(encoding="utf-8").splitlines()
+    legacy = "BEGIN VERTICE 1\n" + "\n".join(season[:2]) + "\nEND VERTICE 1\n"
+    (data / "profile.v1").write_bytes(legacy.encode())
+    profile = data / "profile.json"
+    assert "FileWrite denied" in run(play, "--allow-read", data, stdin="save\nend\n")[0]
+    assert not profile.exists()
+    out, _ = run(play, *grants, stdin="save\nend\n")
+    assert "Saldo final | 5000 créditos" in out
+    old = profile.read_bytes()
+    out, _ = run(play, *grants, stdin="\n".join(season[1:]) + "\n")
+    assert out.count("Prêmio |") == 2 and "1º | me | Você | 68 pts" in out, out
+    assert "Campeão | Você" in out and "Saldo final | 13350 créditos" in out
+    assert json.loads(profile.read_bytes()) == {
+        "format": "vertice", "version": 2, "credits": 13350, "journal": season[:4]
+    }
+    assert (data / "profile.backup.json").read_bytes() == old
+    assert "0 bytes gravados" in run(play, *grants, stdin="save\nend\n")[0]
+    profile.write_bytes(b"corrupt")
+    assert "Perfil não carregado" in run(play, *grants)[0]
+    assert "Perfil recuperado" in run(recover, *grants)[0]
+    assert (data / "profile.before-restore.json").read_bytes() == b"corrupt"
+    assert profile.read_bytes() == old and (data / "profile.v1").read_bytes() == legacy.encode()
+    assert "Falha ao recuperar" in run(recover, *grants)[0]
+    print("Vértice verified: migration, grants, payouts, persistence, backup and recovery")
+
+
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory() as temp:
+        exercise(Path(temp))

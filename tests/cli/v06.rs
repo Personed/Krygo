@@ -2,7 +2,7 @@ use super::*;
 
 #[test]
 fn incremental_reuses_functions_relinks_and_recovers_from_damage() {
-    for target in ["native", "object", "wasm"] {
+    for target in ["elf", "object", "wasm"] {
         let p = Project::new("import scores fn main() uses Console {print(scores::total(8))}");
         p.write("scores.kg", "pub fn total(n:Int)->Int{return n+1}");
         let build = |dest: &str, hits: usize, misses: usize| {
@@ -71,7 +71,7 @@ fn direct_compilation_needs_no_toolchain_and_protects_existing_paths() {
     let p = Project::new(include_str!("../../examples/hello.kg"));
     for (target, name) in [
         ("wasm", "main.wasm"),
-        ("native", "main.elf"),
+        ("elf", "main.elf"),
         ("object", "main.o"),
     ] {
         success(

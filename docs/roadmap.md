@@ -2,6 +2,12 @@
 
 Krygo's goal is to keep effects visible as programs grow. For a proposed feature, consider how it reads, how failures are diagnosed and what a recording must contain to replay it. Future milestones are proposals without release dates.
 
+## Implemented in 0.7.0
+
+- [Local executables](backends.md#native-applications) use GCC or Clang for Windows, macOS and Linux. The direct x86-64 and Wasm encoders remain available.
+- The Krygo heap supports UTF-8, collections and structured values. The [Vértice championship](../examples/vertice/README.md) runs with console input, JSON and directory grants without a Rust toolchain.
+- Checked scalar optimization and x86-64 register allocation run before encoding. The benchmark runner also measures the host path.
+
 ## Implemented in 0.6.0
 
 - [Direct targets](backends.md) emit Linux x86-64 executables, ELF objects and WebAssembly for scalar programs.
@@ -43,7 +49,7 @@ The previous alpha introduced native executables, typed bindings, effect declara
 
 - Explore a hosted package registry and reconciliation of compatible version requirements.
 - Explore incremental checking, indexed workspaces and reproducible compiler builds.
-- Extend direct targets to more types, platforms and replayable operations.
+- Reduce collection copying and host call overhead. Explore direct PE and Mach-O encoders, then extend replay coverage.
 - Add benchmark workloads for collections and services as backend coverage grows.
 
 ## Research
