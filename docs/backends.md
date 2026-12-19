@@ -34,7 +34,11 @@ Float operations use binary64, including IEEE comparisons. Formatting uses the C
 
 ### Memory and evaluation
 
-Every expression is evaluated once, in source order. The emitter generates explicit branches for short-circuit evaluation and early returns for `?`. Type parameters use the same runtime value representation after static checking. Values share immutable storage. Collection updates copy the affected container and preserve earlier snapshots.
+Every expression is evaluated once, in source order. The emitter generates explicit branches for short-circuit evaluation and early returns for `?`. Type parameters use the same runtime value representation after static checking. Lists, arrays and maps have value semantics. A saved snapshot keeps its contents after the original binding changes.
+
+For `xs = push(xs, value)`, `xs = set(xs, i, value).unwrap_or(xs)`, `m = put(m, k, v)` and `m = remove(m, k)` the C11 backend can reuse an exclusively held buffer. The first update copies shared storage. Later appends reserve extra capacity geometrically. Each key or value is evaluated before writing. A copy, function argument or loop over the collection protects the previous version by marking its buffer shared. Length, membership and lookup operations can inspect the receiver without publishing it.
+
+Ordered maps retain binary search and sorted iteration. Inserting and removing keys can still shift subsequent entries. The collector traces the occupied slots and counts the whole allocation, including spare capacity, towards its heap threshold.
 
 Krygo's [host runtime](../src/backend/host/values.h) traces live frame slots with an iterative mark-and-sweep collector. It clears expired temporaries, checks the allocation threshold at statement and loop boundaries and reclaims unreachable blocks. Scalar-only functions use named C locals so the C compiler can keep them in registers. Functions with managed values use contiguous slots for the collector. The collector starts at 64 KiB and adjusts the next threshold to twice the retained heap plus 64 KiB. Set `KRYGO_MEMORY_STATS=1` for live bytes after final collection, peak allocated object bytes and collection count. These measurements exclude stack frames, static literals, transient I/O buffers and system library allocations.
 

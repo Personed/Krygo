@@ -29,7 +29,7 @@ struct Object {
     Object *next, *gray;
     size_t bytes, len;
     const char *tag;
-    bool marked;
+    bool marked, exclusive;
     V data[];
 };
 typedef struct Frame {
@@ -264,6 +264,59 @@ static V k_set(V v, V key, V x) {
     V copy=pack(KG_SEQ,"",count(v),v.obj->data);
     copy.obj->data[key.i]=x;
     return some(copy);
+}
+/* Only self-assignment helpers create exclusive buffers. Publishing a
+ * collection as a value permanently retires that buffer from in-place use.
+ * Spare slots are outside len, so the collector never marks them. */
+static V share_collection(V v) {
+    v.obj->exclusive=false;
+    return v;
+}
+static V editable(V v, size_t extra) {
+    size_t n=v.obj->len, need=plus(n,extra);
+    size_t capacity=(v.obj->bytes-sizeof(Object))/sizeof(V);
+    if (v.obj->exclusive && capacity>=need) return v;
+    /* Never realloc a linked object. The previous version remains valid
+     * for any snapshot and will be reclaimed by the usual sweep. */
+    size_t room=extra ? plus(n,plus(n/2,4)) : n;
+    V copy=aggregate(v.kind,room);
+    if (n) memcpy(copy.obj->data,v.obj->data,n*sizeof(V));
+    copy.obj->len=n;
+    copy.obj->exclusive=true;
+    return copy;
+}
+static V assign_push(V v,V x) {
+    v=editable(v,1);
+    v.obj->data[v.obj->len++]=x;
+    return v;
+}
+static V assign_set(V v,V key,V x) {
+    if (key.i<0 || (uint64_t)key.i>=v.obj->len) return v;
+    v=editable(v,0);
+    v.obj->data[(size_t)key.i]=x;
+    return v;
+}
+static V assign_put(V v,V key,V x) {
+    size_t n=v.obj->len, at=lower_bound(v,key);
+    bool found=at<n && equal(child(v,at),key);
+    v=editable(v,found ? 0 : 2);
+    V *data=v.obj->data;
+    if (!found) {
+        if (at<n) memmove(data+at+2,data+at,(n-at)*sizeof(V));
+        data[at]=key;
+        v.obj->len=n+2;
+    }
+    data[at+1]=x;
+    return v;
+}
+static V assign_remove(V v,V key) {
+    size_t n=v.obj->len, at=lower_bound(v,key);
+    if (at==n || !equal(child(v,at),key)) return v;
+    v=editable(v,0);
+    V *data=v.obj->data;
+    if (at+2<n) memmove(data+at,data+at+2,(n-at-2)*sizeof(V));
+    v.obj->len=n-2;
+    return v;
 }
 static V k_push(V v, V x) {
     V copy=aggregate(KG_SEQ,plus(count(v),1));

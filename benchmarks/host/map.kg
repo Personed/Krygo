@@ -1,0 +1,34 @@
+// Update a sorted score table and keep the standings before withdrawals.
+fn standings(n: Int) -> Map<Int, Int> {
+    var scores: Map<Int, Int> = {}
+    for i in 0..n {
+        let id = i * 727 % 1024
+        let award = 1 + i * 13 % 25
+        scores = put(scores, id, scores[id].unwrap_or(0) + award)
+    }
+    return scores
+}
+
+fn main() uses Console {
+    var scores = standings(16384)
+    let original = scores
+    for i in 0..256 {
+        scores = remove(scores, i * 4)
+    }
+    assert_eq(len(scores), 768)
+    var total = 0
+    for score in values(original) {
+        total = total + score
+    }
+    for id in scores {
+        total = total + (id + 1) * scores[id].unwrap_or(0)
+    }
+    print(total)
+}
+
+test "sorted IDs and accumulated points" {
+    let scores = standings(3)
+    assert_eq(keys(scores), [0, 430, 727])
+    assert_eq(values(scores), [1, 2, 14])
+    assert_eq(standings(1025)[0], Some(14))
+}

@@ -14,6 +14,7 @@ cargo run --locked -- test examples/batch.kg
 cargo run --locked -- test examples/vertice/api.kg
 python3 tests/direct.py
 python3 tests/host.py
+target/release/krygo test tests/host_collections.kg --target rust
 python3 tests/host_text.py
 python3 tests/git_packages.py
 python3 tests/server.py

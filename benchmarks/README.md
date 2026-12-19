@@ -60,7 +60,15 @@ git worktree add --detach ../krygo-071 v0.7.1
 python3 -X utf8 benchmarks/compare_host.py --baseline ../krygo-071 --build-samples 12 --samples 60
 ```
 
-The runner builds both Krygo compilers in release mode. Each one compiles the same five programs with `--target host`. In addition to the four cases above, `utf8` creates 100,000 labels using trimming, a four-byte delimiter, Unicode case conversion, a join and replacement. The program must print `1275000`. Embedded tests check the individual labels.
+The runner builds both Krygo compilers in release mode. Each compiler builds the same seven programs with `--target host`. The four cases above are joined by three additional workloads. The [reference tests](test_compare_host.py) independently calculate the collection checksums.
+
+| Workload | Operations | Required stdout |
+| --- | --- | ---: |
+| [utf8](host/utf8.kg) | Transform 100,000 labels with trimming, splitting on a four-byte separator, case conversion, joining and replacement | `1275000` |
+| [list](host/list.kg) | Append 4,096 lap times, keep the original session, update each time and sum both versions | `737130486` |
+| [map](host/map.kg) | Apply 16,384 awards to 1,024 drivers, preserve the standings, remove 256 entries and sum the original points and ID-weighted remaining scores | `81995244` |
+
+The new cases include allocation, garbage collection and process startup. Lists grow incrementally. Driver IDs repeat, so most map writes replace an existing score. Random insertion into a large ordered map can still require moving a suffix of the table.
 
 The runner discards the first build and the first execution of each program. Both sample counts must be even so that each version goes first equally often. Every build creates a fresh executable without Krygo's incremental cache. Build times include compiler startup, C compilation and linking. The runner measures the resulting executable in bytes. The separate `compiler_bytes` field records the sizes of the two Krygo CLIs.
 

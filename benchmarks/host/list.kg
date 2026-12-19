@@ -1,0 +1,30 @@
+// Record each lap, keep the unadjusted session and apply time penalties.
+fn record(n: Int) -> List<Int> {
+    var laps: List<Int> = []
+    for i in 0..n {
+        laps = push(laps, 60000 + i * 7919 % 60001)
+    }
+    return laps
+}
+
+fn main() uses Console {
+    var laps = record(4096)
+    let original = laps
+    for i in 0..len(laps) {
+        let adjusted = laps[i].unwrap_or(0) + 5 * (i % 13)
+        laps = set(laps, i, adjusted).unwrap_or(laps)
+    }
+    var total = 0
+    for i in 0..len(laps) {
+        total = total + original[i].unwrap_or(0) + laps[i].unwrap_or(0)
+    }
+    print(total)
+}
+
+test "lap order and independent snapshots" {
+    var times = record(3)
+    let saved = times
+    times = set(times, 1, 70000).unwrap_or(times)
+    assert_eq(times, [60000, 70000, 75838])
+    assert_eq(saved, [60000, 67919, 75838])
+}

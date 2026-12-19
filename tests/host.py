@@ -211,6 +211,16 @@ def exercise(root):
         out, stats = run(CLI, "test", EXAMPLES / name, "--target", "native")
         assert out.endswith(f"{expected} passed\n") and "live=0 " in stats, (out, stats)
 
+    out, stats = run(CLI, "test", ROOT / "tests/host_collections.kg", "--target", "host")
+    assert out.endswith("5 passed\n") and "live=0 " in stats, (out, stats)
+    for case, expected in [("list", "737130486"), ("map", "81995244")]:
+        source = ROOT / "benchmarks/host" / f"{case}.kg"
+        out, stats = run(CLI, "run", source, "--target", "host")
+        assert out.strip() == expected and "live=0 " in stats, (out, stats)
+        # Copying on every update used to trigger thousands of collections.
+        # Leave headroom for object layout differences. Never gate on timing.
+        assert int(re.search(r"collections=(\d+)", stats)[1]) < 50, stats
+
     mixed = ROOT / "benchmarks/host/utf8.kg"
     out, _ = run(CLI, "test", mixed, "--target", "host")
     assert out.endswith("1 passed\n"), out

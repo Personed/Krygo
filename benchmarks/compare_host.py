@@ -14,7 +14,8 @@ from time import perf_counter_ns
 from run import CASES, HERE, ROOT, check, environment, lap_data, measure
 
 HOST = HERE / "host"
-WORKLOADS = {**CASES, "utf8": "1275000"}
+HOST_CASES = {"utf8": "1275000", "list": "737130486", "map": "81995244"}
+WORKLOADS = {**CASES, **HOST_CASES}
 EXT = ".exe" if os.name == "nt" else ""
 CC = os.environ.get("CC", "gcc" if EXT else "cc")
 LINUX_STATS = platform.system() == "Linux" and platform.machine() == "x86_64"
@@ -60,7 +61,7 @@ def timed_run(work, binary, case, label, answer, stdin):
 
 
 def compare(work, compilers, case, answer, samples, build_samples):
-    src = HOST / "utf8.kg" if case == "utf8" else HERE / case / "main.kg"
+    src = HOST / f"{case}.kg" if case in HOST_CASES else HERE / case / "main.kg"
     stdin = work / "input"
     stdin.write_bytes(lap_data() if case == "laps" else b"")
     builds, rows = {}, {}

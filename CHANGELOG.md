@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Reuse unshared list, array and ordered map storage for C11 self-assignments while preserving snapshots and iteration order. The [paired runner](benchmarks/README.md#compare-two-c11-builds) now measures lap lists and score tables.
+
 - Reduce C11 build time and executable size with typed scalar calls, fewer temporary roots and compact Unicode tables. Optimized builds still use `-O2`.
 - Print integers and booleans without managed allocations. Specialize indexed lookups, string equality, nonempty literal delimiters and equal-width replacements.
 - [Compare against 0.7.1](benchmarks/results/c11-builds/README.md) on Linux, Windows and macOS. Test both case conversions on every isolated non-ASCII Unicode scalar.

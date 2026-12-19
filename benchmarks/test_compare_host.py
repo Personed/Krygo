@@ -8,6 +8,17 @@ import compare_host as host
 
 
 class HostComparison(unittest.TestCase):
+    def test_collection_checksums(self):
+        laps = [60000 + (i * 7919) % 60001 for i in range(4096)]
+        total = 2 * sum(laps) + 5 * sum(i % 13 for i in range(len(laps)))
+        self.assertEqual(str(total), host.WORKLOADS["list"])
+
+        scores = [0] * 1024
+        for i in range(16384):
+            scores[i * 727 % len(scores)] += 1 + i * 13 % 25
+        active = sum((i + 1) * score for i, score in enumerate(scores) if i % 4)
+        self.assertEqual(str(sum(scores) + active), host.WORKLOADS["map"])
+
     @patch.object(host, "LINUX_STATS", False)
     def test_portable_run_requires_the_expected_answer(self):
         args = (Path("."), Path("app"), "race", "before", "42", Path(__file__))

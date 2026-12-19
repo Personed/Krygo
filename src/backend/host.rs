@@ -327,8 +327,10 @@ impl<'a, 'b> Emitter<'a, 'b> {
                 }
                 Stmt::Set(n, e) => {
                     let d = self.var(n);
-                    let v = self.expr(e)?;
-                    writeln!(self.out, "SLOT({d})=SLOT({v});").unwrap();
+                    if !self.update(n, d, e)? {
+                        let v = self.expr(e)?;
+                        writeln!(self.out, "SLOT({d})=SLOT({v});").unwrap();
+                    }
                 }
                 Stmt::Return(e) => {
                     let v = self.expr(e)?;
@@ -396,10 +398,44 @@ impl<'a, 'b> Emitter<'a, 'b> {
         self.release(start);
         Ok(())
     }
+    // The checked language has no caller-visible mutation inside value
+    // operands. Evaluate keys and items first, then check exclusivity. An
+    // operand may itself have handed the old value to another function.
+    fn update(&mut self, name: &str, dest: usize, e: &'a Expr) -> Result<bool> {
+        let (helper, args) = match &e.kind {
+            Kind::Op(Op::Push, a) => ("assign_push", a),
+            Kind::Op(Op::Put, a) => ("assign_put", a),
+            Kind::Op(Op::Remove, a) => ("assign_remove", a),
+            Kind::Op(Op::UnwrapOr, a) if matches!(&a[1].kind,Kind::Var(n) if n==name) => {
+                let Kind::Op(Op::Set, items) = &a[0].kind else {
+                    return Ok(false);
+                };
+                ("assign_set", items)
+            }
+            _ => return Ok(false),
+        };
+        if !matches!(&args[0].kind,Kind::Var(n) if n==name) {
+            return Ok(false);
+        }
+        let tail = slots(&self.args(&args[1..])?);
+        writeln!(self.out, "SLOT({dest})={helper}(SLOT({dest}),{tail});").unwrap();
+        Ok(true)
+    }
+
+    // A lookup, length or membership check cannot publish its receiver.
+    // Only the receiver is borrowed. Keys and fallback values still escape.
+    fn inspecting(&mut self, args: &'a [Expr]) -> Result<Vec<usize>> {
+        let mut values = vec![self.load(&args[0], true)?];
+        values.extend(self.args(&args[1..])?);
+        Ok(values)
+    }
     fn args(&mut self, args: &'a [Expr]) -> Result<Vec<usize>> {
         args.iter().map(|e| self.expr(e)).collect()
     }
     fn expr(&mut self, e: &'a Expr) -> Result<usize> {
+        self.load(e, false)
+    }
+    fn load(&mut self, e: &'a Expr, inspect: bool) -> Result<usize> {
         if let Kind::Op(Op::Standard(s), _) = &e.kind {
             self.features.upper |= *s == "text_upper";
             self.features.lower |= *s == "text_lower";
@@ -412,6 +448,13 @@ impl<'a, 'b> Emitter<'a, 'b> {
             Kind::Float(x) => format!("floating({x:?})"),
             Kind::Bool(b) => format!("k_bool({b})"),
             Kind::Text(t) => self.features.literal(t),
+            // Copies include call arguments, snapshots for iteration,
+            // returns, record fields and elements of other collections.
+            Kind::Var(n)
+                if !inspect && matches!(e.ty, Ty::List(_) | Ty::Map(..) | Ty::Array(..)) =>
+            {
+                format!("share_collection(SLOT({}))", self.var(n))
+            }
             Kind::Var(n) => format!("SLOT({})", self.var(n)),
             Kind::Field(base, n) => {
                 format!(
@@ -438,7 +481,7 @@ impl<'a, 'b> Emitter<'a, 'b> {
                     Kind::Op(Op::ParseInt, xs) => ("k_parse_int_or", xs.as_slice()),
                     _ => ("k_unwrap", &args[..1]),
                 };
-                let mut values = self.args(inputs)?;
+                let mut values = self.inspecting(inputs)?;
                 values.push(self.expr(&args[1])?);
                 format!("{f}({})", slots(&values))
             }
@@ -514,7 +557,13 @@ impl<'a, 'b> Emitter<'a, 'b> {
                             .error("E101", "this runtime operation requires --target rust"))
                     }
                 };
-                format!("k_{f}({})", slots(&self.args(args)?))
+                let operands =
+                    if matches!(op, Op::Len | Op::Get | Op::Contains | Op::Keys | Op::Values) {
+                        self.inspecting(args)?
+                    } else {
+                        self.args(args)?
+                    };
+                format!("k_{f}({})", slots(&operands))
             }
             Kind::Record(fields) => {
                 let mut values = vec![0; fields.len()];
