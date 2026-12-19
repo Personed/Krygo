@@ -74,7 +74,7 @@ See the [standard library](stdlib.md) for effect declarations and the [Vértice 
 
 ## Package registry
 
-A registry is a Git repository with a UTF-8 [`krygo-index`](../krygo-index) file at its root. The default is the current HEAD of `https://github.com/Personed/Krygo.git`. Before the index reaches the default branch, append `--rev feat/krygo-0.9` to both registry commands below.
+A registry is a Git repository with a UTF-8 [`krygo-index`](../krygo-index) file at its root. The default is the current HEAD of `https://github.com/Personed/Krygo.git`. To use the catalog shipped with this release, append `--rev v0.9.0` to both registry commands below.
 
 ```sh
 krygo search championship

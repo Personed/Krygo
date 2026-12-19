@@ -6,7 +6,7 @@ Baixe a [versão estável mais recente](https://github.com/Personed/Krygo/releas
 
 ## Pacotes e ferramentas da 0.9.0
 
-O [catálogo Git](projects.md#package-registry) permite buscar bibliotecas pelo nome ou pela descrição. Em um projeto novo, experimente os comandos abaixo. Antes do merge na `main`, acrescente `--rev feat/krygo-0.9` a `search` e `add`.
+O [catálogo Git](projects.md#package-registry) permite buscar bibliotecas pelo nome ou pela descrição. Em um projeto novo, experimente os comandos abaixo. Para consultar o catálogo da versão 0.9.0, acrescente `--rev v0.9.0` a `search` e `add`.
 
 ```sh
 krygo search championship
