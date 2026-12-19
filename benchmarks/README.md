@@ -88,6 +88,12 @@ Linux x86-64 allocation measurements use a separate build with [GNU linker wrapp
 
 The Linux diagnostics also request `KRYGO_GC_STATS=1`. The `reserved_peak` value is the maximum simultaneous size of active and cached objects, including their headers. The runner checks that cached blocks have been released at exit and that the reserved peak stays within 128 KiB of the active peak. The block reuse table uses the active peak for a baseline without a cache. Allocator calls, reused blocks and collection cycles answer different questions. A block can be reused many times across successive collections.
 
+## Package and editor benchmarks
+
+The paired runner also writes `tools/summary.md` and `tools/samples.json`. Use `--skip-tools` for backend-only comparisons. The [fixture](compare_tools.py) creates 24 local packages and 49 reachable modules with 2,329 declarations. Both compilers run `info` and `check --json`. The two additional check rows compare a full baseline check with candidate `--incremental` on an unchanged project and after alternating a single transitive edit. An invalid edit must fail before timing begins. The first run of each command is discarded. Paired runs alternate order. Timings include process launch and output capture.
+
+The candidate also runs `tree --json` and `symbols --json`. These commands have no 0.8.0 equivalent. The runner validates outputs, cache hits and invalidations and records a reproducible digest of the generated fixture. Network latency and editor UI work are outside the measurement.
+
 ## Share a run
 
 Include the source commit, both generated files, CPU and operating system, whether the host was virtualized, and any non-default flags or resource limits. Check the metadata for local details before posting. Use a [GitHub issue](https://github.com/Personed/Krygo/issues) for results or a pull request for a reproducible change. To propose a faster implementation, preserve the input, algorithm and expected output, then show both versions on the same host.

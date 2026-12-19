@@ -27,6 +27,9 @@ fn private(at: Pos, name: &str) -> crate::Diagnostic {
     )
 }
 impl Access {
+    pub fn is_public(&self, at: Pos, name: &str) -> bool {
+        self.scopes[at.file].public.contains(name)
+    }
     pub fn module(&self, at: Pos, alias: &str) -> Option<usize> {
         self.scopes[at.file].modules.get(alias).copied()
     }

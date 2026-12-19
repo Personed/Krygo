@@ -26,6 +26,12 @@ test "names keep their accents" {
 
 This is [a complete program](examples/session.kg). The greeting has no external effects. The compiler checks that every caller of an effectful function declares the effects it uses, including indirect calls.
 
+## Krygo 0.9.0 · Packages and development tools
+
+Find the [scoring library](docs/projects.md#package-registry) with `krygo search championship` and install it with `krygo add scoring`. Compatible version ranges share one pin. Inspect the offline graph with `krygo tree --json`. Commit the manifest and lock together.
+
+Run `krygo check --incremental target/checks` to reuse a successful check of an unchanged project. `krygo symbols --json` lists declarations across reachable modules. [VS Code](editors/vscode/README.md) adds workspace symbol search, dependency inspection and optional incremental diagnostics. [Read how changes invalidate the cache](docs/tooling.md#incremental-checks).
+
 ## Native performance after 0.8.0
 
 Compared with the merge of [#6](https://github.com/Personed/Krygo/pull/6), native process time fell **23.1% on Windows x86-64**, **29.1% on macOS ARM64** and **30.9% on Linux x86-64**. These are geometric means of the ratios of four program medians on GitHub Actions. Both versions generated direct machine code. [See the results, C11 comparison and raw samples](benchmarks/results/native-runtime/README.md).
@@ -170,7 +176,7 @@ Try [the collection example](examples/collections.kg) for records, ordered maps,
 
 Download the [latest published release](https://github.com/Personed/Krygo/releases/latest) for **Linux x86-64**, **Windows x86-64** or **macOS ARM64**. Check the ZIP against the release's `SHA256SUMS`, extract it and follow `INSTALL.txt`. Each ZIP also includes a checksum for its executable. Install the [VS Code extension](editors/vscode/README.md) from the accompanying VSIX.
 
-To build the compiler from source, install Rust 1.80 or later, Cargo and a native linker. Cargo fetches the locked `sha2` dependency for the Mach-O ad hoc signature. For a pre-release feature, build the matching checkout. [TLS builds](docs/server.md#https) additionally use Cargo, Rust 1.85+, a C toolchain and pinned rustls dependencies. The HTTP client uses system `curl`. Remote packages require Git. From the repository root, run
+To build the compiler from source, install Rust 1.80 or later, Cargo and a native linker. Cargo fetches the locked `sha2` dependency for Mach-O signing and check fingerprints. For a pre-release feature, build the matching checkout. [TLS builds](docs/server.md#https) additionally use Cargo, Rust 1.85+, a C toolchain and pinned rustls dependencies. The HTTP client uses system `curl`. Remote packages require Git. From the repository root, run
 
 ```sh
 cargo fetch --locked
@@ -221,11 +227,14 @@ Run the resulting program with `./main` on Linux or macOS, or `.\main.exe` on Wi
 | --- | --- |
 | `krygo new [--lib] DIR` | Creates a package and a test |
 | `krygo init [DIR]`, `krygo info [DIR]` | Initializes or inspects a project |
+| `krygo search [TERM]`, `krygo add NAME [--version RANGE]` | Finds and installs a catalog entry |
+| `krygo tree [DIR] [--json]` | Lists the offline graph with Git pins |
+| `krygo symbols [PATH] [--json] [--stdin]` | Indexes project declarations |
 | `krygo add NAME DIR`, `krygo remove NAME` | Manages local libraries in `krygo.toml` |
 | `krygo add NAME --git URL [--rev REF] [--subdir DIR]` | Pins a remote library |
 | `krygo fetch [--locked]`, `krygo update [NAME]` | Restores or updates remote packages |
 | `krygo fmt [--check] [FILE]` | Formats a module or directory, or checks for differences |
-| `krygo check [FILE]` | Checks the root and its imported modules without invoking the backend |
+| `krygo check [PATH] [--incremental DIR]` | Checks the root and its imported modules without invoking the backend |
 | `krygo definition FILE LINE COLUMN [--stdin]` | Returns a declaration location as JSON |
 | `krygo run [FILE] [OPTIONS]` | Runs with optional recording and [explicit grants](docs/stdlib.md) |
 | `krygo replay FILE LOG` | Replays inputs and checks outputs in order |

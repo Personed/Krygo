@@ -188,6 +188,14 @@ impl Project {
             manifest,
         })
     }
+    pub fn tree(&self, json: bool) -> Result<()> {
+        let m = self
+            .manifest
+            .as_ref()
+            .ok_or("no krygo.toml, run krygo init")?;
+        self.libraries.tree(m, json);
+        Ok(())
+    }
     pub fn info(&self) -> Result<()> {
         let m = self
             .manifest

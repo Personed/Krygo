@@ -4,6 +4,8 @@ const vscode = require('vscode');
 const path = require('node:path');
 const { completions, utf16, scalarColumn, invoke } = require('./core');
 
+const { registerWorkspace } = require('./workspace');
+
 const language = { language: 'krygo', scheme: 'file' };
 const cfg = doc => vscode.workspace.getConfiguration('krygo', doc.uri);
 const binary = doc => cfg(doc).get('compilerPath', 'krygo');
@@ -16,6 +18,16 @@ function activate(context) {
     const results = new Map();
     const subscriptions = context.subscriptions;
     subscriptions.push(diagnostics, output);
+    registerWorkspace(context, output, binary, isKrygo);
+    subscriptions.push(vscode.commands.registerCommand('krygo.dependencies', async () => {
+        const doc = vscode.window.activeTextEditor?.document;
+        if (!vscode.workspace.isTrusted || !isKrygo(doc)) return;
+        try {
+            const tree = await invoke(binary(doc), ['tree'], path.dirname(doc.fileName));
+            output.appendLine(tree.trimEnd());
+            output.show(true);
+        } catch (error) { vscode.window.showErrorMessage(error.message); }
+    }));
 
     function refresh() {
         diagnostics.clear();
@@ -38,8 +50,11 @@ function activate(context) {
         const cwd = path.dirname(doc.fileName);
         const current = doc.getText();
         try {
-            const report = await invoke(binary(doc), ['check', '--json', '--stdin', doc.fileName],
-                cwd, current, signal);
+            const args = ['check', '--json', '--stdin', doc.fileName];
+            if (cfg(doc).get('incrementalChecks', false) && context.storageUri?.scheme === 'file') {
+                args.push('--incremental', path.join(context.storageUri.fsPath, 'checks'));
+            }
+            const report = await invoke(binary(doc), args, cwd, current, signal);
             if (signal.aborted) return;
             if (report.ok) {
                 results.delete(owner);

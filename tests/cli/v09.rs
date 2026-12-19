@@ -1,0 +1,87 @@
+use super::*;
+
+#[test]
+fn incremental_check_validates_transitive_sources_and_unsaved_buffers() {
+    let p = Project::new("import cup fn main() uses Console{print(total())}");
+    p.write(
+        "cup.kg",
+        "import points pub fn total()->Int{return score()}",
+    );
+    let good = "pub fn score()->Int{return 1234}";
+    p.write("points.kg", good);
+    let check = ["check", "--json", "--incremental", "cache"];
+    let expect = |status: &str| {
+        let result = p.run(&check, "");
+        assert!(
+            String::from_utf8_lossy(&result.stderr).contains(status),
+            "{result:?}"
+        );
+        assert_eq!(success(result).trim(), r#"{"ok":true}"#);
+    };
+    expect("checked");
+    expect("reused");
+    p.write("points.kg", &good.replace("1234", "true"));
+    let err = p.run(&check, "");
+    assert!(!err.status.success());
+    assert!(String::from_utf8_lossy(&err.stdout).contains("points.kg"));
+    assert!(!p.run(&check, "").status.success());
+    fs::remove_file(p.0.join("points.kg")).unwrap();
+    assert!(!p.run(&check, "").status.success());
+    p.write("points.kg", good);
+    expect("reused");
+    let input = ["check", "--json", "--incremental", "cache", "--stdin"];
+    assert!(!p.run(&input, "fn main(){ print(0) }").status.success());
+    let folder = fs::read_dir(p.0.join("cache"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let entry = fs::read_dir(folder)
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    fs::write(entry, "damaged").unwrap();
+    expect("checked");
+    expect("reused");
+}
+
+#[test]
+fn check_re_resolves_packages_and_tree_lists_local_dependencies() {
+    let p = Project::new("import cup fn main() uses Console{print(cup::total())}");
+    p.ok(&["init"]);
+    p.ok(&["new", "--lib", "a"]);
+    p.ok(&["new", "--lib", "b"]);
+    p.write("a/lib.kg", "pub fn total()->Int{return 42}");
+    p.write("b/lib.kg", "fn total()->Int{return 42}");
+    p.ok(&["add", "cup", "a"]);
+    let cmd = ["check", "--incremental", "cache"];
+    p.ok(&cmd);
+    assert!(p
+        .ok(&["tree", "--json"])
+        .contains(r#""name":"cup","source":null,"commit":null"#));
+    p.ok(&["remove", "cup"]);
+    p.ok(&["add", "cup", "b"]);
+    failed(p.run(&cmd, ""), "E082");
+    failed(p.run(&["tree", "--json", "--json"], ""), "krygo");
+}
+
+#[test]
+fn symbols_include_private_and_exported_names_without_compiler_prefixes() {
+    let p = Project::new("import a import b fn main(){ missing() }");
+    p.write("a.kg", r#"pub fn score(){} test "a::b" { assert_eq(1,1) }"#);
+    p.write("b.kg", "fn score(){}");
+    let json = p.ok(&["symbols", "--json"]);
+    assert_eq!(json.matches(r#""name":"score""#).count(), 2);
+    assert!(json.contains(r#""name":"score","public":true"#));
+    assert!(json.contains(r#""name":"score","public":false"#));
+    assert!(json.contains(r#""kind":"test","name":"a::b""#));
+    assert!(!json.contains("__kg_mod_"));
+    let text = success(p.run(
+        &["symbols", "--stdin"],
+        "pub struct Car { laps: Int } enum Team { Red, Blue }",
+    ));
+    assert!(text.contains("pub struct Car") && text.contains("enum Team"));
+}

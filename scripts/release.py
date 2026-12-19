@@ -6,7 +6,7 @@ from pathlib import Path
 import re
 import shutil
 import tomllib
-from zipfile import ZIP_DEFLATED, ZipFile
+from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 ROOT = Path(__file__).resolve().parents[1]
 REPO = "https://github.com/Personed/Krygo"
@@ -23,8 +23,12 @@ def checksum(path):
 
 def archive(path, *files):
     with ZipFile(path, "x", compression=ZIP_DEFLATED) as package:
-        for file in files:
-            package.write(file, file.name)
+        # Normalize ordering, ZIP timestamps and mode bits across staging hosts.
+        for file in sorted(files, key=lambda item: item.name):
+            info = ZipInfo(file.name, (1980, 1, 1, 0, 0, 0))
+            info.create_system = 3
+            info.external_attr = (0o100755 if file.name in {"krygo", "krygo.exe"} else 0o100644) << 16
+            package.writestr(info, file.read_bytes(), compress_type=ZIP_DEFLATED)
 
 
 def package(source, assets, version, commit):

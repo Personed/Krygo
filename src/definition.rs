@@ -170,3 +170,67 @@ fn expression<'a>(e: &'a Expr, scope: &[&'a Name], at: Pos) -> Option<Pos> {
         Kind::Int(_) | Kind::Text(_) | Kind::Float(_) | Kind::Bool(_) => None,
     }
 }
+
+/// A top-level source declaration. Positions follow the loader order, just
+/// like diagnostics. Private declarations are included for workspace search.
+pub struct Symbol {
+    pub name: String,
+    pub kind: &'static str,
+    pub at: Pos,
+    pub public: bool,
+}
+
+/// Index the reachable modules without requiring successful type checking.
+pub fn project_symbols(
+    root: &str,
+    source: &str,
+    packages: &[String],
+    mut load: impl FnMut(&str) -> std::result::Result<String, String>,
+) -> Result<Vec<Symbol>> {
+    let mut paths = vec![String::new()];
+    let (module, access) = project::collect(root, source, packages, &mut |path| {
+        paths.push(format!("{path}::"));
+        load(path)
+    })?;
+    let mut symbols = Vec::new();
+    let mut declaration = |n: Name, kind| {
+        let name = n
+            .text
+            .strip_prefix(&format!("__kg_mod_{}_", n.at.file))
+            .unwrap_or(&n.text)
+            .to_owned();
+        symbols.push(Symbol {
+            public: access.is_public(n.at, &name),
+            name,
+            at: n.at,
+            kind,
+        });
+    };
+    for f in module.functions {
+        declaration(f.name, "fn");
+    }
+    for data in module.data {
+        declaration(
+            data.name,
+            match data.body {
+                Definition::Record(_) => "struct",
+                Definition::Enum(_) => "enum",
+            },
+        );
+    }
+    for (test, _) in module.tests {
+        let name = test
+            .text
+            .strip_prefix(&paths[test.at.file])
+            .unwrap_or(&test.text)
+            .to_owned();
+        symbols.push(Symbol {
+            name,
+            at: test.at,
+            public: false,
+            kind: "test",
+        });
+    }
+    symbols.sort_by_key(|s| (s.at.file, s.at.line, s.at.column));
+    Ok(symbols)
+}

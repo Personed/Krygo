@@ -1,6 +1,7 @@
 """Exercise the CLI against a real Git remote, entirely on loopback."""
 import functools
 import http.server
+import json
 import os
 from pathlib import Path
 import shutil
@@ -175,7 +176,88 @@ def transitive(root):
     print("Transitive packages: diamond, conflict, cycle, origin, restore, selective update, pruning")
 
 
+def registry(root):
+    """Narrow a direct range through two levels of transitive dependencies."""
+    repo, app = root / "catalog", root / "app"
+    repo.mkdir()
+    run(repo, "git", "init", "-b", "main")
+    run(root, CLI, "new", "app")
+    manifest, lock = app / "krygo.toml", app / "krygo.lock"
+    handler = functools.partial(Handler, directory=str(root))
+    with http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler) as httpd:
+        threading.Thread(target=httpd.serve_forever, daemon=True).start()
+        url = f"http://127.0.0.1:{httpd.server_port}/catalog.git"
+        flags = ["--registry", url, "--rev", "main"]
+
+        def publish(tag=None):
+            run(repo, "git", "add", ".")
+            run(repo, "git", "-c", "user.name=Fixture", "-c", "user.email=test@example.invalid",
+                "commit", "-m", tag or "Registry")
+            if tag:
+                run(repo, "git", "tag", tag)
+            run(repo, "git", "update-server-info")
+            shutil.copytree(repo / ".git", root / "catalog.git", dirs_exist_ok=True,
+                            copy_function=shutil.copyfile)
+            return run(repo, "git", "rev-parse", "HEAD")
+
+        try:
+            points = repo / "points"
+            points.mkdir()
+            versions = {}
+            for tag, result in [("v1.2.0", 20), ("v1.2.7", 27), ("v1.7.0", 70), ("v2.0.0", 99)]:
+                (points / "lib.kg").write_text(f"pub fn score()->Int{{return {result}}}")
+                versions[tag] = publish(tag)
+            index = repo / "krygo-index"
+            rows = f"krygo-index 1\npoints\tgit+{url}#^1.0.0:points\tRace results\n"
+            for name, deps in [("cup", {"points": "~1.2.0"}), ("race", {"points": "^1.2.4"}),
+                               ("season", {"race": "main", "cup": "main"}), ("clash", {"points": "^2.0.0"})]:
+                folder = repo / name
+                folder.mkdir()
+                (folder / "lib.kg").write_text("pub fn total()->Int{return 1}")
+                metadata = f'[package]\nname = "{name}"\nversion = "1.0.0"\n[dependencies]\n'
+                metadata += "".join(f'{key} = "git+{url}#{rev}:{key}"\n' for key, rev in deps.items())
+                (folder / "krygo.toml").write_text(metadata)
+                rows += f"{name}\tgit+{url}#main:{name}\tLeague\n"
+            index.write_text(rows)
+            publish()
+            assert run(root, CLI, "search", "RESULTS", *flags).startswith("points\t")
+            assert len(run(root, CLI, "search", *flags).splitlines()) == 5
+            run(app, CLI, "add", "absent", *flags, error="absent from the registry")
+            run(app, CLI, "add", "points", *flags, "--version", "^^1.0.0", error="stable tag")
+            run(app, CLI, "add", "points", *flags, "--version", "v1.2.0")
+            assert versions["v1.2.0"] in lock.read_text()
+            run(app, CLI, "remove", "points")
+            (app / "main.kg").write_text("import points fn main() uses Console{ print(points::score()) }")
+            run(app, CLI, "add", "points", *flags, "--version", "^1.1.0")
+            assert run(app, CLI, "run") == "70"
+            run(app, CLI, "add", "season", *flags)
+            assert run(app, CLI, "run") == "27"
+            graph = json.loads(run(app, CLI, "tree", "--json"))
+            assert graph["dependencies"] == ["points", "season"]
+            libs = {p["name"]: p for p in graph["packages"]}
+            assert libs["points"]["commit"] == versions["v1.2.7"]
+            assert libs["points"]["source"] == f"git+{url}#~1.2.4:points"
+            assert libs["season"]["dependencies"] == ["cup", "race"]
+            assert f"@ {versions['v1.2.7']}" in run(app, CLI, "tree")
+            saved = manifest.read_bytes(), lock.read_bytes()
+            run(app, CLI, "add", "clash", *flags, error="conflicting sources")
+            index.write_text(rows.replace(url, "https://elsewhere.invalid/a.git", 1))
+            publish()
+            run(app, CLI, "search", *flags, error="invalid registry entry")
+            assert saved == (manifest.read_bytes(), lock.read_bytes())
+            shutil.rmtree(app / ".krygo")
+            run(app, CLI, "fetch", "--locked")
+            assert saved[1] == lock.read_bytes()
+            run(app, CLI, "update", "points")
+            assert run(app, CLI, "run") == "27"
+        finally:
+            httpd.shutdown()
+    run(app, CLI, "remove", "season")
+    assert "#^1.1.0:points" in lock.read_text() and run(app, CLI, "run") == "27"
+    print("Registry: discovery, version selection, intersection, conflict rollback, graph, offline restore")
+
+
 if __name__ == "__main__":
-    for case in [exercise, transitive]:
+    for case in [exercise, transitive, registry]:
         with tempfile.TemporaryDirectory() as tmp:
             case(Path(tmp))

@@ -11,7 +11,7 @@ exports.run = async function () {
     await ext.activate();
     assert.equal(doc.languageId, 'krygo');
     const commands = await vscode.commands.getCommands(true);
-    for (const op of ['check', 'test', 'run', 'build']) assert.ok(commands.includes('krygo.' + op));
+    for (const op of ['check', 'test', 'run', 'build', 'dependencies']) assert.ok(commands.includes('krygo.' + op));
     const edits = await vscode.commands.executeCommand('vscode.executeFormatDocumentProvider',
         uri, { insertSpaces: true, tabSize: 4 });
     assert.ok(edits?.length, 'no formatting edits');
@@ -41,6 +41,9 @@ exports.run = async function () {
     const start = (target.range || target.targetSelectionRange).start;
     assert.equal(start.line, 1);
     assert.equal(start.character, 7);
+    const found = await vscode.commands.executeCommand('vscode.executeWorkspaceSymbolProvider', 'score');
+    assert.ok(found.some(s => s.name === 'score' && s.location.uri.path.endsWith('/cup.kg')
+        && s.location.range.start.character === 7), 'missing imported workspace symbol');
     await doc.save();
     console.log('Krygo VSIX verified in VS Code');
 };

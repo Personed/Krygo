@@ -72,6 +72,26 @@ Only declarations marked `pub` in a directly imported module are accessible. Qua
 
 See the [standard library](stdlib.md) for effect declarations and the [Vértice package](../examples/vertice/README.md) for a project with a custom entry.
 
+## Package registry
+
+A registry is a Git repository with a UTF-8 [`krygo-index`](../krygo-index) file at its root. The default is the current HEAD of `https://github.com/Personed/Krygo.git`. Before the index reaches the default branch, append `--rev feat/krygo-0.9` to both registry commands below.
+
+```sh
+krygo search championship
+krygo new standings
+cd standings
+krygo add scoring
+krygo tree --json
+krygo fetch --locked
+```
+
+The bundled entry points to a specific commit of the [scoring library](../examples/scoring). Import `scoring` and call `scoring::score([1, 2, 1])` to get 68. Commit `krygo.toml` and `krygo.lock`. A registry lookup writes the selected Git source to the manifest. After installation, fetching, updating or checking that dependency never reads the index. Changing the index alone has no effect on an installed package.
+
+- `krygo search [TERM]` lists entries in name order. The optional substring matches names and descriptions case-insensitively.
+- `krygo add NAME` uses the indexed source. `--version '^1.2.0'` or `--version '~1.2.0'` overrides the package selector. An exact stable tag such as `--version v1.2.7` selects that literal tag. The package repository must provide matching tags.
+- Both commands accept `--registry URL` and `--rev REF`. The revision selects the **index**. Pin it to a reviewed commit to choose a particular catalog. With `add NAME --git URL`, `--rev` continues to select the **library**.
+- To publish a catalog, commit a regular file with the first line `krygo-index 1`, then one row per package. Separate the identifier, Git source and short description with single tabs. Use a unique identifier other than `std`, a valid Git source from the registry's origin and a nonempty description without control characters. Krygo validates the entire index, which may be at most 1 MiB. Review package changes through ordinary pull requests.
+
 ## Remote Git packages
 
 The application can pin a public Git repository or a source directory in a monorepo. This example uses the [sample library](../examples/scoring) in Krygo's own repository.
@@ -116,9 +136,13 @@ Use a public HTTPS clone URL without credentials, queries or redirects. A static
 
 Consider a project that depends on `cup` and a `cup/krygo.toml` that declares `points = "points"` under `[dependencies]`. The compiler resolves `import points` in `cup/lib.kg` to `cup/points/lib.kg`. Local paths are relative to the declaring manifest and must stay inside the project. `krygo info` lists edges such as `cup -> points`.
 
-A Git library may declare other Git libraries using the same selector syntax as the application. It cannot reference local paths. Each Git origin (scheme, host and port) must occur in the root manifest. To allow a second origin, register the corresponding Git dependency in the project first. Only `add --git`, `fetch` and `update` can download sources. Local registration and removal work against the current cache. Restore missing pins before editing other dependencies.
+A Git library may declare other Git libraries using the same selector syntax as the application. It cannot reference local paths. Each Git origin (scheme, host and port) must occur in the root manifest. To allow a second origin, register the corresponding Git dependency in the project first. Registry search and installation can read an index. Only remote `add`, `fetch` and `update` can download libraries. Local registration and removal work against the current cache. Restore missing pins before editing other dependencies.
 
-The resolver visits at most 128 packages and 32 levels. All aliases share one namespace. Identical declarations of a shared library use one pin. Different sources or selectors for the same name are an error, even when two version ranges overlap. Align the declarations or rename one alias and its imports. Cycles and conflicts abort resolution before any manifest or lockfile change.
+The resolver visits at most 128 packages and 32 levels. All aliases share one namespace. Two references to the same Git URL and package subdirectory use one pin. For example, `^1.2.4` and `~1.2.0` intersect at `~1.2.4`. Krygo selects the highest matching stable tag on a fresh resolution. A matching explicit stable tag takes precedence. A branch or commit selector must match exactly. Different repositories, paths or disjoint ranges produce a conflict with the alias and requirements.
+
+A deeper requirement can narrow a direct one. The resolver re-evaluates the graph, dropping edges from discarded versions. It stops after 32 passes and does not search older releases for a globally compatible graph. Cycles, conflicts and nonconvergence stop the edit before the manifest or lock changes. Removing a constraint can widen a range while keeping a compatible pin. Use `krygo update NAME` to select the latest matching tag.
+
+Use `krygo tree [DIR]` to see each package once, with the selected Git source, full commit and outgoing edges. `--json` returns the root name and direct `dependencies` plus a sorted `packages` array. Each package has `name`, `source`, `commit` and `dependencies`. Local packages have null source and commit. The command checks the installed graph offline.
 
 - `krygo fetch --locked` restores exact revisions and checks the complete set of pins, including indirect dependencies.
 - `krygo update points` refreshes that package even when it is only a transitive dependency. An updated manifest can add or remove other dependencies.

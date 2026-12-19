@@ -2,6 +2,12 @@
 
 Krygo's goal is to keep effects visible as programs grow. For a proposed feature, consider how it reads, how failures are diagnosed and what a recording must contain to replay it. Future milestones are proposals without release dates.
 
+## Implemented in 0.9.0
+
+- A [Git-hosted registry](projects.md#package-registry) supports discovery and installation. Shared dependencies reconcile compatible stable requirements and expose an offline graph.
+- [Incremental checks and workspace symbols](tooling.md#incremental-checks) work in the CLI and VS Code. [Paired benchmarks](../benchmarks/README.md#package-and-editor-benchmarks) measure repeated checks and edits separately.
+- Compiler ZIPs normalize metadata and ordering. CI checks that changing input timestamps and order preserves archive bytes.
+
 ## Implemented in 0.8.0
 
 - [Direct cross-compilation](backends.md#cross-compiling-scalar-programs) produces ELF, PE and Mach-O executables. The local scalar backend runs without an external compiler, assembler or linker on all three release platforms.
@@ -58,8 +64,7 @@ The previous alpha introduced native executables, typed bindings, effect declara
 
 ## Tools and performance
 
-- Explore a hosted package registry and reconciliation of compatible version requirements.
-- Explore incremental checking, indexed workspaces and reproducible compiler builds.
+- Explore finer-grained checking after edits and reproducible compiler builds across independent hosts.
 - Extend direct code generation to more managed values and expand replay coverage beyond the Rust runtime.
 - Add benchmark workloads for services as backend coverage grows.
 

@@ -40,9 +40,9 @@ function invoke(binary, args, cwd, input, signal) {
                 catch { return reject(new Error('Expected JSON from krygo check. Use Krygo 0.4 or newer.')); }
             }
             if (err) return reject(new Error(stderr.trim() || err.message));
-            if (args[0] === 'definition') {
+            if (args[0] === 'definition' || (['symbols', 'tree'].includes(args[0]) && args.includes('--json'))) {
                 try { return resolve(JSON.parse(stdout)); }
-                catch { return reject(new Error('Expected JSON from krygo definition. Use Krygo 0.5 or newer.')); }
+                catch { return reject(new Error('Expected JSON from krygo ' + args[0] + '. Use Krygo 0.9 or newer.')); }
             }
             resolve(stdout);
         });

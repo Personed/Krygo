@@ -20,12 +20,16 @@ Krygo — a native programming language with checked effects
   krygo new [--lib] DIR             Create an application or library
   krygo init [DIR]                  Add a manifest to an existing directory
   krygo info [DIR]                  Inspect a local package
+  krygo tree [DIR] [--json]         Show dependencies and pinned revisions
+  krygo search [TERM] [--registry URL] [--rev REF]
+  krygo add NAME [--registry URL] [--rev REF] [--version RANGE]
   krygo add NAME DIR                Register a project-local library
   krygo add NAME --git URL [--rev REF] [--subdir DIR]
   krygo fetch [--locked]            Cache pinned Git sources
   krygo update [NAME]               Resolve new Git revisions
   krygo remove NAME                 Remove its manifest entry
-  krygo check [PATH] [--json] [--stdin]  Check syntax, types and effects
+  krygo check [PATH] [--json] [--stdin] [--incremental DIR]
+  krygo symbols [PATH] [--json] [--stdin]  Index project declarations
   krygo definition FILE LINE COLUMN [--stdin]  Find a declaration as JSON
   krygo fmt [--check] [PATH]        Format a source or project, or use --stdin
   krygo run [PATH] [OPTIONS]        Compile and run a program
@@ -245,6 +249,34 @@ fn run(args: Vec<OsString>) -> Result<u8> {
             manifest::change(name.to_str().ok_or_else(bad_args)?, Some(&source))?;
             return Ok(0);
         }
+        ("tree", args) => {
+            let mut directory = None;
+            let mut json = false;
+            for arg in args {
+                if arg == "--json" && !json {
+                    json = true;
+                } else if !arg.to_string_lossy().starts_with('-') && directory.is_none() {
+                    directory = Some(Path::new(arg));
+                } else {
+                    return Err(bad_args());
+                }
+            }
+            manifest::Project::open(directory.unwrap_or(Path::new(".")))?.tree(json)?;
+            return Ok(0);
+        }
+        ("search", args) => {
+            packages::registry::command(false, args)?;
+            return Ok(0);
+        }
+        ("add", args)
+            if args.len() == 1
+                || args
+                    .get(1)
+                    .is_some_and(|s| s.to_string_lossy().starts_with("--")) =>
+        {
+            packages::registry::command(true, args)?;
+            return Ok(0);
+        }
         ("fetch", []) => {
             packages::sync(false, false, None)?;
             return Ok(0);
@@ -307,7 +339,7 @@ fn run(args: Vec<OsString>) -> Result<u8> {
         };
         input = Some(Path::new(path));
         runtime_args.extend([std::ffi::OsStr::new("--replay"), trace.as_os_str()]);
-    } else if matches!(cmd, "check" | "run" | "test" | "build") {
+    } else if matches!(cmd, "check" | "symbols" | "run" | "test" | "build") {
         let mut iter = rest.iter();
         while let Some(arg) = iter.next() {
             match (cmd, arg.to_str().unwrap_or_default()) {
@@ -327,7 +359,9 @@ fn run(args: Vec<OsString>) -> Result<u8> {
                             .to_owned(),
                     );
                 }
-                ("build" | "run" | "test", "--incremental") if opts.incremental.is_none() => {
+                ("check" | "build" | "run" | "test", "--incremental")
+                    if opts.incremental.is_none() =>
+                {
                     opts.incremental = Some(PathBuf::from(iter.next().ok_or_else(bad_args)?));
                 }
                 ("build" | "run", "--link") => opts
@@ -350,8 +384,8 @@ fn run(args: Vec<OsString>) -> Result<u8> {
                     let value = iter.next().ok_or_else(bad_args)?;
                     runtime_args.extend([arg.as_os_str(), value.as_os_str()]);
                 }
-                ("check", "--json") if !json => json = true,
-                ("check", "--stdin") if !stdin => stdin = true,
+                ("check" | "symbols", "--json") if !json => json = true,
+                ("check" | "symbols", "--stdin") if !stdin => stdin = true,
                 ("build", "-o") if output.is_none() => {
                     output = Some(PathBuf::from(iter.next().ok_or_else(bad_args)?))
                 }
@@ -379,15 +413,64 @@ fn run(args: Vec<OsString>) -> Result<u8> {
     } else {
         fs::read_to_string(file).map_err(|e| path_error(file, e))?
     };
+    let packages = project.packages();
+    let mut cache = incremental::Cache::open(opts.incremental.as_deref(), cmd == "check")?;
+    let check_key = if cmd == "check" {
+        cache.check_key(file, &packages)
+    } else {
+        None
+    };
+    if check_key
+        .as_ref()
+        .is_some_and(|key| cache.fresh(key, &src, &project))
+    {
+        eprintln!("incremental check: reused");
+        return checked(file, json);
+    }
     let mut imports = Vec::new();
     let root = file.file_stem().and_then(|s| s.to_str()).unwrap_or("");
     let load = |name: &str| {
         let path = project.module(name)?;
         let text = fs::read_to_string(&path).map_err(|e| path_error(&path, e))?;
-        imports.push((path, text.clone()));
+        imports.push((path, text.clone(), name.to_owned()));
         Ok(text)
     };
-    let packages = project.packages();
+    if cmd == "symbols" {
+        let symbols = krygo::project_symbols(root, &src, &packages, load)
+            .map_err(|d| format!("{}: {}", d.code, d.message))?;
+        if json {
+            print!("[");
+        }
+        for (i, s) in symbols.iter().enumerate() {
+            let pos = s.at;
+            let path = if pos.file == 0 {
+                file
+            } else {
+                &imports[pos.file - 1].0
+            };
+            if json {
+                print!("{}{{\"file\":{},\"line\":{},\"column\":{},\"kind\":\"{}\",\"name\":{},\"public\":{}}}",
+                    if i == 0 { "" } else { "," },
+                    json_string(&path.to_string_lossy()), pos.line, pos.column,
+                    s.kind, json_string(&s.name), s.public
+                );
+            } else {
+                println!(
+                    "{}:{}:{} {}{} {}",
+                    path.display(),
+                    pos.line,
+                    pos.column,
+                    if s.public { "pub " } else { "" },
+                    s.kind,
+                    s.name
+                );
+            }
+        }
+        if json {
+            println!("]");
+        }
+        return Ok(0);
+    }
     if let Some((line, column)) = cursor {
         let result = krygo::definition_at(root, &src, &packages, line, column, load)
             .map_err(|d| format!("{}: {}", d.code, d.message))?;
@@ -408,7 +491,6 @@ fn run(args: Vec<OsString>) -> Result<u8> {
         }
         return Ok(0);
     }
-    let mut cache = incremental::Cache::open(opts.incremental.as_deref())?;
     let code = match backend {
         direct::Plan::Direct(b) => {
             krygo::compile_binary(root, &src, target, b, &packages, load, &mut cache)
@@ -429,7 +511,7 @@ fn run(args: Vec<OsString>) -> Result<u8> {
             let (path, text) = if d.at.file == 0 {
                 (file, &src)
             } else {
-                let (p, t) = &imports[d.at.file - 1];
+                let (p, t, _) = &imports[d.at.file - 1];
                 (p, t)
             };
             if json {
@@ -446,12 +528,10 @@ fn run(args: Vec<OsString>) -> Result<u8> {
         }
     };
     if target == Target::Check {
-        if json {
-            println!("{{\"ok\":true}}")
-        } else {
-            println!("checked {}", file.display())
+        if let Some(key) = check_key {
+            cache.save_check(&key, &src, &imports)?;
         }
-        return Ok(0);
+        return checked(file, json);
     }
     let temp = Scratch::create()?;
     let binary = temp.build(&code, cmd == "build", tls || cert, cache.rust_dir())?;
@@ -476,6 +556,15 @@ fn run(args: Vec<OsString>) -> Result<u8> {
         .code()
         .and_then(|n| u8::try_from(n).ok())
         .unwrap_or(1))
+}
+
+fn checked(file: &Path, json: bool) -> Result<u8> {
+    if json {
+        println!("{{\"ok\":true}}")
+    } else {
+        println!("checked {}", file.display())
+    }
+    Ok(0)
 }
 
 fn json_string(value: &str) -> String {
