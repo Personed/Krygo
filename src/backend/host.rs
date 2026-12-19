@@ -5,8 +5,7 @@ use std::collections::BTreeMap;
 use std::fmt::Write;
 
 pub(crate) fn emit(p: &Program, target: Target) -> Result<String> {
-    let mut code = String::from(include_str!("host/values.h"));
-    code.push_str(include_str!("host/text.h"));
+    let mut declarations = String::new();
     let mut body = String::new();
     let mut features = Features::default();
     for (i, f) in p.functions.iter().enumerate() {
@@ -39,7 +38,7 @@ pub(crate) fn emit(p: &Program, target: Target) -> Result<String> {
         };
         let result = abi(&f.sig.result);
         let signature = format!("static {} fn{i}({params})", result.name);
-        writeln!(code, "{signature};").unwrap();
+        writeln!(declarations, "{signature};").unwrap();
         let mut cx = Emitter::new(p, &mut features, result.field);
         for (j, (name, ty)) in f.sig.params.iter().enumerate() {
             let v = cx.alloc(managed(ty));
@@ -76,6 +75,17 @@ pub(crate) fn emit(p: &Program, target: Target) -> Result<String> {
             .expect("checked application");
         writeln!(main, "fn{id}();").unwrap();
     }
+    // JSON may format a float even if no visible expression has Float type.
+    let text = target == Target::Tests || features.text || features.files || features.json;
+    let mut code = String::new();
+    if features.json || features.float {
+        code.push_str("#define KG_MATH\n");
+    }
+    code.push_str(include_str!("host/values.h"));
+    if text {
+        code.push_str(include_str!("host/text.h"));
+    }
+    code.push_str(&declarations);
     if features.upper || features.lower {
         code.push_str(include_str!("host/case.h"));
         if features.upper {
@@ -116,7 +126,13 @@ pub(crate) fn emit(p: &Program, target: Target) -> Result<String> {
     }
     code.push_str(&body);
     code.push_str(&main);
-    code.push_str("  shutdown_heap();\n  return 0;\n}\n");
+    if features.heap || target == Target::Tests {
+        code.push_str("  collect();\n");
+    } else {
+        // Count the final empty sweep without linking a collector.
+        code.push_str("  cycles++;\n");
+    }
+    code.push_str("  report_heap();\n  return 0;\n}\n");
     Ok(code)
 }
 
@@ -144,20 +160,26 @@ fn slots(fields: &[usize]) -> String {
         .join(",")
 }
 fn pack(kind: &str, tag: &str, fields: &[usize]) -> String {
-    let values = if fields.is_empty() {
-        "NULL".into()
-    } else {
-        format!("(V[]){{{}}}", slots(fields))
-    };
+    let values = value_array(fields);
     format!(
         "pack({kind},\"{}\",{},{values})",
         escaped(tag.as_bytes()),
         fields.len()
     )
 }
+fn value_array(fields: &[usize]) -> String {
+    if fields.is_empty() {
+        "NULL".into()
+    } else {
+        format!("(V[]){{{}}}", slots(fields))
+    }
+}
 
 #[derive(Default)]
 struct Features {
+    heap: bool,
+    text: bool,
+    float: bool,
     upper: bool,
     lower: bool,
     json: bool,
@@ -229,6 +251,7 @@ struct Emitter<'a, 'b> {
     names: Vec<(&'a str, usize)>,
     roots: Vec<bool>,
     peak: usize,
+    heap_ops: usize,
 }
 impl<'a, 'b> Emitter<'a, 'b> {
     fn new(program: &'a Program, features: &'b mut Features, result_field: &'static str) -> Self {
@@ -241,6 +264,7 @@ impl<'a, 'b> Emitter<'a, 'b> {
             names: vec![],
             roots: Vec::new(),
             peak: 1,
+            heap_ops: 0,
         }
     }
     fn finish(self, signature: &str, dst: &mut String) {
@@ -249,6 +273,7 @@ impl<'a, 'b> Emitter<'a, 'b> {
         // even when a large array of unions would stay on the stack.
         writeln!(dst, "{signature} {{").unwrap();
         if self.managed {
+            self.features.heap = true;
             writeln!(dst, "#define SLOT(i) s[i]\nV s[{}] = {{0}};", self.peak).unwrap();
             writeln!(
                 dst,
@@ -271,6 +296,7 @@ impl<'a, 'b> Emitter<'a, 'b> {
     }
     fn alloc(&mut self, root: bool) -> usize {
         self.managed |= root;
+        self.heap_ops += usize::from(root);
         let id = self.roots.len();
         self.roots.push(root);
         self.peak = self.peak.max(self.roots.len());
@@ -317,6 +343,7 @@ impl<'a, 'b> Emitter<'a, 'b> {
         let scope = self.names.len();
         let start = self.roots.len();
         for stmt in b {
+            let before = self.heap_ops;
             let mut mark = self.roots.len();
             match stmt {
                 Stmt::Let(n, _, e) => {
@@ -327,8 +354,10 @@ impl<'a, 'b> Emitter<'a, 'b> {
                 }
                 Stmt::Set(n, e) => {
                     let d = self.var(n);
-                    let v = self.expr(e)?;
-                    writeln!(self.out, "SLOT({d})=SLOT({v});").unwrap();
+                    if !self.update(n, d, e)? {
+                        let v = self.expr(e)?;
+                        writeln!(self.out, "SLOT({d})=SLOT({v});").unwrap();
+                    }
                 }
                 Stmt::Return(e) => {
                     let v = self.expr(e)?;
@@ -390,17 +419,59 @@ impl<'a, 'b> Emitter<'a, 'b> {
                 }
             }
             self.release(mark);
-            self.out.push_str("if (active) poll_heap();\n");
+            // Pure scalar statements cannot grow this frame's heap. Loop
+            // back edges still poll after dropping body-local roots.
+            if self.heap_ops != before {
+                self.out.push_str("if (active) poll_heap();\n");
+            }
         }
         self.names.truncate(scope);
         self.release(start);
         Ok(())
     }
+    // The checked language has no caller-visible mutation inside value
+    // operands. Evaluate keys and items first, then check exclusivity. An
+    // operand may itself have handed the old value to another function.
+    fn update(&mut self, name: &str, dest: usize, e: &'a Expr) -> Result<bool> {
+        let (helper, args) = match &e.kind {
+            Kind::Op(Op::Push, a) => ("assign_push", a),
+            Kind::Op(Op::Put, a) => ("assign_put", a),
+            Kind::Op(Op::Remove, a) => ("assign_remove", a),
+            Kind::Op(Op::UnwrapOr, a) if matches!(&a[1].kind,Kind::Var(n) if n==name) => {
+                let Kind::Op(Op::Set, items) = &a[0].kind else {
+                    return Ok(false);
+                };
+                ("assign_set", items)
+            }
+            _ => return Ok(false),
+        };
+        if !matches!(&args[0].kind,Kind::Var(n) if n==name) {
+            return Ok(false);
+        }
+        self.heap_ops += 1;
+        let tail = slots(&self.args(&args[1..])?);
+        writeln!(self.out, "SLOT({dest})={helper}(SLOT({dest}),{tail});").unwrap();
+        Ok(true)
+    }
+
+    // A lookup, length or membership check cannot publish its receiver.
+    // Only the receiver is borrowed. Keys and fallback values still escape.
+    fn inspecting(&mut self, args: &'a [Expr]) -> Result<Vec<usize>> {
+        let mut values = vec![self.load(&args[0], true)?];
+        values.extend(self.args(&args[1..])?);
+        Ok(values)
+    }
     fn args(&mut self, args: &'a [Expr]) -> Result<Vec<usize>> {
         args.iter().map(|e| self.expr(e)).collect()
     }
     fn expr(&mut self, e: &'a Expr) -> Result<usize> {
+        self.load(e, false)
+    }
+    fn load(&mut self, e: &'a Expr, inspect: bool) -> Result<usize> {
+        self.features.text |= e.ty == Ty::Text;
+        self.features.float |= e.ty == Ty::Float;
         if let Kind::Op(Op::Standard(s), _) = &e.kind {
+            self.features.text |= s.starts_with("text_");
             self.features.upper |= *s == "text_upper";
             self.features.lower |= *s == "text_lower";
             self.features.json |= s.starts_with("json_");
@@ -412,6 +483,13 @@ impl<'a, 'b> Emitter<'a, 'b> {
             Kind::Float(x) => format!("floating({x:?})"),
             Kind::Bool(b) => format!("k_bool({b})"),
             Kind::Text(t) => self.features.literal(t),
+            // Copies include call arguments, snapshots for iteration,
+            // returns, record fields and elements of other collections.
+            Kind::Var(n)
+                if !inspect && matches!(e.ty, Ty::List(_) | Ty::Map(..) | Ty::Array(..)) =>
+            {
+                format!("share_collection(SLOT({}))", self.var(n))
+            }
             Kind::Var(n) => format!("SLOT({})", self.var(n)),
             Kind::Field(base, n) => {
                 format!(
@@ -438,7 +516,7 @@ impl<'a, 'b> Emitter<'a, 'b> {
                     Kind::Op(Op::ParseInt, xs) => ("k_parse_int_or", xs.as_slice()),
                     _ => ("k_unwrap", &args[..1]),
                 };
-                let mut values = self.args(inputs)?;
+                let mut values = self.inspecting(inputs)?;
                 values.push(self.expr(&args[1])?);
                 format!("{f}({})", slots(&values))
             }
@@ -459,6 +537,27 @@ impl<'a, 'b> Emitter<'a, 'b> {
                     .join(",");
                 format!("{}(fn{id}({values}))", abi(&f.sig.result).wrap)
             }
+            // Keep each part rooted through evaluation of the separator.
+            // A list literal used only for join needs no managed container.
+            Kind::Op(Op::Standard("text_join"), args)
+                if matches!(&args[0].kind, Kind::Items(_)) =>
+            {
+                let Kind::Items(parts) = &args[0].kind else {
+                    unreachable!()
+                };
+                let values = self.args(parts)?;
+                let sep = self.expr(&args[1])?;
+                let items = value_array(&values);
+                format!("join_parts({items},{},SLOT({sep}))", values.len())
+            }
+            Kind::Op(Op::AssertEq, args)
+                if matches!(args[0].ty, Ty::Int | Ty::Bool | Ty::Float) =>
+            {
+                let left = self.expr(&args[0])?;
+                let right = self.expr(&args[1])?;
+                let field = abi(&args[0].ty).field;
+                format!("k_assert(k_bool(SLOT({left}){field}==SLOT({right}){field}))")
+            }
             Kind::Op(op, args) => {
                 let f = match op {
                     Op::Print => match args[0].ty {
@@ -468,12 +567,15 @@ impl<'a, 'b> Emitter<'a, 'b> {
                         Ty::Float => {
                             // Formatting a float may allocate a temporary.
                             self.managed = true;
+                            self.features.text = true;
+                            self.heap_ops += 1;
                             "print_float"
                         }
                         _ => unreachable!("checked print operand"),
                     },
                     Op::Input => "input",
-                    Op::Len => "len",
+                    Op::Len if args[0].ty == Ty::Text => "len",
+                    Op::Len => "count",
                     Op::Str => "str",
                     Op::Assert => "assert",
                     Op::AssertEq => "assert_eq",
@@ -514,7 +616,13 @@ impl<'a, 'b> Emitter<'a, 'b> {
                             .error("E101", "this runtime operation requires --target rust"))
                     }
                 };
-                format!("k_{f}({})", slots(&self.args(args)?))
+                let operands =
+                    if matches!(op, Op::Len | Op::Get | Op::Contains | Op::Keys | Op::Values) {
+                        self.inspecting(args)?
+                    } else {
+                        self.args(args)?
+                    };
+                format!("k_{f}({})", slots(&operands))
             }
             Kind::Record(fields) => {
                 let mut values = vec![0; fields.len()];

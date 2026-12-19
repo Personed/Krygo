@@ -1,0 +1,157 @@
+struct Snapshot {
+    times: List<Int>,
+    standings: Map<String, Int>
+}
+
+fn keep<T>(value: T) -> T {
+    return value
+}
+
+fn grow<T>(items: List<T>, value: T) -> List<T> {
+    var copy = items
+    copy = push(copy, value)
+    copy = push(copy, value)
+    return copy
+}
+
+test "snapshots from records, calls, aliases and nested collections" {
+    var xs: List<Int> = []
+    var scores: Map<String, Int> = {}
+    xs = push(xs, 3)
+    scores = put(scores, "b", 9)
+    let saved = Snapshot(times: xs, standings: scores)
+    xs = push(xs, 5)
+    scores = put(scores, "b", 2)
+    assert_eq(saved.times, [3])
+    assert_eq(saved.standings["b"], Some(9))
+    let alias = xs
+    xs = push(xs, len(xs))
+    let through_call = keep(xs)
+    xs = set(xs, 0, xs[1].unwrap_or(-1)).unwrap_or(xs)
+    let nested = [xs]
+    xs = push(xs, 7)
+    assert_eq(alias, [3, 5])
+    assert_eq(through_call, [3, 5, 2])
+    assert_eq(nested, [[5, 5, 2]])
+    assert_eq(grow(xs, 8), [5, 5, 2, 7, 8, 8])
+    assert_eq(xs, [5, 5, 2, 7])
+}
+
+test "mutation during iteration sees the original list and sorted keys" {
+    var xs = [1, 2]
+    xs = push(xs, 3)
+    for x in xs {
+        assert(len(xs) < 6)
+        xs = push(xs, x + len(xs))
+    }
+    assert_eq(xs, [1, 2, 3, 4, 6, 8])
+    var scores: Map<Int, String> = {}
+    scores = put(scores, 7, "seven")
+    scores = put(scores, 1, "one")
+    scores = put(scores, 4, "four")
+    var order: List<Int> = []
+    for id in scores {
+        order = push(order, id)
+        scores = remove(scores, id)
+    }
+    assert_eq(order, [1, 4, 7])
+    assert_eq(len(scores), 0)
+}
+
+test "arrays, invalid indices and eager fallbacks preserve value semantics" {
+    var xs: Array<Int, 3> = [1, 2, 3]
+    xs = set(xs, 1, 7).unwrap_or(xs)
+    let prior = xs
+    xs = set(xs, -1, 4).unwrap_or(xs)
+    xs = set(xs, 3, 4).unwrap_or(xs)
+    xs = set(xs, 0, xs[1].unwrap_or(-1)).unwrap_or(xs)
+    assert_eq(prior, [1, 7, 3])
+    assert_eq(xs, [7, 7, 3])
+    let fallback: Array<Int, 3> = [0, 0, 0]
+    xs = set(xs, 3, 5).unwrap_or(fallback)
+    assert_eq(xs, fallback)
+}
+
+test "map snapshots survive insertion, replacement, removal and collection" {
+    var scores: Map<Int, String> = {}
+    scores = put(scores, 3, "three")
+    scores = put(scores, 1, "one")
+    let published = Some(scores)
+    scores = put(scores, 2, "two")
+    scores = put(scores, 1, scores[3].unwrap_or("missing"))
+    let saved = scores
+    scores = remove(scores, 2)
+    scores = remove(scores, 9)
+    for i in 0..4096 {
+        scores = put(scores, i % 8, "driver {i}")
+    }
+    assert_eq(len(scores), 8)
+    assert_eq(scores[7], Some("driver 4095"))
+    assert_eq(values(published.unwrap_or(scores)), ["one", "three"])
+    assert_eq(values(saved), ["three", "two", "three"])
+}
+
+test "updates retain an old value passed into another collection" {
+    var recent: List<String> = []
+    var history: Map<Int, List<String>> = {}
+    recent = push(recent, "lap one")
+    history = put(history, 1, recent)
+    recent = push(recent, "lap two")
+    history = put(history, 2, recent)
+    recent = set(recent, 0, "changed").unwrap_or(recent)
+    assert_eq(history[1], Some(["lap one"]))
+    assert_eq(history[2], Some(["lap one", "lap two"]))
+    assert_eq(recent, ["changed", "lap two"])
+}
+
+// Consume the deterministic edit stream from tests/host.py. Report a row
+// after every step so a later restore cannot hide a mutation of a snapshot.
+fn main() uses Console {
+    var xs: List<Int> = []
+    var m: Map<Int, Int> = {}
+    var old = xs
+    var prior = m
+    let n = parse_int(input()).unwrap_or(0)
+    for j in 0..n {
+        let parts = split(input(), ",")
+        let op = parse_int(parts[0].unwrap_or("")).unwrap_or(0)
+        let i = parse_int(parts[1].unwrap_or("")).unwrap_or(-1)
+        let v = parse_int(parts[2].unwrap_or("")).unwrap_or(-1)
+        if op == 0 {
+            xs = push(xs, v)
+        } else if op == 1 {
+            xs = set(xs, i, v).unwrap_or(xs)
+        } else if op == 2 {
+            m = put(m, i, v)
+        } else if op == 3 {
+            m = remove(m, i)
+        } else if op == 4 {
+            old = xs
+            prior = m
+        } else if op == 5 {
+            xs = old
+            m = prior
+        } else if op == 6 {
+            m = put(m, i, m[i].unwrap_or(0) + v)
+        } else if op == 7 {
+            xs = set(xs, i, m[i].unwrap_or(0)).unwrap_or(old)
+        } else if op == 8 {
+            xs = push(xs, xs[i].unwrap_or(-1))
+        } else {
+            old = push(xs, v)
+            prior = put(m, i, v)
+        }
+        var total = 0
+        for id in m {
+            total = total + (id + 3) * m[id].unwrap_or(0)
+        }
+        let xlen = len(xs)
+        let x = xs[i].unwrap_or(0)
+        let olen = len(old)
+        let o = old[i].unwrap_or(0)
+        let mlen = len(m)
+        let plen = len(prior)
+        let p = prior[i].unwrap_or(0)
+        print("{xlen} {x} {olen} {o} {mlen} {total} {plen} {p}")
+    }
+}

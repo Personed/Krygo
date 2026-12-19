@@ -186,6 +186,8 @@ fn compile_c(
         }
     });
     let mut flags = vec![
+        // Let the driver pipe intermediate assembly directly to the assembler.
+        "-pipe",
         "-std=c11",
         if optimized { "-O2" } else { "-O1" },
         "-ffp-contract=off",

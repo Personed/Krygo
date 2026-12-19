@@ -28,6 +28,10 @@ This is [a complete program](examples/session.kg). The greeting has no external 
 
 ## C11 development builds
 
+The [latest nine-program comparison](benchmarks/results/text-gc/README.md) measures C11 compilation, UTF-8 and garbage collection after the collection changes below. On the Linux CI runner, the geometric mean of build times fell **12.0%**. The multilingual race feed ran **3.17× faster** and the telemetry workload **1.27× faster**. In the latter test, allocator calls dropped from 500,335 to 6,809. Peak managed memory including cached blocks rose from 165,568 to 166,624 bytes. The largest build regression was the macOS race feed (+22.2%).
+
+The preceding collection changes let the compiler reuse storage when a program updates its own lists, arrays and ordered maps. In [paired collection benchmarks](benchmarks/results/collections/README.md) on Linux, Windows and macOS, the 4,096-lap list ran **6.71–31.84× faster** and the score table ran **4.72–19.69× faster**. The score table took **4.1–17.7% longer to compile**. These measurements compare development commits after 0.7.1.
+
 See the [comparison with 0.7.1](benchmarks/results/c11-builds/README.md) for build times, executable sizes and runtime measurements on Linux, Windows and macOS. Use `--target host` to select C11 on every platform.
 
 ## New in 0.7.1
@@ -49,7 +53,7 @@ krygo build examples/vertice --target native -o vertice
 
 The player earns **68 points and 13,350 credits**. Run the same executable again with the two directory grants. Enter `table 0` to inspect the saved result, then `end` to quit. See the [PowerShell commands](examples/vertice/README.md) for Windows.
 
-The C11 runtime supports UTF-8 strings, floats, arrays, lists, ordered maps, records, generics, enums, JSON and permissioned files. Krygo tracks live values and reclaims unreachable allocations. Set `KRYGO_MEMORY_STATS=1` to see the managed heap peak and collection count on stderr.
+The C11 runtime supports UTF-8 strings, floats, arrays, lists, ordered maps, records, generics, enums, JSON and permissioned files. Krygo tracks live values and reclaims unreachable allocations. Set `KRYGO_MEMORY_STATS=1` to see the managed heap peak and collection count on stderr. Add `KRYGO_GC_STATS=1` to see block reuse and the memory peak including the cache.
 
 ### Choosing a target
 

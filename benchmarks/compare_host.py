@@ -14,7 +14,11 @@ from time import perf_counter_ns
 from run import CASES, HERE, ROOT, check, environment, lap_data, measure
 
 HOST = HERE / "host"
-WORKLOADS = {**CASES, "utf8": "1275000"}
+HOST_CASES = {
+    "utf8": "1275000", "list": "737130486", "map": "81995244",
+    "strings": "6799862", "gc": "62040586285",
+}
+WORKLOADS = {**CASES, **HOST_CASES}
 EXT = ".exe" if os.name == "nt" else ""
 CC = os.environ.get("CC", "gcc" if EXT else "cc")
 LINUX_STATS = platform.system() == "Linux" and platform.machine() == "x86_64"
@@ -38,13 +42,22 @@ def diagnostics(build, stdin, answer):
                    stdout=subprocess.DEVNULL)
     with stdin.open("rb") as stream:
         result = subprocess.run([binary], stdin=stream, check=True, text=True, timeout=150,
-                                capture_output=True, env=dict(env, KRYGO_MEMORY_STATS="1"))
+                                capture_output=True, env=dict(env, KRYGO_MEMORY_STATS="1", KRYGO_GC_STATS="1"))
     heap = re.search(r"live=(\d+) peak=(\d+) collections=(\d+)", result.stderr)
     alloc = re.search(r"allocator calls=(\d+) requested=(\d+)", result.stderr)
     if not heap or not alloc or int(heap[1]) or result.stdout.strip() != answer:
         raise ValueError(f"Invalid diagnostic run for {binary.name}: {result}")
-    return dict(live_bytes=int(heap[1]), peak_bytes=int(heap[2]), collections=int(heap[3]),
-                calls=int(alloc[1]), requested_bytes=int(alloc[2]))
+    stats = dict(live_bytes=int(heap[1]), peak_bytes=int(heap[2]), collections=int(heap[3]),
+                 calls=int(alloc[1]), requested_bytes=int(alloc[2]))
+    # Older Krygo versions have no block cache and only report active bytes.
+    gc = re.search(r"reused=(\d+) reserved_peak=(\d+) cached=(\d+)", result.stderr)
+    if not gc and "krygo gc:" in result.stderr:
+        raise ValueError(f"Malformed collector counters for {binary.name}: {result.stderr}")
+    if gc:
+        stats.update(reused=int(gc[1]), reserved_peak=int(gc[2]), cached=int(gc[3]))
+        if stats["cached"] or not stats["peak_bytes"] <= stats["reserved_peak"] <= stats["peak_bytes"] + 131072:
+            raise ValueError(f"Invalid collector counters for {binary.name}: {result.stderr}")
+    return stats
 
 
 def timed_run(work, binary, case, label, answer, stdin):
@@ -60,7 +73,7 @@ def timed_run(work, binary, case, label, answer, stdin):
 
 
 def compare(work, compilers, case, answer, samples, build_samples):
-    src = HOST / "utf8.kg" if case == "utf8" else HERE / case / "main.kg"
+    src = HOST / f"{case}.kg" if case in HOST_CASES else HERE / case / "main.kg"
     stdin = work / "input"
     stdin.write_bytes(lap_data() if case == "laps" else b"")
     builds, rows = {}, {}
@@ -130,6 +143,17 @@ def table(data):
         memory.append(f"| {row['workload']} | " + " | ".join(cells) + " |")
     if data["linux_stats"]:
         lines.extend(memory)
+        if any("reused" in r["after"] for r in data["rows"]):
+            lines.extend(["", "## Block reuse", "",
+                          "The reserved peak includes cached blocks. An older compiler without a cache "
+                          "uses its managed peak. Reuse counts refer to the candidate.", "",
+                          "| Case | Reserved peak bytes | Blocks reused | Cached bytes at exit |",
+                          "| --- | ---: | ---: | ---: |"])
+            for row in data["rows"]:
+                a, b = row["before"], row["after"]
+                start = a.get("reserved_peak", a["peak_bytes"])
+                lines.append(f"| {row['workload']} | {start:,} → {b['reserved_peak']:,} | "
+                             f"{b['reused']:,} | {b['cached']:,} |")
     else:
         lines.extend(["", "Wall time includes process creation and output capture. "
                       "Allocation and RSS diagnostics are available on Linux x86-64."])
@@ -148,6 +172,7 @@ def main():
     if args.baseline.resolve() == ROOT:
         parser.error("point --baseline at a separate checkout")
     os.environ.pop("KRYGO_MEMORY_STATS", None)
+    os.environ.pop("KRYGO_GC_STATS", None)
     before, baseline = compiler(args.baseline.resolve())
     after, revision = compiler(ROOT)
     data = dict(environment=environment(), baseline=baseline, samples=args.samples, rows=[],

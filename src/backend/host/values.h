@@ -18,7 +18,9 @@
 #include <stdio.h>
 #include <string.h>
 #include <errno.h>
+#ifdef KG_MATH
 #include <math.h>
+#endif
 
 typedef struct Object Object;
 typedef struct {
@@ -29,7 +31,8 @@ struct Object {
     Object *next, *gray;
     size_t bytes, len;
     const char *tag;
-    bool marked;
+    bool marked, exclusive;
+    uint32_t chars; /* Lazy scalar count for nonempty immutable strings. */
     V data[];
 };
 typedef struct Frame {
@@ -40,6 +43,11 @@ typedef struct Frame {
 static Frame *roots;
 static Object *heap, *pending;
 static size_t live, peak, cycles, threshold = 65536;
+/* Keep exact-size free lists for one collection interval. Count headers
+ * against the 128 KiB limit so even a stream of empty objects is bounded. */
+enum { SMALL_PAYLOAD = 512, CACHE_LIMIT = 128 * 1024 };
+static Object *spare[SMALL_PAYLOAD+1];
+static size_t cached, reused, reserved_peak;
 
 static _Noreturn void die(const char *message) {
     fprintf(stderr, "krygo: %s\n", message);
@@ -60,30 +68,50 @@ static void *reserve(void *p, size_t bytes) {
     if (!q) die("out of memory");
     return q;
 }
-static V object(int kind, size_t len, size_t bytes) {
-    bytes = plus(sizeof(Object), bytes);
-    Object *p = reserve(NULL, bytes);
-    *p = (Object){.next=heap, .bytes=bytes, .len=len};
-    heap = p;
-    live = plus(live, bytes);
-    if (live > peak) peak = live;
+static __attribute__((noinline)) V object(int kind, size_t len, size_t payload) {
+    size_t bytes = plus(sizeof(Object),payload);
+    Object *p;
+    if (payload<=SMALL_PAYLOAD && spare[payload]) {
+        p=spare[payload];
+        spare[payload]=p->next;
+        cached-=bytes;
+        reused++;
+    } else {
+        p=reserve(NULL,bytes);
+    }
+    /* Reset the whole header, including string lengths and ownership flags.
+     * Callers initialize the payload before the next safe point. */
+    *p=(Object){.next=heap, .bytes=bytes, .len=len};
+    heap=p;
+    live=plus(live,bytes);
+    if (live>peak) peak=live;
+    size_t reserved=plus(live,cached);
+    if (reserved>reserved_peak) reserved_peak=reserved;
     return (V){.kind=kind, .obj=p};
 }
 static void mark(V v) {
     if (v.kind < KG_STRING || v.obj->marked) return;
     v.obj->marked = true;
+    if (v.kind==KG_STRING) return; /* Leaves have no children. */
     v.obj->gray = pending;
     pending = v.obj;
 }
-static void collect(void) {
+static __attribute__((cold)) void collect(void) {
     for (Frame *f = roots; f; f = f->parent)
         for (size_t i=0; i<f->count; i++) mark(f->slots[i]);
     while (pending) {
         Object *p = pending;
         pending = p->gray;
-        /* String storage includes its final NUL. Aggregates use V slots. */
-        if (p->tag)
-            for (size_t i=0; i<p->len; i++) mark(p->data[i]);
+        for (size_t i=0; i<p->len; i++) mark(p->data[i]);
+    }
+    /* Expire unused blocks before admitting this sweep's dead objects. */
+    for (size_t i=0; cached && i<=SMALL_PAYLOAD; i++) {
+        while (spare[i]) {
+            Object *p=spare[i];
+            spare[i]=p->next;
+            cached-=p->bytes;
+            free(p);
+        }
     }
     Object **link = &heap;
     while (*link) {
@@ -94,7 +122,12 @@ static void collect(void) {
         } else {
             *link = p->next;
             live -= p->bytes;
-            free(p);
+            size_t payload=p->bytes-sizeof(Object);
+            if (roots && payload<=SMALL_PAYLOAD && cached+p->bytes<=CACHE_LIMIT) {
+                p->next=spare[payload];
+                spare[payload]=p;
+                cached+=p->bytes;
+            } else free(p);
         }
     }
     cycles++;
@@ -105,11 +138,12 @@ static V leave(Frame *frame, V result) {
     if (frame) roots = frame->parent;
     return result;
 }
-static void shutdown_heap(void) {
-    collect();
+static void report_heap(void) {
+    if (getenv("KRYGO_GC_STATS"))
+        fprintf(stderr, "krygo gc: reused=%zu reserved_peak=%zu cached=%zu\n", reused,reserved_peak,cached);
     if (getenv("KRYGO_MEMORY_STATS"))
-        fprintf(stderr, "krygo memory: live=%zu peak=%zu collections=%zu\n", live, peak, cycles);
-    if (live || roots) die("unreleased roots");
+        fprintf(stderr, "krygo memory: live=%zu peak=%zu collections=%zu\n", live,peak,cycles);
+    if (live || roots || cached) die("unreleased roots");
 }
 static V unit(void) { return (V){0}; }
 static V integer(int64_t n) { return (V){.kind=KG_INTVAL, .i=n}; }
@@ -184,24 +218,37 @@ static V k_math_abs(V x) {
 static V k_math_clamp(V x, V a, V b) {
     return a.i>b.i ? none() : some(k_math_min(k_math_max(x,a),b));
 }
+#ifdef KG_MATH
 static V k_math_sqrt(V x) {
     return x.f>=0 && isfinite(x.f) ? some(floating(sqrt(x.f))) : none();
 }
+#endif
 
-/* Sequences, records and sorted key/value pairs are immutable. */
+static V k_print_int(V v) {
+    if (printf("%" PRId64 "\n",v.i)<0 || fflush(stdout)) die("console write failed");
+    return unit();
+}
+static V k_print_bool(V v) {
+    if (puts(v.i ? "true" : "false")==EOF || fflush(stdout)) die("console write failed");
+    return unit();
+}
+static V k_count(V v) { return integer((int64_t)count(v)); }
+
 /* A literal stores its static bytes in tag. Heap strings have a null
  * tag and own their trailing bytes. Both representations include a NUL. */
+static size_t byte_length(V x) { return x.obj->len; }
 static const char *bytes(V x) {
     return x.obj->tag ? x.obj->tag : (const char *)x.obj->data;
 }
 static int compare(V a, V b) {
     if (a.kind!=KG_STRING) return (a.i>b.i) - (a.i<b.i);
-    size_t n=count(a), m=count(b);
+    size_t n=byte_length(a), m=byte_length(b);
     int c=memcmp(bytes(a), bytes(b), n<m?n:m);
     return c ? c : (n>m)-(n<m);
 }
 static bool same_text(V a,V b) {
-    return a.obj==b.obj || (count(a)==count(b) && !memcmp(bytes(a),bytes(b),count(a)));
+    return a.obj==b.obj || (byte_length(a)==byte_length(b) &&
+                            !memcmp(bytes(a),bytes(b),byte_length(a)));
 }
 static bool equal(V a, V b) {
     if (a.kind!=b.kind) return false;
@@ -222,20 +269,24 @@ static V k_assert(V v) {
     return unit();
 }
 static V k_assert_eq(V a, V b) { return k_assert(k_bool(equal(a,b))); }
-static size_t lower_bound(V map, V key) {
-    size_t lo=0, hi=count(map);
+/* Keys are unique. An exact hit ends the search and a miss returns
+ * the insertion offset in the interleaved key/value array. */
+typedef struct { size_t at; bool found; } Position;
+static __attribute__((noinline)) Position locate(V map, V key) {
+    size_t lo=0, hi=map.obj->len/2;
     while (lo<hi) {
         size_t mid=lo+(hi-lo)/2;
-        if (compare(item(map,mid),key)<0) lo=mid+1;
+        int order=compare(child(map,2*mid),key);
+        if (!order) return (Position){2*mid,true};
+        if (order<0) lo=mid+1;
         else hi=mid;
     }
-    return lo*2;
+    return (Position){2*lo,false};
 }
 static const V *lookup(V v, V key) {
     if (v.kind==KG_MAP) {
-        size_t at=lower_bound(v,key);
-        if (at==v.obj->len || !equal(child(v,at),key)) return NULL;
-        return &v.obj->data[at+1];
+        Position pos=locate(v,key);
+        return pos.found ? &v.obj->data[pos.at+1] : NULL;
     }
     if (key.i<0 || (uint64_t)key.i>=count(v)) return NULL;
     return &v.obj->data[(size_t)key.i];
@@ -252,10 +303,7 @@ static V k_get_or(V v, V key, V fallback) {
     return p ? *p : fallback;
 }
 static V k_contains(V v,V x) {
-    if (v.kind==KG_MAP) {
-        size_t at=lower_bound(v,x);
-        return k_bool(at<v.obj->len && equal(child(v,at),x));
-    }
+    if (v.kind==KG_MAP) return k_bool(locate(v,x).found);
     for (size_t i=0; i<count(v); i++) if (equal(item(v,i),x)) return k_bool(true);
     return k_bool(false);
 }
@@ -265,6 +313,63 @@ static V k_set(V v, V key, V x) {
     copy.obj->data[key.i]=x;
     return some(copy);
 }
+/* Only self-assignment helpers create exclusive buffers. Publishing a
+ * collection as a value permanently retires that buffer from in-place use.
+ * Spare slots are outside len, so the collector never marks them. */
+static V share_collection(V v) {
+    v.obj->exclusive=false;
+    return v;
+}
+static __attribute__((noinline)) V editable(V v, size_t extra) {
+    size_t n=v.obj->len, need=plus(n,extra);
+    size_t capacity=(v.obj->bytes-sizeof(Object))/sizeof(V);
+    if (v.obj->exclusive && capacity>=need) return v;
+    /* Never realloc a linked object. The previous version remains valid
+     * for any snapshot and will be reclaimed by the usual sweep. */
+    /* A snapshot can outlive many updates. Start a detached copy with
+     * four free slots. Repeated growth adds another eighth of its length. */
+    size_t room=extra ? plus(n,plus(v.obj->exclusive ? n/8 : 0,4)) : n;
+    V copy=aggregate(v.kind,room);
+    if (n) memcpy(copy.obj->data,v.obj->data,n*sizeof(V));
+    copy.obj->len=n;
+    copy.obj->exclusive=true;
+    return copy;
+}
+static V assign_push(V v,V x) {
+    v=editable(v,1);
+    v.obj->data[v.obj->len++]=x;
+    return v;
+}
+static V assign_set(V v,V key,V x) {
+    if (key.i<0 || (uint64_t)key.i>=v.obj->len) return v;
+    v=editable(v,0);
+    v.obj->data[(size_t)key.i]=x;
+    return v;
+}
+static V assign_put(V v,V key,V x) {
+    Position pos=locate(v,key);
+    size_t n=v.obj->len, at=pos.at;
+    bool found=pos.found;
+    v=editable(v,found ? 0 : 2);
+    V *data=v.obj->data;
+    if (!found) {
+        if (at<n) memmove(data+at+2,data+at,(n-at)*sizeof(V));
+        data[at]=key;
+        v.obj->len=n+2;
+    }
+    data[at+1]=x;
+    return v;
+}
+static V assign_remove(V v,V key) {
+    Position pos=locate(v,key);
+    if (!pos.found) return v;
+    size_t n=v.obj->len, at=pos.at;
+    v=editable(v,0);
+    V *data=v.obj->data;
+    if (at+2<n) memmove(data+at,data+at+2,(n-at-2)*sizeof(V));
+    v.obj->len=n-2;
+    return v;
+}
 static V k_push(V v, V x) {
     V copy=aggregate(KG_SEQ,plus(count(v),1));
     memcpy(copy.obj->data, v.obj->data, count(v)*sizeof(V));
@@ -272,8 +377,9 @@ static V k_push(V v, V x) {
     return copy;
 }
 static V update(V v, V key, V x, bool erase) {
-    size_t n=v.obj->len, at=lower_bound(v,key);
-    bool found=at<n && equal(child(v,at),key);
+    Position pos=locate(v,key);
+    size_t n=v.obj->len, at=pos.at;
+    bool found=pos.found;
     if (erase && !found) return v;
     size_t from=at+(found?2:0), to=at+(erase?0:2);
     V copy=aggregate(KG_MAP,plus(to,n-from));

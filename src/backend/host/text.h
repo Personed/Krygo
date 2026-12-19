@@ -1,19 +1,30 @@
 /* Strings are UTF-8 byte ranges. A trailing zero is for C APIs only. */
-typedef struct { char *p; size_t n, cap; } Buffer;
-static void append(Buffer *b, const char *s, size_t n) {
+typedef struct { char *p; size_t n, cap; bool borrowed; } Buffer;
+static __attribute__((cold)) void grow_buffer(Buffer *b, size_t end) {
+    b->cap=plus(end,plus(end/2,32));
+    if (b->borrowed) {
+        char *p=reserve(NULL,b->cap);
+        memcpy(p,b->p,b->n);
+        b->p=p;
+        b->borrowed=false;
+    } else b->p=reserve(b->p,b->cap);
+}
+/* Keep one copy of the checked range append. Single-byte writes in
+ * Unicode conversion and JSON can bypass the general memcpy path. */
+static __attribute__((noinline)) void append(Buffer *b, const char *s, size_t n) {
     if (!n) return;
     size_t end=plus(b->n,n);
-    if (end>b->cap) {
-        b->cap=plus(end,plus(end/2,32));
-        b->p=reserve(b->p,b->cap);
-    }
+    if (end>b->cap) grow_buffer(b,end);
     memcpy(b->p+b->n,s,n);
     b->n=end;
 }
-static void put_byte(Buffer *b, char c) { append(b,&c,1); }
+static void put_byte(Buffer *b, char c) {
+    if (b->n==b->cap) grow_buffer(b,plus(b->n,1));
+    b->p[b->n++]=c;
+}
 /* Only freshly allocated heap strings have writable storage. */
 static char *storage(V v) { return (char *)v.obj->data; }
-static V fresh_text(size_t n) {
+static __attribute__((noinline)) V fresh_text(size_t n) {
     V v=object(KG_STRING,n,plus(n,1));
     storage(v)[n]=0;
     return v;
@@ -29,15 +40,15 @@ static V string(const char *s) { return text(s,strlen(s)); }
 static V err(const char *s) { return variant("Err",string(s)); }
 static V take_text(Buffer *b) {
     V t=text(b->p,b->n);
-    free(b->p);
+    if (!b->borrowed) free(b->p);
     return t;
 }
 static V concat(V a, V b) {
-    if (!count(a)) return b;
-    if (!count(b)) return a;
-    V v=fresh_text(plus(count(a),count(b)));
-    memcpy(storage(v),bytes(a),count(a));
-    memcpy(storage(v)+count(a),bytes(b),count(b));
+    if (!byte_length(a)) return b;
+    if (!byte_length(b)) return a;
+    V v=fresh_text(plus(byte_length(a),byte_length(b)));
+    memcpy(storage(v),bytes(a),byte_length(a));
+    memcpy(storage(v)+byte_length(a),bytes(b),byte_length(b));
     return v;
 }
 /* Consume exactly one scalar. Reject surrogate code points, overlong forms
@@ -66,9 +77,21 @@ static bool utf8(const char *p,size_t n) {
     return true;
 }
 static V k_len(V v) {
-    if (v.kind!=KG_STRING) return integer((int64_t)count(v));
-    size_t len=0;
-    for (size_t i=0; i<count(v); i++) len+=((bytes(v)[i]&192)!=128);
+    if (v.obj->chars) return integer(v.obj->chars);
+    size_t n=byte_length(v), len=n, i=0;
+    const char *s=bytes(v);
+    /* Count bytes other than 10xxxxxx. Each byte of bits is zero or one.
+     * Multiplying by eight ones sums these flags in the high byte. memcpy
+     * needs no alignment, and the sum is independent of byte order. */
+    const uint64_t ones=UINT64_C(0x0101010101010101);
+    for (; n-i>=8; i+=8) {
+        uint64_t word;
+        memcpy(&word,s+i,sizeof word);
+        uint64_t bits=(word & ~(word<<1) & (ones<<7))>>7;
+        len-=(size_t)((bits*ones)>>56);
+    }
+    for (; i<n; i++) len-=((s[i]&192)==128);
+    if (len<=UINT32_MAX) v.obj->chars=(uint32_t)len;
     return integer((int64_t)len);
 }
 static bool whitespace(int c) {
@@ -77,18 +100,27 @@ static bool whitespace(int c) {
            c==0x202f || c==0x205f || c==0x3000;
 }
 static V k_trim(V v) {
-    size_t start=0,end=0;
-    for (size_t i=0; i<count(v);) {
-        int c=decode(bytes(v),count(v),&i);
-        if (!whitespace(c)) end=i;
-        else if (!end) start=i;
+    const char *s=bytes(v);
+    size_t start=0, end=byte_length(v);
+    while (start<end) {
+        size_t next=start;
+        if (!whitespace(decode(s,end,&next))) break;
+        start=next;
     }
-    if (!start && end==count(v)) return v;
-    return end ? text(bytes(v)+start,end-start) : string("");
+    /* Valid UTF-8 lets us walk backwards to the start of the last scalar. */
+    while (end>start) {
+        size_t last=end-1;
+        while (((unsigned char)s[last]&192)==128) last--;
+        size_t at=last;
+        if (!whitespace(decode(s,end,&at))) break;
+        end=last;
+    }
+    if (!start && end==byte_length(v)) return v;
+    return text(s+start,end-start);
 }
 static bool parse_integer(V v, int64_t *result) {
     const char *p=bytes(v);
-    size_t n=count(v);
+    size_t n=byte_length(v);
     if (!n || (*p!='-' && *p!='+' && (*p<'0' || *p>'9'))) return false;
     char *end;
     errno=0;
@@ -103,6 +135,7 @@ static V k_parse_int_or(V v,V fallback) {
     int64_t x;
     return parse_integer(v,&x) ? integer(x) : fallback;
 }
+#ifdef KG_MATH
 /* Find a decimal precision that round-trips, expanding scientific notation
  * for console display. Json::Float retains a decimal point or exponent. */
 static V decimal(double x, bool json) {
@@ -142,28 +175,25 @@ static V decimal(double x, bool json) {
     }
     return take_text(&b);
 }
+#endif
 static V k_str(V v) {
     if (v.kind==KG_STRING) return v;
     if (v.kind==KG_BOOLEAN) return string(v.i ? "true" : "false");
+#ifdef KG_MATH
     if (v.kind==KG_FLOATVAL) return decimal(v.f,false);
+#endif
     char buf[32];
     snprintf(buf,sizeof buf,"%" PRId64,v.i);
     return string(buf);
 }
-static V k_print_int(V v) {
-    if (printf("%" PRId64 "\n",v.i)<0 || fflush(stdout)) die("console write failed");
-    return unit();
-}
-static V k_print_bool(V v) {
-    if (puts(v.i ? "true" : "false")==EOF || fflush(stdout)) die("console write failed");
-    return unit();
-}
 static V k_print_text(V v) {
-    if (fwrite(bytes(v),1,count(v),stdout)!=count(v) ||
+    if (fwrite(bytes(v),1,byte_length(v),stdout)!=byte_length(v) ||
         putchar('\n')==EOF || fflush(stdout)) die("console write failed");
     return unit();
 }
+#ifdef KG_MATH
 static V k_print_float(V value) { return k_print_text(decimal(value.f,false)); }
+#endif
 static int input_byte(void) {
 #if defined(__APPLE__) || defined(__linux__)
     /* The C11 runtime is single-threaded and owns stdin. Keep stdio's
@@ -207,8 +237,8 @@ static V k_input(void) {
 static V join_strings(const V *parts,size_t n,const char *sep,size_t width) {
     if (!n) return string("");
     if (n==1) return parts[0];
-    size_t size=count(parts[0]);
-    for (size_t i=1; i<n; i++) size=plus(size,plus(width,count(parts[i])));
+    size_t size=byte_length(parts[0]);
+    for (size_t i=1; i<n; i++) size=plus(size,plus(width,byte_length(parts[i])));
     V v=fresh_text(size);
     char *out=storage(v);
     for (size_t i=0; i<n; i++) {
@@ -216,30 +246,33 @@ static V join_strings(const V *parts,size_t n,const char *sep,size_t width) {
             memcpy(out,sep,width);
             out+=width;
         }
-        memcpy(out,bytes(parts[i]),count(parts[i]));
-        out+=count(parts[i]);
+        memcpy(out,bytes(parts[i]),byte_length(parts[i]));
+        out+=byte_length(parts[i]);
     }
     return v;
 }
+static V join_parts(const V *parts,size_t n,V sep) {
+    return join_strings(parts,n,bytes(sep),byte_length(sep));
+}
 static V k_text_join(V parts,V sep) {
-    return join_strings(parts.obj->data,count(parts),bytes(sep),count(sep));
+    return join_strings(parts.obj->data,count(parts),bytes(sep),byte_length(sep));
 }
 static V join_values(V *parts,size_t n) {
     for (size_t i=0; i<n; i++) parts[i]=k_str(parts[i]);
     return join_strings(parts,n,"",0);
 }
 static bool at_text(V s,V sub,size_t i) {
-    return count(sub)<=count(s)-i && !memcmp(bytes(s)+i,bytes(sub),count(sub));
+    return byte_length(sub)<=byte_length(s)-i && !memcmp(bytes(s)+i,bytes(sub),byte_length(sub));
 }
 static V k_text_starts_with(V s,V sub) { return k_bool(at_text(s,sub,0)); }
 static V k_text_ends_with(V s,V sub) {
-    return k_bool(count(sub)<=count(s) && at_text(s,sub,count(s)-count(sub)));
+    return k_bool(byte_length(sub)<=byte_length(s) && at_text(s,sub,byte_length(s)-byte_length(sub)));
 }
 /* For a nonempty needle, the byte length of s denotes no match. A
  * valid UTF-8 needle can only begin at a scalar boundary. */
 static size_t find_text(V s,V sub,size_t start) {
     const char *p=bytes(s), *q=bytes(sub);
-    size_t n=count(s), m=count(sub);
+    size_t n=byte_length(s), m=byte_length(sub);
     while (m<=n-start) {
         const char *hit=memchr(p+start,(unsigned char)q[0],n-start-m+1);
         if (!hit) break;
@@ -249,7 +282,7 @@ static size_t find_text(V s,V sub,size_t start) {
     return n;
 }
 static V k_text_contains(V s,V sub) {
-    return k_bool(!count(sub) || find_text(s,sub,0)<count(s));
+    return k_bool(!byte_length(sub) || find_text(s,sub,0)<byte_length(s));
 }
 typedef struct { V *p; size_t n, cap; } Vector;
 static void insert_item(Vector *xs, V v) {
@@ -261,7 +294,7 @@ static void insert_item(Vector *xs, V v) {
     xs->p[xs->n++]=v;
 }
 static V split_scalars(V s) {
-    size_t n=count(s);
+    size_t n=byte_length(s);
     size_t chars=(size_t)k_len(s).i;
     V xs=aggregate(KG_SEQ,plus(chars,2));
     xs.obj->data[0]=xs.obj->data[chars+1]=string("");
@@ -274,7 +307,7 @@ static V split_scalars(V s) {
     return xs;
 }
 static V split(V s,V sep,bool lines) {
-    size_t n=count(s), m=count(sep);
+    size_t n=byte_length(s), m=byte_length(sep);
     /* Count non-overlapping delimiters before allocating the result. */
     size_t fields=0, start=0;
     for (size_t at; (at=find_text(s,sep,start))<n; start=at+m) fields++;
@@ -293,7 +326,7 @@ static V split(V s,V sep,bool lines) {
 }
 static V k_split_nonempty(V s,V sep) { return split(s,sep,false); }
 static V k_split(V s,V sep) {
-    return count(sep) ? k_split_nonempty(s,sep) : split_scalars(s);
+    return byte_length(sep) ? k_split_nonempty(s,sep) : split_scalars(s);
 }
 static V k_text_lines(V s) {
     static Object lf={.tag="\n", .len=1, .marked=true};
@@ -303,45 +336,46 @@ static V k_text_lines(V s) {
  * original string and patch one fresh copy, even for overlapping needles. */
 static V k_replace_fixed(V s, V from, V to) {
     size_t at=find_text(s,from,0);
-    if (at==count(s)) return s;
-    V v=text(bytes(s),count(s));
+    if (at==byte_length(s)) return s;
+    V v=text(bytes(s),byte_length(s));
     do {
-        memcpy(storage(v)+at,bytes(to),count(from));
-        at=find_text(s,from,at+count(from));
-    } while (at<count(s));
+        memcpy(storage(v)+at,bytes(to),byte_length(from));
+        at=find_text(s,from,at+byte_length(from));
+    } while (at<byte_length(s));
     return v;
 }
 static V k_text_replace(V s, V from, V to) {
-    if (!count(from)) {
+    if (!byte_length(from)) {
         /* Insert at scalar boundaries, including both ends. */
-        if (!count(to)) return s;
+        if (!byte_length(to)) return s;
         size_t gaps=plus((size_t)k_len(s).i,1);
-        if (gaps>SIZE_MAX/count(to)) die("size overflow");
-        V result=fresh_text(plus(count(s),gaps*count(to)));
+        if (gaps>SIZE_MAX/byte_length(to)) die("size overflow");
+        V result=fresh_text(plus(byte_length(s),gaps*byte_length(to)));
         char *dst=storage(result);
         size_t at=0;
         for (;;) {
-            memcpy(dst,bytes(to),count(to));
-            dst+=count(to);
-            if (at==count(s)) break;
+            memcpy(dst,bytes(to),byte_length(to));
+            dst+=byte_length(to);
+            if (at==byte_length(s)) break;
             size_t start=at;
-            decode(bytes(s),count(s),&at);
+            decode(bytes(s),byte_length(s),&at);
             memcpy(dst,bytes(s)+start,at-start);
             dst+=at-start;
         }
         return result;
     }
-    if (count(from)==count(to)) return k_replace_fixed(s,from,to);
+    if (byte_length(from)==byte_length(to)) return k_replace_fixed(s,from,to);
     size_t at=find_text(s,from,0);
-    if (at==count(s)) return s;
-    Buffer out={0};
+    if (at==byte_length(s)) return s;
+    char small[128];
+    Buffer out={.p=small, .cap=sizeof small, .borrowed=true};
     size_t start=0;
     do {
         append(&out,bytes(s)+start,at-start);
-        append(&out,bytes(to),count(to));
-        start=at+count(from);
+        append(&out,bytes(to),byte_length(to));
+        start=at+byte_length(from);
         at=find_text(s,from,start);
-    } while (at<count(s));
-    append(&out,bytes(s)+start,count(s)-start);
+    } while (at<byte_length(s));
+    append(&out,bytes(s)+start,byte_length(s)-start);
     return take_text(&out);
 }

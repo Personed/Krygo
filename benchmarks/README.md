@@ -51,7 +51,7 @@ These are end-to-end CLI measurements. They do not estimate steady-state JVM thr
 
 ## Compare two C11 builds
 
-[Results against 0.7.1](results/c11-builds/README.md) · [Earlier comparison with 0.7.0](results/c11/README.md) · [Comparison script](compare_host.py) · [Mixed UTF-8 workload](host/utf8.kg)
+[Builds, strings and GC](results/text-gc/README.md) · [Collection updates](results/collections/README.md) · [Results against 0.7.1](results/c11-builds/README.md) · [Earlier comparison with 0.7.0](results/c11/README.md) · [Comparison script](compare_host.py) · [Mixed UTF-8 workload](host/utf8.kg)
 
 Use Git, Python 3.12, Cargo, stable Rust and a C compiler in a clean checkout. Choose GCC on Linux, Apple Clang on macOS or MinGW-w64 GCC on Windows. The Linux x86-64 diagnostics require a GNU-compatible linker with `--wrap`. Use `python` in place of `python3` on Windows.
 
@@ -60,7 +60,17 @@ git worktree add --detach ../krygo-071 v0.7.1
 python3 -X utf8 benchmarks/compare_host.py --baseline ../krygo-071 --build-samples 12 --samples 60
 ```
 
-The runner builds both Krygo compilers in release mode. Each one compiles the same five programs with `--target host`. In addition to the four cases above, `utf8` creates 100,000 labels using trimming, a four-byte delimiter, Unicode case conversion, a join and replacement. The program must print `1275000`. Embedded tests check the individual labels.
+The runner builds both Krygo compilers in release mode. Each compiler builds the same nine programs with `--target host`. The four cases above are joined by five additional workloads. The [reference tests](test_compare_host.py) independently calculate the collection, text and telemetry checksums.
+
+| Workload | Operations | Required stdout |
+| --- | --- | ---: |
+| [utf8](host/utf8.kg) | Transform 100,000 labels with trimming, splitting on a four-byte separator, case conversion, joining and replacement | `1275000` |
+| [list](host/list.kg) | Append 4,096 lap times, keep the original session, update each time and sum both versions | `737130486` |
+| [map](host/map.kg) | Apply 16,384 awards to 1,024 drivers, preserve the standings, remove 256 entries and sum the original points and ID-weighted remaining scores | `81995244` |
+| [strings](host/strings.kg) | Assemble and trim 80,000 multilingual race messages. Measure the feed and the new messages in Unicode scalar values and detect the finish flag | `6799862` |
+| [gc](host/gc.kg) | Replace 250,000 telemetry records in a 128-entry window. Keep a snapshot every 4,096 updates and read sector times from both windows | `62040586285` |
+
+The new cases include allocation, garbage collection and process startup. Lists grow incrementally. Driver IDs repeat, so most map writes replace an existing score. Random insertion into a large ordered map can still require moving a suffix of the table.
 
 The runner discards the first build and the first execution of each program. Both sample counts must be even so that each version goes first equally often. Every build creates a fresh executable without Krygo's incremental cache. Build times include compiler startup, C compilation and linking. The runner measures the resulting executable in bytes. The separate `compiler_bytes` field records the sizes of the two Krygo CLIs.
 
@@ -69,6 +79,8 @@ By default, each version gets six builds and 20 process launches per case. The r
 On pull requests, CI compares the proposed merge with its base. Download `krygo-c11-Windows-X64`, `krygo-c11-macOS-ARM64` or the `c11/` directory inside `krygo-benchmarks-linux-x64`.
 
 Linux x86-64 allocation measurements use a separate build with [GNU linker wrappers](host/allocations.c). The counters cover calls from the generated executable to `malloc`, `calloc` and `realloc`, including temporary buffers. They exclude calls made inside shared libraries. A resize counts its full requested size. The sum of all requested bytes over the run can greatly exceed the peak managed heap reported by `KRYGO_MEMORY_STATS`. Neither metric measures total process RSS.
+
+The Linux diagnostics also request `KRYGO_GC_STATS=1`. The `reserved_peak` value is the maximum simultaneous size of active and cached objects, including their headers. The runner checks that cached blocks have been released at exit and that the reserved peak stays within 128 KiB of the active peak. The block reuse table uses the active peak for a baseline without a cache. Allocator calls, reused blocks and collection cycles answer different questions. A block can be reused many times across successive collections.
 
 ## Share a run
 

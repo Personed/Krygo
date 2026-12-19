@@ -3,6 +3,7 @@ import json
 import os
 from pathlib import Path
 import platform
+import random
 import re
 import subprocess
 import tempfile
@@ -151,6 +152,12 @@ fn main() uses Console {
     assert_eq(text::join([], ","), "")
     assert_eq(text::join(["x"], ","), "x")
     assert_eq(text::join(["a","b",""], "🔥"), "a🔥b🔥")
+    // A separator with effects must run last, even for an empty list.
+    assert_eq(text::join([str(number()), str(index())], fallback()), "123other 39990")
+    assert_eq(text::join([], fallback()), "")
+    assert_eq(trim("　   　"), "")
+    assert_eq(trim("　🚗  🚗　"), "🚗  🚗")
+    assert_eq(trim("🚗"), "🚗")
     assert(text::contains("x🚗é", "🚗é"))
     assert(text::contains("", ""))
     assert(!text::contains("abc", "abcde"))
@@ -180,8 +187,59 @@ fn main() uses FileRead, FileWrite {
 '''
 
 
+def mixed_collections(run):
+    """Model each edit with independent Python snapshots and compare every row."""
+    rng = random.Random(74)
+    laps, scores, saved, prior = [], {}, [], {}
+    stream, expected = [], []
+
+    def get(xs, i, default=0):
+        return xs[i] if 0 <= i < len(xs) else default
+
+    for _ in range(12000):
+        op, i, v = rng.randrange(10), rng.randint(-12, 52), rng.randrange(-25000, 25000)
+        stream.append(f"{op},{i},{v}")
+        if op == 0:
+            laps.append(v)
+        elif op == 1:
+            if 0 <= i < len(laps):
+                laps[i] = v
+        elif op == 2:
+            scores[i] = v
+        elif op == 3:
+            scores.pop(i, None)
+        elif op == 4:
+            saved, prior = laps.copy(), scores.copy()
+        elif op == 5:
+            laps, scores = saved.copy(), prior.copy()
+        elif op == 6:
+            scores[i] = scores.get(i, 0) + v
+        elif op == 7:
+            if 0 <= i < len(laps):
+                laps[i] = scores.get(i, 0)
+            else:
+                laps = saved.copy()
+        elif op == 8:
+            laps.append(get(laps, i, -1))
+        else:
+            saved = laps + [v]
+            prior = {**scores, i: v}
+        total = sum((k + 3) * value for k, value in scores.items())
+        expected.append(f"{len(laps)} {get(laps, i)} {len(saved)} {get(saved, i)} "
+                        f"{len(scores)} {total} {len(prior)} {prior.get(i, 0)}")
+
+    data = "\n".join([str(len(stream)), *stream, ""])
+    out, stats = run(CLI, "run", ROOT / "tests/host_collections.kg", "--target", "host",
+                     stdin=data)
+    assert "live=0 " in stats, stats
+    for step, (actual, reference) in enumerate(zip(out.splitlines(), expected, strict=True)):
+        assert actual == reference, (step, stream[step], actual, reference)
+    print(f"Verified {len(stream)} collection edits. {stats.strip()}")
+
+
 def exercise(root):
-    env = dict(os.environ, RUSTC=str(root / "missing-rustc"), KRYGO_MEMORY_STATS="1")
+    env = dict(os.environ, RUSTC=str(root / "missing-rustc"),
+               KRYGO_MEMORY_STATS="1", KRYGO_GC_STATS="1")
 
     def run(*cmd, stdin="", fail=False):
         data = stdin.encode() if isinstance(stdin, str) else stdin
@@ -211,12 +269,46 @@ def exercise(root):
         out, stats = run(CLI, "test", EXAMPLES / name, "--target", "native")
         assert out.endswith(f"{expected} passed\n") and "live=0 " in stats, (out, stats)
 
+    out, stats = run(CLI, "test", ROOT / "tests/host_collections.kg", "--target", "host")
+    assert out.endswith("5 passed\n") and "live=0 " in stats, (out, stats)
+    mixed_collections(run)
+    for case, expected in [("list", "737130486"), ("map", "81995244")]:
+        source = ROOT / "benchmarks/host" / f"{case}.kg"
+        out, stats = run(CLI, "run", source, "--target", "host")
+        assert out.strip() == expected and "live=0 " in stats, (out, stats)
+        # Copying on every update used to trigger thousands of collections.
+        # Leave headroom for object layout differences. Never gate on timing.
+        assert int(re.search(r"collections=(\d+)", stats)[1]) < 50, stats
+
+    for case, expected in [("strings", "6799862"), ("gc", "62040586285")]:
+        source = ROOT / "benchmarks/host" / f"{case}.kg"
+        out, stats = run(CLI, "run", source, "--target", "host")
+        assert out.strip() == expected and "live=0 " in stats, (out, stats)
+        peak = int(re.search(r" peak=(\d+)", stats)[1])
+        reuse = re.search(r"reused=(\d+) reserved_peak=(\d+) cached=(\d+)", stats)
+        assert reuse, stats
+        hits, reserved, cached = map(int, reuse.groups())
+        assert hits > 0 and peak <= reserved <= peak + 128 * 1024 and cached == 0, stats
+        print(f"{case} verified. {stats.strip()}")
+
     mixed = ROOT / "benchmarks/host/utf8.kg"
     out, _ = run(CLI, "test", mixed, "--target", "host")
     assert out.endswith("1 passed\n"), out
     app, _ = build(mixed, "utf8", "host")
     out, stats = run(app)
     assert out == "1275000\n" and "live=0 " in stats, (out, stats)
+
+    # The emitter selects math independently of text. No string expression
+    # in either program can implicitly pull in formatting or math headers.
+    (root / "float.kg").write_text(
+        'import std::math fn main() uses Console { print(math::sqrt(36.0).unwrap_or(0.0)) }')
+    out, stats = run(CLI, "run", "float.kg", "--target", "host")
+    assert out == "6\n" and "live=0 " in stats, (out, stats)
+    (root / "keys.kg").write_text(
+        'fn main() { var xs = {true: 7} xs = put(xs, false, 3) xs = put(xs, true, 9) '
+        'assert_eq(keys(xs), [false, true]) assert_eq(xs[true], Some(9)) '
+        'xs = remove(xs, false) assert_eq(len(xs), 1) }')
+    run(CLI, "run", "keys.kg", "--target", "host")
 
     (root / "scalars.kg").write_text(SCALARS, encoding="utf-8")
     scalars, _ = build("scalars.kg", "scalars", "host")
@@ -232,7 +324,7 @@ def exercise(root):
     long_line = "à" * 32768
     payload = f"retained 🚗\r\n-9223372036854775808\n{row}\r\n{long_line}\r\nlast"
     out, stats = run(text, stdin=payload)
-    assert out == ("list\nindex\nfallback\nnumber\nretained 🚗\n"
+    assert out == ("list\nindex\nfallback\nnumber\nnumber\nindex\nfallback\nfallback\nretained 🚗\n"
                    + row.replace(",", "|") + "\n" + long_line + "\nlast\n"), out
     assert "live=0 " in stats
     for invalid in (b"\xc0\x80", b"\xed\xa0\x80", b"\xf4\x90\x80\x80", b"x" * 255 + b"\xf0\x9f"):

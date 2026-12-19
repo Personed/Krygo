@@ -138,8 +138,8 @@ bad:
     return unit();
 }
 static V k_json_parse(V s) {
-    if (count(s)>JSON_LIMIT) return err("JSON exceeds 1 MiB");
-    Reader r={bytes(s),0,count(s)};
+    if (byte_length(s)>JSON_LIMIT) return err("JSON exceeds 1 MiB");
+    Reader r={bytes(s),0,byte_length(s)};
     V value=read_value(&r,0);
     spaces(&r);
     if (value.kind==KG_UNIT || r.at!=r.n) {
@@ -151,7 +151,7 @@ static V k_json_parse(V s) {
 }
 static bool quote_json(Buffer *out,V s) {
     put_byte(out,'"');
-    for (size_t i=0; i<count(s); i++) {
+    for (size_t i=0; i<byte_length(s); i++) {
         if (out->n>JSON_LIMIT) return false;
         unsigned char c=(unsigned char)bytes(s)[i];
         const char *escapes="\"\\\b\f\n\r\t";
@@ -189,7 +189,7 @@ static bool encode_json(Buffer *out, V value, unsigned depth) {
     } else {
         if (x.kind==KG_FLOATVAL && !isfinite(x.f)) return false;
         V raw=x.kind==KG_FLOATVAL ? decimal(x.f,true) : k_str(x);
-        append(out,bytes(raw),count(raw));
+        append(out,bytes(raw),byte_length(raw));
     }
     return out->n<=JSON_LIMIT;
 }
