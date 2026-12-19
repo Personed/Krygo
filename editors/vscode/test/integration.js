@@ -27,12 +27,20 @@ exports.run = async function () {
     assert.ok(vscode.languages.getDiagnostics(uri).some(d => d.code === 'E040'));
     const edit = new vscode.WorkspaceEdit();
     edit.replace(uri, new vscode.Range(doc.positionAt(0), doc.positionAt(doc.getText().length)),
-        'import std::task\nfn main() uses Console { print("driver") }\n');
+        'import cup as c\nfn main() uses Console { print("🏁") print(c::score()) }\n');
     await vscode.workspace.applyEdit(edit);
     for (let i = 0; i < 100 && vscode.languages.getDiagnostics(uri).length; i++) {
         await new Promise(resolve => setTimeout(resolve, 100));
     }
     assert.equal(vscode.languages.getDiagnostics(uri).length, 0);
+    const locations = await vscode.commands.executeCommand('vscode.executeDefinitionProvider',
+        uri, doc.positionAt(doc.getText().indexOf('score') + 1));
+    assert.ok(locations?.length, 'expected an imported definition in the unsaved buffer');
+    const target = locations[0];
+    assert.equal((target.uri || target.targetUri).path.split('/').pop(), 'cup.kg');
+    const start = (target.range || target.targetSelectionRange).start;
+    assert.equal(start.line, 1);
+    assert.equal(start.character, 7);
     await doc.save();
     console.log('Krygo VSIX verified in VS Code');
 };

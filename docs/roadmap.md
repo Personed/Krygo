@@ -2,6 +2,13 @@
 
 Krygo's goal is to keep effects visible as programs grow. For a proposed feature, consider how it reads, how failures are diagnosed and what a recording must contain to replay it. Future milestones are proposals without release dates.
 
+## Implemented in 0.5.0
+
+- [Task batches](concurrency.md#batches-with-effects) support controlled I/O, failure boundaries and replay in input order.
+- [HTTPS](server.md#https) uses TLS 1.3 with runtime certificates.
+- [Dependencies](projects.md#transitive-dependencies) resolve transitively with one source per alias and verified offline snapshots.
+- [Editor navigation](tooling.md) resolves local and imported declarations. CI provides downloadable compilers and the tested VSIX.
+
 ## Implemented in 0.4.0
 
 - [Concurrent pure tasks](concurrency.md) support bounded spawning, joining and ordered parallel mapping.
@@ -27,13 +34,13 @@ The previous alpha introduced native executables, typed bindings, effect declara
 
 ## Tools and performance
 
-- Explore a hosted package registry and transitive version resolution.
-- Extend editor support with cross-file navigation, incremental checking and reproducible compiler distributions.
+- Explore a hosted package registry and reconciliation of compatible version requirements.
+- Explore incremental checking, indexed workspaces and reproducible compiler builds.
 - Measure compilation time, executable size, peak memory and runtime on portable benchmarks.
 - Explore a native backend behind the typed IR, a C calling convention and WebAssembly.
 
 ## Research
 
-- Evaluate concurrent effectful tasks with cancellation and a recorded task schedule.
+- Evaluate cooperative cancellation of running tasks and finer network permissions.
 - Explore replay checkpoints, trace redaction and source-level debugging.
 - Try the same core library in a service and a graphical application before committing to a UI toolkit.

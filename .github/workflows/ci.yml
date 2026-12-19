@@ -22,7 +22,7 @@ jobs:
       - name: Check compiler and embedded runtime formatting
         run: |
           cargo fmt --check
-          rustfmt --edition 2021 --check src/runtime.rs src/runtime/files.rs src/runtime/http.rs src/runtime/json.rs src/runtime/stdlib.rs src/runtime/tasks.rs src/runtime/server.rs
+          rustfmt --edition 2021 --check src/runtime.rs src/runtime/files.rs src/runtime/http.rs src/runtime/json.rs src/runtime/stdlib.rs src/runtime/tasks.rs src/runtime/server.rs src/runtime/transport.rs
       - run: cargo clippy --all-targets --locked -- -D warnings
       - run: cargo test --locked
       - run: cargo build --release --locked
@@ -33,12 +33,17 @@ jobs:
         run: |
           python tests/git_packages.py
           python tests/server.py
+      - name: Exercise parallel HTTP requests
+        run: python tests/batch.py
+      - name: Verify a TLS 1.3 server and replay it offline
+        run: python tests/tls.py
       - run: cargo run --locked -- test examples/podium.kg
       - name: Check the optimized compiler on examples and the Vértice package
         run: |
           cargo run --release --locked -- fmt --check examples
           cargo run --release --locked -- test examples/scoring
           cargo run --release --locked -- test examples/tasks.kg
+          cargo run --release --locked -- test examples/batch.kg
           cargo run --release --locked -- test examples/server.kg
           cargo run --release --locked -- test examples/vertice/api.kg
           cargo run --release --locked -- test examples/collections.kg
@@ -60,6 +65,17 @@ jobs:
           echo 'import cup fn main() uses Console { print(cup::score([1, 2, 1])) }' > main.kg
           krygo fetch --locked
           test "$(krygo run)" = 68
+
+      - name: Stage and test the native compiler
+        run: python scripts/distribute.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: krygo-${{ runner.os }}-${{ runner.arch }}
+          path: |
+            target/distribution/krygo*
+            target/distribution/SHA256SUMS
+            target/distribution/INSTALL.txt
+          if-no-files-found: error
 
   vscode:
     runs-on: ubuntu-latest

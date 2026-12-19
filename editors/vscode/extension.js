@@ -2,7 +2,7 @@
 
 const vscode = require('vscode');
 const path = require('node:path');
-const { completions, utf16, invoke } = require('./core');
+const { completions, utf16, scalarColumn, invoke } = require('./core');
 
 const language = { language: 'krygo', scheme: 'file' };
 const cfg = doc => vscode.workspace.getConfiguration('krygo', doc.uri);
@@ -101,6 +101,31 @@ function activate(context) {
             const key = doc.uri.toString();
             cancel(key);
             if (results.delete(key)) refresh();
+        }),
+        vscode.languages.registerDefinitionProvider(language, {
+            async provideDefinition(doc, position, token) {
+                if (!vscode.workspace.isTrusted || token.isCancellationRequested) return;
+                const version = doc.version;
+                const controller = new AbortController();
+                const cancellation = token.onCancellationRequested(() => controller.abort());
+                const cwd = path.dirname(doc.fileName);
+                try {
+                    const column = scalarColumn(doc.lineAt(position.line).text, position.character);
+                    const result = await invoke(binary(doc), ['definition', doc.fileName,
+                        String(position.line + 1), String(column), '--stdin'], cwd,
+                        doc.getText(), controller.signal);
+                    if (!result || token.isCancellationRequested || doc.version !== version) return;
+                    const uri = vscode.Uri.file(path.resolve(cwd, result.file));
+                    const source = uri.toString() === doc.uri.toString() ? doc.getText() :
+                        Buffer.from(await vscode.workspace.fs.readFile(uri)).toString('utf8');
+                    if (token.isCancellationRequested || doc.version !== version) return;
+                    const line = result.line - 1;
+                    const character = utf16(source.split(/\r?\n/)[line] || '', result.column);
+                    return new vscode.Location(uri, new vscode.Position(line, character));
+                } catch (error) {
+                    if (!token.isCancellationRequested) output.appendLine(error.message);
+                } finally { cancellation.dispose(); }
+            }
         }),
         vscode.languages.registerDocumentFormattingEditProvider(language, {
             async provideDocumentFormattingEdits(doc, options, token) {

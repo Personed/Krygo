@@ -121,6 +121,10 @@ fn expr(e: &Expr) -> String {
             code
         }
         Kind::ParallelMap(items, n) => format!("parallel_map({},function_{n})", expr(items)),
+        Kind::Batch(items, limit, n, fallible) => {
+            let op = if *fallible { "try_map" } else { "batch" };
+            format!("rt.task_{op}({},{},function_{n})", expr(items), expr(limit))
+        }
         Kind::Serve(addr, count, n) => format!(
             "rt.serve({},{},|ctx,req|function_{n}(ctx,req).into())",
             expr(addr),
@@ -333,6 +337,7 @@ pub(crate) fn rust(program: &Program, target: Target) -> String {
         include_str!("runtime/files.rs"),
         include_str!("runtime/http.rs"),
         include_str!("runtime/tasks.rs"),
+        include_str!("runtime/transport.rs"),
         include_str!("runtime/server.rs"),
     ] {
         out.push_str(source);

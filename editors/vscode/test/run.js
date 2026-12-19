@@ -6,6 +6,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'krygo-vscode-'));
 fs.writeFileSync(path.join(workspace, 'sample.kg'), 'import std::task\nfn main(){print("driver")}');
+fs.writeFileSync(path.join(workspace, 'cup.kg'), '// Library\npub fn score() -> Int { return 42 }\n');
 runTests({
     extensionDevelopmentPath: path.resolve(process.argv[2] || path.join(__dirname, '..')),
     extensionTestsPath: require.resolve('./integration'),

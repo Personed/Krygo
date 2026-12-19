@@ -5,7 +5,7 @@ use super::{
     manifest::{self, Manifest},
     Command, Path, PathBuf, Result, Scratch,
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 use std::process::Stdio;
 
@@ -216,7 +216,7 @@ fn checked_name(path: &str) -> bool {
 }
 fn insert(files: &mut Sources, name: &str, bytes: Vec<u8>) -> Result<()> {
     if files.len() >= 256
-        || !checked_name(name)
+        || (name != "krygo.toml" && !checked_name(name))
         || std::str::from_utf8(&bytes).is_err()
         || bytes.len() as u64 > MAX_SOURCE
         || files.values().map(|f| f.len() as u64).sum::<u64>() + bytes.len() as u64 > MAX_PACKAGE
@@ -258,7 +258,7 @@ fn download(source: &str, locked: Option<&Pin>) -> Result<(Pin, Sources)> {
     let mut files = Sources::new();
     for line in listing.lines() {
         let (info, path) = line.split_once('\t').ok_or("invalid Git tree")?;
-        if !path.ends_with(".kg") {
+        if path != "krygo.toml" && !path.ends_with(".kg") {
             continue;
         }
         let parts: Vec<_> = info.split_whitespace().collect();
@@ -278,6 +278,13 @@ fn download(source: &str, locked: Option<&Pin>) -> Result<(Pin, Sources)> {
     }
     if !files.contains_key("lib.kg") {
         return Err("remote package must contain lib.kg".into());
+    }
+    // A pre-0.5 lock can describe the same commit without its manifest.
+    // Restore exactly that snapshot until an explicit update adopts the graph.
+    if let Some(old) = locked {
+        if files.contains_key("krygo.toml") && fingerprint(&files)? != old.snapshot {
+            files.remove("krygo.toml");
+        }
     }
     let pin = Pin {
         source: source.into(),
@@ -382,86 +389,8 @@ fn cached(root: &Path, pin: &Pin, source: Option<&Sources>) -> Result<PathBuf> {
     Ok(folder)
 }
 
-pub fn installed(root: &Path, m: &Manifest) -> Result<BTreeMap<String, PathBuf>> {
-    let mut paths = BTreeMap::new();
-    if m.dependencies.values().any(|s| valid(s)) {
-        let pins = read_pins(root)?;
-        for (name, src) in &m.dependencies {
-            if !valid(src) {
-                continue;
-            }
-            let pin = pins
-                .get(name)
-                .filter(|p| p.source == *src)
-                .ok_or_else(|| format!("{name} is not pinned, run krygo fetch"))?;
-            paths.insert(name.clone(), cached(root, pin, None)?);
-        }
-    }
-    Ok(paths)
-}
-
-fn resolve(source: &str, pin: Option<&Pin>) -> Result<Pin> {
-    let root = Path::new(".");
-    if let Some(old) = pin {
-        if root.join(".krygo").join(&old.snapshot).exists() {
-            cached(root, old, None)?;
-            return Ok(old.clone());
-        }
-    }
-    let (new, files) = download(source, pin)?;
-    cached(root, &new, Some(&files))?;
-    Ok(new)
-}
-
-pub fn sync(locked: bool, update: bool, only: Option<&str>) -> Result<()> {
-    let root = Path::new(".");
-    let m = Manifest::load(root)?.ok_or("no krygo.toml")?;
-    let old = read_pins(root)?;
-    let mut next = Pins::new();
-    if let Some(name) = only {
-        if !m.dependencies.get(name).is_some_and(|s| valid(s)) {
-            return Err(format!("unknown Git dependency '{name}'"));
-        }
-    }
-    for (name, src) in m.dependencies.iter().filter(|(_, src)| valid(src)) {
-        let pin = old.get(name).filter(|p| p.source == *src);
-        if locked && pin.is_none() {
-            return Err(format!("missing or stale lock entry for {name}"));
-        }
-        let fresh = update && only.map_or(true, |n| n == name);
-        let resolved = resolve(src, if fresh { None } else { pin })?;
-        println!("{name} {}", resolved.commit);
-        next.insert(name.clone(), resolved);
-    }
-    if old != next {
-        if locked {
-            return Err("stale krygo.lock".into());
-        }
-        save_pins(&next)?;
-    }
-    Ok(())
-}
-
-// Changing a single dependency must not implicitly fetch other sources
-// from a newly opened project. Resolve it before touching project metadata.
-pub fn edit(name: &str, source: Option<&str>, manifest: &Path, next: &str) -> Result<()> {
-    let root = Path::new(".");
-    let old = read_pins(root)?;
-    let mut pins = old.clone();
-    if let Some(s) = source {
-        let pin = resolve(s, None)?;
-        println!("{name} {}", pin.commit);
-        pins.insert(name.into(), pin);
-    } else {
-        pins.remove(name);
-    }
-    save_pins(&pins)?;
-    if let Err(e) = manifest::replace(manifest, next) {
-        save_pins(&old)?;
-        return Err(e);
-    }
-    Ok(())
-}
+mod resolve;
+pub use resolve::{edit, installed, sync, Libraries};
 
 #[cfg(test)]
 mod tests {

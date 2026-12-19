@@ -4,6 +4,8 @@
 .vscode-test/
 node_modules/
 *.ktr
+__pycache__/
+*.pem
 *.exe
 *.pdb
 *.dSYM/

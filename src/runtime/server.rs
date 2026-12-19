@@ -77,19 +77,11 @@ fn request_head(head: &str) -> Result<(Data_HttpRequest, usize), u16> {
     ))
 }
 
-fn receive_frame(stream: &mut TcpStream) -> Result<String, u16> {
-    let start = Instant::now();
+fn receive_frame(stream: &mut Connection) -> Result<String, u16> {
     let mut buf = Vec::new();
     let mut required = None;
     loop {
         let mut chunk = [0u8; 4096];
-        let remaining = REQUEST_TIME.saturating_sub(start.elapsed());
-        if remaining.is_zero() {
-            return Err(408);
-        }
-        stream
-            .set_read_timeout(Some(remaining))
-            .map_err(|_| 400u16)?;
         let n = stream.read(&mut chunk).map_err(|e| match e.kind() {
             io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock => 408u16,
             _ => 400,
@@ -241,7 +233,7 @@ impl Runtime {
             }
             let listener = TcpListener::bind(address).map_err(|e| e.to_string())?;
             let local = listener.local_addr().map_err(|e| e.to_string())?;
-            eprintln!("krygo: listening on http://{local}");
+            eprintln!("krygo: listening on {}://{local}", self.transport.scheme());
             socket = Some(listener);
             Ok(String::new())
         })?;
@@ -249,11 +241,12 @@ impl Runtime {
         while limit == 0 || served < limit {
             let mut connection = None;
             let frame = self.exchange("server.request", &[], || {
-                let (mut stream, _) = socket
+                let (stream, _) = socket
                     .as_ref()
                     .unwrap()
                     .accept()
                     .map_err(|e| format!("accept: {e}"))?;
+                let mut stream = self.transport.wrap(stream)?;
                 let result = receive_frame(&mut stream);
                 connection = Some(stream);
                 result.map_err(|code| code.to_string())
@@ -280,11 +273,7 @@ impl Runtime {
             // A disconnected client cannot stop a long-running listener.
             let _delivery = self.exchange("server.reply", &[&wire], || {
                 let stream = connection.as_mut().unwrap();
-                stream
-                    .set_write_timeout(Some(REQUEST_TIME))
-                    .and_then(|_| stream.write_all(wire.as_bytes()))
-                    .and_then(|_| stream.shutdown(std::net::Shutdown::Write))
-                    .map_err(|e| e.to_string())?;
+                stream.send(wire.as_bytes()).map_err(|e| e.to_string())?;
                 Ok(String::new())
             });
             served += 1;

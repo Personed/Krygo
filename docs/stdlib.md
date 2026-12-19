@@ -4,7 +4,7 @@ Use `import std::text` and call `text::upper("Krygo")`. A module can have a loca
 
 ## Parallel work and HTTP services
 
-- [`std::task`](concurrency.md) provides `spawn`, `join` and ordered parallel `map`. `Task<T>` values represent computations that return `T`.
+- [`std::task`](concurrency.md) provides `spawn`, `join`, ordered parallel `map` and the effect-aware `batch` and `try_map` operations. `Task<T>` values represent computations that return `T`.
 - [`std::http` as a server](server.md) provides `serve` plus `text`, `html` and `json` response builders. Inbound sockets require `Listen` and `--allow-listen IP:PORT`. See [the client section](#http) for outbound requests.
 
 ## Text and math

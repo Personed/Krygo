@@ -88,6 +88,38 @@ impl Context<'_> {
                     Kind::ParallelMap(Box::new(input), f.name),
                 ))
             }
+            "task::batch" | "task::try_map" => {
+                arity(n, 3, args.len())?;
+                let f = self.callback(&args[2].1)?;
+                for effect in f.effects {
+                    if !matches!(effect, Effect::Clock | Effect::FileRead | Effect::Network) {
+                        return Err(args[2].1.at.error(
+                            "E090",
+                            "batch workers may only use Clock, FileRead and Network",
+                        ));
+                    }
+                    self.effect(n, effect)?;
+                }
+                let input =
+                    self.expr(&args[0].1, Some(&Ty::List(Box::new(f.params[0].1.clone()))))?;
+                let limit = self.expr(&args[1].1, Some(&Ty::Int))?;
+                let fallible = path == "task::try_map";
+                let result = if fallible {
+                    let types = f.result.as_named("Result").ok_or_else(|| {
+                        args[2]
+                            .1
+                            .at
+                            .error("E090", "try_map expects a worker returning Result<T, E>")
+                    })?;
+                    Ty::result(Ty::List(Box::new(types[0].clone())), types[1].clone())
+                } else {
+                    Ty::List(Box::new(f.result))
+                };
+                Ok((
+                    result,
+                    Kind::Batch(Box::new(input), Box::new(limit), f.name, fallible),
+                ))
+            }
             "http::serve" => {
                 arity(n, 3, args.len())?;
                 self.effect(n, Effect::Listen)?;

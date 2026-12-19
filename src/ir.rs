@@ -158,6 +158,7 @@ pub enum Kind {
     Call(String, Vec<Ty>, Vec<Expr>),
     Spawn(String, Vec<Ty>, Vec<Expr>),
     ParallelMap(Box<Expr>, String),
+    Batch(Box<Expr>, Box<Expr>, String, bool),
     Serve(Box<Expr>, Box<Expr>, String),
     Record(Vec<(String, Expr)>),
     Variant(String, Vec<Expr>),

@@ -1,7 +1,8 @@
 # Krygo for Visual Studio Code
 
-Open a `.kg` file to activate Krygo. Install the [Krygo compiler](https://github.com/Personed/Krygo) on your PATH or set `krygo.compilerPath` to an absolute executable path in user settings. The compiler and extension should both be version 0.4 or later.
+Open a `.kg` file to activate Krygo. Install the [Krygo compiler](https://github.com/Personed/Krygo) on your PATH or set `krygo.compilerPath` to an absolute executable path in user settings. The compiler and extension should both be version 0.5 or later.
 
+- **Go to Definition** (F12) follows local variables, package imports, aliases, public functions, types and qualified enum variants. It uses the current buffer and saved dependencies.
 - **Format Document** uses `krygo fmt --stdin`. Set `"editor.defaultFormatter": "personed.krygo"` in your `[krygo]` settings to format on save.
 - **Problems** shows the first compiler error as you edit. The active buffer can be unsaved. Imported modules are read from disk. Disable automatic checks with `krygo.diagnostics`.
 - Type `std::` to list modules, then use `task::` or an imported alias to list its functions. The Outline lists functions, records, enums and tests.
@@ -10,7 +11,7 @@ Open a `.kg` file to activate Krygo. Install the [Krygo compiler](https://github
 
 ## Install a local VSIX
 
-Download the `krygo-vscode` artifact from a successful [Compiler workflow](https://github.com/Personed/Krygo/actions), extract the archive and choose **Extensions → Install from VSIX**. You can also run `code --install-extension krygo-0.4.0.vsix`.
+Download the `krygo-vscode` artifact from a successful [Compiler workflow](https://github.com/Personed/Krygo/actions), extract the archive and choose **Extensions → Install from VSIX**. You can also run `code --install-extension krygo-0.5.0.vsix`.
 
 ## Develop
 

@@ -89,6 +89,93 @@ def exercise(root):
     print("Git packages: failure rollback, range, locked restore, update, offline, integrity, remove")
 
 
+
+def transitive(root):
+    repo = root / "repo"
+    repo.mkdir()
+    app = root / "app"
+    run(root, CLI, "new", "app")
+    run(repo, "git", "init", "-b", "main")
+    handler = functools.partial(Handler, directory=str(root))
+    with http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler) as httpd:
+        threading.Thread(target=httpd.serve_forever, daemon=True).start()
+        url = f"http://127.0.0.1:{httpd.server_port}/graph.git"
+        prefix = f"git+{url}#main:"
+
+        def package(name, body, **deps):
+            folder = repo / name
+            folder.mkdir(exist_ok=True)
+            (folder / "lib.kg").write_text(body)
+            metadata = f'[package]\nname = "{name}"\nversion = "1.0.0"\n[dependencies]\n'
+            metadata += "".join(f'{key} = "{src}"\n' for key, src in deps.items())
+            (folder / "krygo.toml").write_text(metadata)
+
+        def push():
+            run(repo, "git", "add", ".")
+            run(repo, "git", "-c", "user.name=Fixture", "-c", "user.email=test@example.invalid",
+                "commit", "-m", "Dependency graph")
+            run(repo, "git", "update-server-info")
+            shutil.copytree(repo / ".git", root / "graph.git", dirs_exist_ok=True,
+                            copy_function=shutil.copyfile)
+
+        def add(name, error=None):
+            run(app, CLI, "add", name, "--git", url, "--rev", "main", "--subdir", name, error=error)
+
+        manifest = app / "krygo.toml"
+        lock = app / "krygo.lock"
+        try:
+            package("points", "pub fn score()->Int{return 21}")
+            for name in ["race", "cup"]:
+                package(name, "import points pub fn total()->Int{return points::score()}",
+                        points=prefix + "points")
+            package("season", "import race import cup pub fn result()->Int{return race::total()+cup::total()}",
+                    race=prefix + "race", cup=prefix + "cup")
+            package("circular", "", loop=prefix + "loop")
+            package("loop", "", circular=prefix + "circular")
+            package("alternate", "pub fn score()->Int{return 9}")
+            package("conflict", "", points=prefix + "alternate")
+            package("foreign", "", ext="git+https://example.invalid/lib.git#main")
+            package("local", "", local_lib="files")
+            push()
+            (app / "main.kg").write_text("import season fn main() uses Console{ print(season::result()) }")
+            add("season")
+            assert run(app, CLI, "run") == "42"
+            assert "season -> cup, race" in run(app, CLI, "info")
+            assert [x.split("\t")[0] for x in lock.read_text().splitlines()[1:]] == [
+                "cup", "points", "race", "season"]
+            saved = manifest.read_bytes(), lock.read_bytes()
+            for name, error in [("circular", "cyclic dependency"), ("conflict", "conflicting sources"),
+                                ("foreign", "undeclared Git origin"), ("local", "local dependency")]:
+                add(name, error)
+                assert saved == (manifest.read_bytes(), lock.read_bytes())
+            package("points", "pub fn score()->Int{return 34}")
+            push()
+            shutil.rmtree(app / ".krygo")
+            run(app, CLI, "fetch", "--locked")
+            assert lock.read_bytes() == saved[1] and run(app, CLI, "run") == "42"
+            rows = lock.read_text().splitlines()
+            lock.write_text("\n".join(row for row in rows if not row.startswith("points\t")) + "\n")
+            run(app, CLI, "check", error="not pinned")
+            run(app, CLI, "fetch", "--locked", error="missing or stale")
+            lock.write_bytes(saved[1])
+            run(app, CLI, "update", "points")
+            assert run(app, CLI, "run") == "68"
+            add("race")
+            run(app, CLI, "remove", "season")
+            assert len(lock.read_text().splitlines()) == 3
+        finally:
+            httpd.shutdown()
+    (app / "main.kg").write_text("import race fn main() uses Console{ print(race::total()) }")
+    assert run(app, CLI, "run") == "34"
+    cached = app / ".krygo" / lock.read_text().splitlines()[1].split("\t")[3]
+    (cached / "krygo.toml").write_text("modified")
+    run(app, CLI, "check", error="modified package cache")
+    run(app, CLI, "remove", "race")
+    assert lock.read_text().splitlines() == ["krygo-lock 1"]
+    print("Transitive packages: diamond, conflict, cycle, origin, restore, selective update, pruning")
+
+
 if __name__ == "__main__":
-    with tempfile.TemporaryDirectory() as tmp:
-        exercise(Path(tmp))
+    for case in [exercise, transitive]:
+        with tempfile.TemporaryDirectory() as tmp:
+            case(Path(tmp))

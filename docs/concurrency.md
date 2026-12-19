@@ -1,6 +1,6 @@
 # Concurrent tasks
 
-Use `std::task` for independent calculations. The compiler checks the types and effects of workers before emitting native code. A worker is a named Krygo function with a result and no declared effects.
+Use `std::task` for independent calculations. The compiler checks the types and effects of workers before emitting native code. A worker is a named Krygo function with a result. Use `spawn` and `map` for pure computation. Use `batch` and `try_map` for bounded groups that may need access to the clock, files or network.
 
 ```rust
 import std::task
@@ -34,6 +34,26 @@ Workers receive snapshots of their arguments, including lists and maps. A generi
 
 The runtime limits concurrent background workers to the available CPU count clamped to 2 through 32. `map` groups the input into at most that many chunks. A nested spawn with no slot runs on the submitting thread. Small jobs can cost more to schedule than to run directly.
 
-Workers cannot ask for console, clock, disk or network effects. For example, `task::spawn(score(input()))` reads on the caller before starting `score`. The caller must declare `Console`. A worker that calls `input` itself fails validation. Handle I/O around the computation on the caller. A replay reuses recorded effects and runs the pure computations again. There is no thread schedule in the trace.
+Workers passed to `spawn` and `map` cannot ask for console, clock, disk or network effects. For example, `task::spawn(score(input()))` reads on the caller before starting `score`. The caller must declare `Console`. A worker that calls `input` itself fails validation. Handle console I/O on the caller. A replay reuses recorded effects and runs the pure computations again. There is no thread schedule in the trace.
 
 Run `krygo test examples/tasks.kg` for repeated joins and argument isolation. The [scoring library](../examples/scoring/lib.kg) uses `map` across imported modules.
+
+## Batches with effects
+
+`task::batch(items, limit, worker)` returns a list in input order. A worker accepts one element and returns one value. It must be a named function without type parameters. It may declare `Clock`, `FileRead` and `Network` if its caller also declares them. The runtime passes through the caller's read directory and exact outbound origins. Workers cannot declare `Console`, `FileWrite` or `Listen`.
+
+`task::try_map(items, limit, worker)` takes a worker returning `Result<T, E>` and produces `Result<List<T>, E>`. The runtime clamps the limit to 1 through 32, starts one group at a time and joins every operation in that group. If several operations fail, the first error in input order wins. No later group starts. Use `batch` with a fallible worker to collect all results instead.
+
+Live network requests can reach a service in any order. A worker can make POST requests. Already started requests run to completion, and their external effects cannot be rolled back. Prefer independent operations. Use a limit of one for sequential access. The global worker budget still applies across nested batches.
+
+Try the [file example](../examples/batch.kg) from the repository root in a POSIX shell.
+
+```sh
+mkdir scores
+printf 'Blue 68\n' > scores/blue.txt
+printf 'Red 61\n' > scores/red.txt
+krygo run examples/batch.kg --allow-read scores --record scores.ktr
+krygo replay examples/batch.kg scores.ktr
+```
+
+Both runs print `Blue 68` followed by `Red 61`. Replay verifies per-item events in input order without reading the files. Changing the requested limit or a recorded file path causes a mismatch. See the [trace format](replay.md#tasks-and-native-listeners).

@@ -41,7 +41,7 @@ fn version(s: &str) -> bool {
 }
 
 impl Manifest {
-    fn parse(source: &str) -> Result<Self> {
+    pub(super) fn parse(source: &str) -> Result<Self> {
         let mut package = false;
         let mut deps = false;
         let mut result = Self::default();
@@ -144,9 +144,9 @@ pub struct Project {
     pub entry: PathBuf,
     root: PathBuf,
     manifest: Option<Manifest>,
-    remote: BTreeMap<String, PathBuf>,
+    libraries: packages::Libraries,
 }
-fn within(root: &Path, path: &Path) -> Result<()> {
+pub(super) fn within(root: &Path, path: &Path) -> Result<()> {
     let base = if root.as_os_str().is_empty() {
         Path::new(".")
     } else {
@@ -177,12 +177,12 @@ impl Project {
         } else {
             input.to_owned()
         };
-        let remote = match &manifest {
+        let libraries = match &manifest {
             Some(m) => packages::installed(root, m)?,
-            None => BTreeMap::new(),
+            None => packages::Libraries::default(),
         };
         Ok(Self {
-            remote,
+            libraries,
             entry,
             root: root.into(),
             manifest,
@@ -201,25 +201,21 @@ impl Project {
             }
             println!("{name} = {dir}");
         }
+        for (parent, children) in &self.libraries.edges {
+            if !children.is_empty() {
+                println!("{parent} -> {}", children.join(", "));
+            }
+        }
         Ok(())
     }
     pub fn packages(&self) -> Vec<String> {
-        self.manifest
-            .iter()
-            .flat_map(|m| m.dependencies.keys().cloned())
-            .collect()
+        self.libraries.paths.keys().cloned().collect()
     }
     pub fn module(&self, key: &str) -> Result<PathBuf> {
         let mut parts = key.split("::");
         let prefix = parts.next().unwrap();
-        let dependency = self
-            .manifest
-            .as_ref()
-            .and_then(|m| m.dependencies.get(prefix));
-        let mut path = if let Some(cached) = self.remote.get(prefix) {
-            cached.clone()
-        } else if let Some(dir) = dependency {
-            self.root.join(dir)
+        let mut path = if let Some(dir) = self.libraries.paths.get(prefix) {
+            dir.clone()
         } else {
             self.entry.with_file_name(prefix)
         };
@@ -312,14 +308,8 @@ pub fn change(name: &str, dir: Option<&str>) -> Result<()> {
     } else {
         "\n"
     }) + "\n";
-    Manifest::parse(&next)?;
-    if dir.is_some_and(packages::valid)
-        || m.dependencies.get(name).is_some_and(|s| packages::valid(s))
-    {
-        packages::edit(name, dir, path, &next)?;
-    } else {
-        replace(path, &next)?
-    }
+    let updated = Manifest::parse(&next)?;
+    packages::edit(name, dir, path, &updated, &next)?;
     println!("updated {FILE}");
     Ok(())
 }

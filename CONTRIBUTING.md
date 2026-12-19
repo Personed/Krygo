@@ -1,18 +1,22 @@
 # Working on Krygo
 
-Run from the repository root with Rust, Cargo, rustfmt, Clippy, curl Python 3.12, Node.js 22, Git and a host linker available. HTTP tests use a loopback server.
+Run from the repository root with Rust, Cargo, rustfmt, Clippy, curl, Python 3.12, Node.js 22, Git and a host linker available. The HTTPS test uses OpenSSL to generate a temporary certificate and requires a C toolchain. HTTP tests use a loopback server.
 
 ```sh
 cargo fmt --check
-rustfmt --edition 2021 --check src/runtime.rs src/runtime/files.rs src/runtime/http.rs src/runtime/json.rs src/runtime/stdlib.rs src/runtime/tasks.rs src/runtime/server.rs
+rustfmt --edition 2021 --check src/runtime.rs src/runtime/files.rs src/runtime/http.rs src/runtime/json.rs src/runtime/stdlib.rs src/runtime/tasks.rs src/runtime/server.rs src/runtime/transport.rs
 cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
 cargo build --release --locked
 cargo run --locked -- fmt --check examples
 cargo run --locked -- test examples/tasks.kg
+cargo run --locked -- test examples/batch.kg
 cargo run --locked -- test examples/vertice/api.kg
 python3 tests/git_packages.py
 python3 tests/server.py
+python3 tests/batch.py
+python3 tests/tls.py
+python3 scripts/distribute.py
 node --test editors/vscode/test/core.test.js
 cargo run --locked -- test examples/collections.kg
 cargo run --locked -- test examples/vertice/main.kg
@@ -20,7 +24,7 @@ cargo run --locked -- test examples/data.kg
 cargo run --locked -- test examples/vertice
 ```
 
-The compiler has no third-party crate dependencies. After installing the toolchain you can run Cargo offline.
+The compiler has no third-party crate dependencies. The optional TLS application has its own manifest template and lock under `support/tls`. Cache those crates before running the HTTPS test offline.
 
 ## Compiler map
 
@@ -33,6 +37,8 @@ The compiler has no third-party crate dependencies. After installing the toolcha
 | [format.rs](src/format.rs) | Format source using parser roles and lexer comments |
 | [callbacks.rs](src/check/callbacks.rs) | Type-check task and HTTP handler boundaries |
 | [packages.rs](src/packages.rs) | Resolve Git sources, caches and locks |
+| [resolve.rs](src/packages/resolve.rs) | Traverse manifests and validate transitive package sources |
+| [definition.rs](src/definition.rs) | Locate lexical bindings and imported definitions for the editor |
 | [manifest.rs](src/manifest.rs) | Read project metadata and edit local dependencies in the CLI |
 | [stdlib.rs](src/stdlib.rs) | Define standard library signatures, effects and native symbols |
 | [runtime/](src/runtime/) | Implement standard functions in the generated application |

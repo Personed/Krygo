@@ -62,22 +62,33 @@ impl<T> Debug for Data_Task<T> {
         f.write_str("Task")
     }
 }
-fn spawn_task<T: Send + 'static>(
-    work: impl FnOnce(&Runtime) -> T + Send + 'static,
-) -> Data_Task<T> {
-    let result = if let Some(permit) = Permit::reserve() {
+fn schedule<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> Work<T> {
+    if let Some(permit) = Permit::reserve() {
         Work::Running(
             std::thread::Builder::new()
                 .name("krygo-task".into())
                 .spawn(move || {
                     let _slot = permit;
-                    work(&Runtime::worker())
+                    work()
                 })
                 .unwrap_or_else(|e| fail(format!("cannot start task: {e}"))),
         )
     } else {
-        Work::Ready(work(&Runtime::worker()))
-    };
+        Work::Ready(work())
+    }
+}
+impl<T> Work<T> {
+    fn wait(self) -> T {
+        match self {
+            Work::Running(handle) => complete(handle),
+            Work::Ready(value) => value,
+        }
+    }
+}
+fn spawn_task<T: Send + 'static>(
+    work: impl FnOnce(&Runtime) -> T + Send + 'static,
+) -> Data_Task<T> {
+    let result = schedule(move || work(&Runtime::worker()));
     Data_Task(Arc::new(TaskState {
         work: Mutex::new(Some(result)),
     }))
@@ -92,15 +103,13 @@ impl Runtime {
             write_root: None,
             origins: vec![],
             listeners: vec![],
+            transport: Transport::Off,
             recording: None,
         }
     }
     fn task_join<T: Clone>(&self, task: Data_Task<T>) -> T {
         let mut slot = task.0.work.lock().unwrap();
-        let result = match slot.take().unwrap() {
-            Work::Running(handle) => complete(handle),
-            Work::Ready(value) => value,
-        };
+        let result = slot.take().unwrap().wait();
         let returned = result.clone();
         *slot = Some(Work::Ready(result));
         returned
@@ -127,4 +136,112 @@ fn parallel_map<T: Send + 'static, U: Clone + Send + 'static>(
         output.extend(rt.task_join(job))
     }
     output
+}
+
+impl Runtime {
+    fn batch_worker(&self) -> Runtime {
+        let mut child = Runtime::worker();
+        child.read_root = self.read_root.clone();
+        child.origins = self.origins.clone();
+        child.recording = self.recording.clone();
+        let replay = match &*self.trace.borrow() {
+            Trace::Live => return child,
+            Trace::Record(_) | Trace::Capture(_) => false,
+            Trace::Replay(_) | Trace::Playback { .. } => true,
+        };
+        *child.trace.get_mut() = if replay {
+            Trace::Playback {
+                data: self.event("task.item", || unreachable!()),
+                offset: 0,
+            }
+        } else {
+            Trace::Capture(String::new())
+        };
+        child
+    }
+
+    fn worker_log(self) -> Option<String> {
+        match self.trace.into_inner() {
+            Trace::Live => None,
+            Trace::Capture(log) => Some(log),
+            Trace::Playback { data, offset } => {
+                if offset != data.len() {
+                    fail("unused events in worker trace")
+                }
+                None
+            }
+            _ => unreachable!(),
+        }
+    }
+
+    fn task_batch<T: Send + 'static, U: Send + 'static>(
+        &self,
+        items: Vec<T>,
+        limit: i64,
+        worker: fn(&Runtime, T) -> U,
+    ) -> Vec<U> {
+        self.task_waves(
+            items,
+            limit,
+            worker,
+            "batch",
+            Ok::<_, std::convert::Infallible>,
+        )
+        .unwrap()
+    }
+
+    fn task_try_map<T: Send + 'static, U: Send + 'static, E: Send + 'static>(
+        &self,
+        items: Vec<T>,
+        limit: i64,
+        worker: fn(&Runtime, T) -> Result<U, E>,
+    ) -> Result<Vec<U>, E> {
+        self.task_waves(items, limit, worker, "try_map", std::convert::identity)
+    }
+
+    // Logical wave boundaries must not depend on the number of CPUs. Join
+    // the entire wave before returning an error, even when its first job fails.
+    fn task_waves<T: Send + 'static, U: Send + 'static, V, E>(
+        &self,
+        items: Vec<T>,
+        limit: i64,
+        worker: fn(&Runtime, T) -> U,
+        operation: &str,
+        unpack: fn(U) -> Result<V, E>,
+    ) -> Result<Vec<V>, E> {
+        let width = limit.clamp(1, 32) as usize;
+        let header = format!("{operation}:{}:{limit}", items.len());
+        if self.event("task.batch", || header.clone()) != header {
+            fail("task batch arguments changed")
+        }
+        let mut results = Vec::with_capacity(items.len());
+        let mut input = items.into_iter();
+        while input.len() > 0 {
+            let mut jobs = Vec::with_capacity(width.min(input.len()));
+            for item in input.by_ref().take(width) {
+                let child = self.batch_worker();
+                jobs.push(schedule(move || {
+                    let value = worker(&child, item);
+                    (value, child.worker_log())
+                }));
+            }
+            let mut error = None;
+            for job in jobs {
+                let (value, log) = job.wait();
+                if let Some(events) = log {
+                    self.event("task.item", || events);
+                }
+                if error.is_none() {
+                    match unpack(value) {
+                        Ok(v) => results.push(v),
+                        Err(e) => error = Some(e),
+                    }
+                }
+            }
+            if let Some(e) = error {
+                return Err(e);
+            }
+        }
+        Ok(results)
+    }
 }

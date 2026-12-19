@@ -3,7 +3,7 @@
 const { execFile } = require('node:child_process');
 
 const modules = {
-    task: ['spawn', 'join', 'map'],
+    task: ['spawn', 'join', 'map', 'batch', 'try_map'],
     http: ['get', 'post', 'serve', 'json', 'html', 'text'],
     json: ['parse', 'stringify', 'field', 'at', 'as_int', 'as_float', 'as_string', 'as_bool'],
     text: ['upper', 'lower', 'starts_with', 'ends_with', 'contains', 'replace', 'join', 'lines'],
@@ -26,6 +26,10 @@ function utf16(line, column) {
     return Array.from(line).slice(0, Math.max(0, column - 1)).join('').length;
 }
 
+function scalarColumn(line, character) {
+    return Array.from(line.slice(0, character)).length + 1;
+}
+
 function invoke(binary, args, cwd, input, signal) {
     return new Promise((resolve, reject) => {
         const child = execFile(binary, args, {
@@ -36,6 +40,10 @@ function invoke(binary, args, cwd, input, signal) {
                 catch { return reject(new Error('Expected JSON from krygo check. Use Krygo 0.4 or newer.')); }
             }
             if (err) return reject(new Error(stderr.trim() || err.message));
+            if (args[0] === 'definition') {
+                try { return resolve(JSON.parse(stdout)); }
+                catch { return reject(new Error('Expected JSON from krygo definition. Use Krygo 0.5 or newer.')); }
+            }
             resolve(stdout);
         });
         child.stdin.on('error', () => {}); // The exit callback reports early termination.
@@ -43,4 +51,4 @@ function invoke(binary, args, cwd, input, signal) {
     });
 }
 
-module.exports = { completions, utf16, invoke };
+module.exports = { completions, utf16, scalarColumn, invoke };

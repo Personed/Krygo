@@ -50,6 +50,10 @@ enum Trace {
     Live,
     Record(File),
     Replay(Lines<BufReader<File>>),
+    // Individual workers never borrow the parent's trace. Length-prefixed
+    // frames nest without re-encoding the payload at every level.
+    Capture(String),
+    Playback { data: String, offset: usize },
 }
 
 struct Runtime {
@@ -59,6 +63,7 @@ struct Runtime {
     write_root: Option<PathBuf>,
     origins: Vec<String>,
     listeners: Vec<std::net::SocketAddr>,
+    transport: Transport,
     recording: Option<PathBuf>,
 }
 
@@ -92,6 +97,8 @@ impl Runtime {
         let mut origins = vec![];
         let mut listeners = vec![];
         let mut recording = None;
+        let mut cert = None;
+        let mut key = None;
         let mut log = None;
         for pair in args.chunks_exact(2) {
             let flag = pair[0].to_str().unwrap_or("");
@@ -100,6 +107,8 @@ impl Runtime {
                 "--record" | "--replay" if log.is_none() => log = Some((flag, path)),
                 "--allow-read" if read_root.is_none() => read_root = Some(grant_root(path)),
                 "--allow-write" if write_root.is_none() => write_root = Some(grant_root(path)),
+                "--tls-cert" if cert.is_none() => cert = Some(path.to_owned()),
+                "--tls-key" if key.is_none() => key = Some(path.to_owned()),
                 "--allow-listen" => {
                     let addr = pair[1]
                         .to_str()
@@ -117,6 +126,7 @@ impl Runtime {
                 _ => fail(format!("unknown or duplicate option {flag}")),
             }
         }
+        let transport = Transport::configure(cert, key, matches!(log, Some(("--replay", _))));
         let trace = match log {
             None => Trace::Live,
             Some(("--record", path)) => {
@@ -152,6 +162,7 @@ impl Runtime {
             write_root,
             origins,
             listeners,
+            transport,
             recording,
         }
     }
@@ -166,6 +177,31 @@ impl Runtime {
                 let value = read();
                 io_or_fail(writeln!(file, "{kind}\t{}", encode(&value)));
                 value
+            }
+            Trace::Capture(log) => {
+                let value = read();
+                write!(log, "{kind}\t{}:{value}", value.len()).unwrap();
+                value
+            }
+            Trace::Playback { data, offset } => {
+                let (tag, frame) = data[*offset..]
+                    .split_once('\t')
+                    .unwrap_or_else(|| fail(format!("missing worker event {id} ({kind})")));
+                if tag != kind {
+                    fail(format!(
+                        "worker replay mismatch at event {id}: expected {kind}"
+                    ))
+                }
+                let (len, rest) = frame
+                    .split_once(':')
+                    .unwrap_or_else(|| fail("invalid worker trace"));
+                let value = len
+                    .parse::<usize>()
+                    .ok()
+                    .and_then(|n| rest.get(..n))
+                    .unwrap_or_else(|| fail("invalid worker trace length"));
+                *offset = data.len() - rest.len() + value.len();
+                value.to_owned()
             }
             Trace::Replay(lines) => {
                 let line = io_or_fail(lines.next().transpose())
@@ -265,6 +301,7 @@ impl Runtime {
             }
             Trace::Record(file) => io_or_fail(file.flush()),
             Trace::Live => {}
+            Trace::Capture(_) | Trace::Playback { .. } => unreachable!(),
         }
     }
 }

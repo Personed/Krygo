@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.5.0 · December 19, 2026
+
+- [Task batches](docs/concurrency.md) support clock access, file reads and outbound requests. Results and per-item replay logs follow input order. `try_map` skips later groups after a failure.
+- [Native HTTPS](docs/server.md#https) uses an optional locked rustls build. Certificates and private keys are supplied at runtime.
+- [Package resolution](docs/projects.md#transitive-dependencies) follows local and Git manifests, detects cycles and conflicting names, and prunes unreachable pins.
+- [Go to Definition](docs/tooling.md) works through the compiler and F12 in VS Code. CI tests the packaged extension and stages native compilers with checksums for three desktop platforms.
+
+### Compatibility
+
+Ordinary builds still use `rustc` alone. Existing pure task APIs and version 1 traces keep their behavior. Use `krygo update NAME` to adopt a remote manifest omitted from a 0.4 snapshot. Local manifests now participate in resolution, so conflicting aliases need distinct names.
+
 ## 0.4.0 · December 19, 2026
 
 - [Concurrency](docs/concurrency.md) adds `Task<T>` and `std::task` with bounded workers, repeated joins and ordered parallel maps.

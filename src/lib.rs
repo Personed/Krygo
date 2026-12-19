@@ -4,6 +4,8 @@
 
 mod ast;
 mod check;
+mod definition;
+pub use definition::definition_at;
 mod emit;
 mod format;
 pub use format::format_source;

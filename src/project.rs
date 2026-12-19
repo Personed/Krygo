@@ -27,6 +27,10 @@ fn private(at: Pos, name: &str) -> crate::Diagnostic {
     )
 }
 impl Access {
+    pub fn module(&self, at: Pos, alias: &str) -> Option<usize> {
+        self.scopes[at.file].modules.get(alias).copied()
+    }
+
     // Only explicitly opened enums contribute unqualified constructors.
     pub fn open_enum(&self, at: Pos, symbol: &str) -> bool {
         let Some(&owner) = self.owners.get(symbol) else {

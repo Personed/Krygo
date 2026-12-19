@@ -2,7 +2,28 @@
 
 A Krygo compila arquivos `.kg` para executáveis nativos. O compilador verifica tipos e efeitos, constrói uma representação intermediária tipada e a traduz para Rust. A CLI usa o `rustc` para gerar o executável. Você precisa de Rust 1.80 ou mais recente, Cargo e um linker nativo para compilar.
 
-## Novidades da versão 0.4.0
+## Novidades da versão 0.5.0
+
+Baixe o compilador no [GitHub Actions](https://github.com/Personed/Krygo/actions/workflows/ci.yml). Abra uma execução bem-sucedida de **Compiler** e escolha o artefato do seu sistema e arquitetura. Extraia o ZIP e siga o `INSTALL.txt`. No Linux e no macOS, execute `chmod +x krygo`. O arquivo `SHA256SUMS` permite conferir o executável. Para compilar os programas, mantenha o `rustc` e o linker instalados.
+
+- **Tarefas paralelas** podem consultar o relógio, ler arquivos e fazer requisições nas origens autorizadas. `task::batch` mantém a ordem de entrada. `task::try_map` espera o grupo atual e cancela os grupos seguintes ao encontrar um erro.
+- **HTTPS** usa TLS 1.3. Compile com `krygo build examples/server.kg --tls -o servidor`. Inicie com `./servidor --allow-listen 127.0.0.1:8080 --tls-cert cadeia.pem --tls-key chave.pem`. Essa opção requer Rust 1.85 ou superior, Cargo e ferramentas de compilação C. Mantenha as chaves privadas fora das pastas que o programa pode ler.
+- **Dependências transitivas** aparecem em `krygo info`. O gerenciador verifica os manifestos, bloqueia ciclos e exige uma única origem por nome de pacote. Use `krygo fetch --locked` para restaurar as versões registradas.
+- **F12 no VS Code** abre a declaração de funções, variáveis, tipos e módulos. A extensão lê o arquivo atual em edição e as dependências salvas em disco.
+
+### Leitura paralela com reprodução offline
+
+```sh
+mkdir placares
+printf 'Azul 68\n' > placares/blue.txt
+printf 'Vermelho 61\n' > placares/red.txt
+krygo run examples/batch.kg --allow-read placares --record placares.ktr
+krygo replay examples/batch.kg placares.ktr
+```
+
+A reprodução usa os dados gravados e dispensa acesso aos arquivos originais. As gravações de HTTPS também contêm os dados da aplicação em texto recuperável. Guarde os arquivos `.ktr` em local privado.
+
+## Recursos da versão 0.4.0
 
 - **Concorrência** — `task::spawn` inicia um cálculo puro, `task::join` espera o resultado e `task::map` distribui uma lista entre threads, preservando a ordem. A quantidade de tarefas simultâneas é limitada.
 - **Pacotes Git** — Instale uma biblioteca pública por HTTPS e mantenha o `krygo.lock` no repositório. O compilador confere o cache local e funciona sem rede depois da instalação.

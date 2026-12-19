@@ -26,26 +26,29 @@ test "names keep their accents" {
 
 This is [a complete program](examples/session.kg). The greeting has no external effects. The compiler checks that every caller of an effectful function declares the effects it uses, including indirect calls.
 
-## New in 0.4.0
+## New in 0.5.0
 
-Run independent calculations on worker threads, serve a local API directly from Krygo, and pin libraries to Git commits. The compiler now ships with a formatter and an [extension for VS Code](editors/vscode/README.md).
+Read files or call APIs in parallel and replay the batch offline. A single failure can stop later batches. The package manager follows [transitive dependencies](docs/projects.md#transitive-dependencies), the [HTTP server](docs/server.md#https) can use TLS 1.3, and **F12** in [VS Code](editors/vscode/README.md) follows imports to their declarations.
 
 ```rust
+import std::fs
 import std::task
 
-fn square(n: Int) -> Int {
-    return n * n
+fn read_score(name: String) -> Result<String, String> uses FileRead {
+    return Ok(trim(fs::read(name)?))
 }
 
-fn main() uses Console {
-    let job = task::spawn(square(9))
-    let scores = task::map([1, 2, 3], square)
-    print(task::join(job))
-    for score in scores {
-        print(score)
+fn main() uses Console, FileRead {
+    match task::try_map(["blue.txt", "red.txt"], 2, read_score) {
+        Ok(scores) => {
+            for score in scores { print(score) }
+        }
+        Err(message) => { print(message) }
     }
 }
 ```
+
+Try the [complete example](examples/batch.kg) with two text files in the directory passed to `--allow-read`. [Record and replay it](docs/concurrency.md#batches-with-effects) after removing the files.
 
 | Try it | What to look for |
 | --- | --- |
@@ -99,7 +102,9 @@ Try [the collection example](examples/collections.kg) for records, ordered maps,
 
 ## Get started
 
-Krygo needs Rust 1.80 or later, Cargo and a native linker. The compiler and generated programs have no third-party crate dependencies. The HTTP client uses the system `curl` executable. The server uses native sockets. Remote package management requires Git. From the repository root, run
+Download a compiler for Linux, macOS or Windows from the artifacts of a successful [Compiler run](https://github.com/Personed/Krygo/actions/workflows/ci.yml). Match the system and architecture, extract the ZIP and follow `INSTALL.txt`. Each compiler archive includes `SHA256SUMS`. The `krygo-vscode` artifact contains the extension.
+
+To build the compiler from source, install Rust 1.80 or later, Cargo and a native linker. The compiler and ordinary applications use only the Rust standard library. [TLS builds](docs/server.md#https) additionally use Cargo, Rust 1.85+, a C toolchain and pinned rustls dependencies. The HTTP client uses system `curl`. Remote packages require Git. From the repository root, run
 
 ```sh
 cargo install --path . --locked --offline
@@ -154,10 +159,11 @@ Run the resulting program with `./main` on Linux or macOS, or `.\main.exe` on Wi
 | `krygo fetch [--locked]`, `krygo update [NAME]` | Restores or updates remote packages |
 | `krygo fmt [--check] [FILE]` | Formats a module or directory, or checks for differences |
 | `krygo check [FILE]` | Checks the root and its imported modules without invoking the backend |
+| `krygo definition FILE LINE COLUMN [--stdin]` | Returns a declaration location as JSON |
 | `krygo run [FILE] [OPTIONS]` | Runs with optional recording and [explicit grants](docs/stdlib.md) |
 | `krygo replay FILE LOG` | Replays inputs and checks outputs in order |
 | `krygo test [FILE]` | Runs the project's pure tests, stopping on the first failure |
-| `krygo build [FILE] [-o PATH]` | Creates an optimized executable at a new path |
+| `krygo build [FILE] [--tls] [-o PATH]` | Creates an optimized executable at a new path |
 
 `FILE` can also be a project directory. The default is the current directory, using the manifest entry or `main.kg`. Build defaults to the file stem in your working directory. Choose a fresh output name to keep an older build.
 
@@ -176,7 +182,7 @@ Run the resulting program with `./main` on Linux or macOS, or `.\main.exe` on Wi
 
 The bootstrap compiler has its own lexer, parser, type checker and effect checker. It produces a [typed intermediate representation](src/ir.rs). A separate [emitter](src/emit.rs) lowers it to Rust. The CLI invokes `rustc` for native code generation. The [runtime](src/runtime.rs) is embedded in the generated program.
 
-**0.4.0** supports direct Git dependencies and bounded concurrency. A hosted registry, transitive resolution and a source-level debugger remain on the [roadmap](docs/roadmap.md). Syntax and trace formats can change before 1.0.
+**0.5.0** supports a single source per dependency name. A hosted registry, automatic reconciliation of version ranges and a source-level debugger remain on the [roadmap](docs/roadmap.md). Syntax and trace formats can change before 1.0.
 
 ## Contributing
 

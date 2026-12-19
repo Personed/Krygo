@@ -24,16 +24,18 @@ Krygo — a native programming language with checked effects
   krygo update [NAME]               Resolve new Git revisions
   krygo remove NAME                 Remove its manifest entry
   krygo check [PATH] [--json] [--stdin]  Check syntax, types and effects
+  krygo definition FILE LINE COLUMN [--stdin]  Find a declaration as JSON
   krygo fmt [--check] [PATH]        Format a source or project, or use --stdin
   krygo run [PATH] [OPTIONS]        Compile and run a program
   krygo replay PATH LOG             Replay without file or network effects
   krygo test [PATH]                 Run pure tests across all imports
-  krygo build [PATH] [-o FILE]      Build an optimized native program
+  krygo build [PATH] [--tls] [-o FILE]  Build an optimized native program
   krygo --version                   Show the compiler version
 
 PATH is a file or project directory, defaulting to the current directory.
 Run options are --record LOG, --allow-read DIR, --allow-write DIR and
 --allow-net ORIGIN or --allow-listen IP:PORT (both repeatable).
+Pass --tls-cert CHAIN.pem --tls-key KEY.pem to run a TLS server.
 File and network access are disabled by default.
 Compiling an executable requires rustc on PATH. Traces contain full payloads.";
 
@@ -74,10 +76,13 @@ impl Scratch {
         created.map_err(|e| path_error(&dir, e))?;
         Ok(Self(dir))
     }
-    fn build(&self, code: &str, release: bool) -> Result<PathBuf> {
+    fn build(&self, code: &str, release: bool, tls: bool) -> Result<PathBuf> {
         let source = self.0.join("app.rs");
         let bin = self.0.join(format!("app{EXE_SUFFIX}"));
         fs::write(&source, code).map_err(|e| path_error(&source, e))?;
+        if tls {
+            return self.tls_build(release);
+        }
         let rustc = env::var_os("RUSTC").unwrap_or_else(|| "rustc".into());
         let mut cmd = Command::new(rustc);
         cmd.arg("--edition=2021")
@@ -99,6 +104,38 @@ impl Scratch {
             ));
         }
         Ok(bin)
+    }
+
+    // Compile the generated application with a fixed dependency graph. Keep
+    // Cargo manifests out of the user's project and credentials out of builds.
+    fn tls_build(&self, release: bool) -> Result<PathBuf> {
+        for (name, contents) in [
+            ("Cargo.toml", include_str!("../support/tls/Cargo.toml.in")),
+            ("Cargo.lock", include_str!("../support/tls/Cargo.lock")),
+        ] {
+            let path = self.0.join(name);
+            fs::write(&path, contents).map_err(|e| path_error(&path, e))?;
+        }
+        let target = self.0.join("target");
+        let mut cmd = Command::new(env::var_os("CARGO").unwrap_or_else(|| "cargo".into()));
+        cmd.current_dir(&self.0)
+            .args(["build", "--quiet", "--locked", "--target-dir"])
+            .arg(&target);
+        if release {
+            cmd.arg("--release");
+        }
+        let output = cmd
+            .output()
+            .map_err(|e| format!("TLS builds require Cargo and a C toolchain: {e}"))?;
+        if !output.status.success() {
+            return Err(format!(
+                "TLS backend failed\n{}",
+                String::from_utf8_lossy(&output.stderr)
+            ));
+        }
+        Ok(target
+            .join(if release { "release" } else { "debug" })
+            .join(format!("app{EXE_SUFFIX}")))
     }
 }
 impl Drop for Scratch {
@@ -219,12 +256,33 @@ fn run(args: Vec<OsString>) -> Result<u8> {
         }
         _ => {}
     }
+    let mut cursor = None;
     let mut runtime_args: Vec<&std::ffi::OsStr> = Vec::new();
     let mut output = None;
     let mut input = None;
+    let mut tls = false;
+    let mut cert = false;
+    let mut key = false;
     let mut json = false;
     let mut stdin = false;
-    if cmd == "replay" {
+    if cmd == "definition" {
+        let [file, line, column, flags @ ..] = rest else {
+            return Err(bad_args());
+        };
+        stdin = match flags {
+            [] => false,
+            [flag] if flag == "--stdin" => true,
+            _ => return Err(bad_args()),
+        };
+        let number = |n: &OsString| {
+            n.to_str()
+                .and_then(|s| s.parse::<usize>().ok())
+                .filter(|v| *v > 0)
+                .ok_or_else(bad_args)
+        };
+        cursor = Some((number(line)?, number(column)?));
+        input = Some(Path::new(file));
+    } else if cmd == "replay" {
         let [path, trace] = rest else {
             return Err(bad_args());
         };
@@ -242,6 +300,20 @@ fn run(args: Vec<OsString>) -> Result<u8> {
                     let value = iter.next().ok_or_else(bad_args)?;
                     runtime_args.extend([arg.as_os_str(), value.as_os_str()]);
                 }
+                ("build", "--tls") if !tls => tls = true,
+                ("run", flag @ ("--tls-cert" | "--tls-key")) => {
+                    let slot = if flag == "--tls-cert" {
+                        &mut cert
+                    } else {
+                        &mut key
+                    };
+                    if *slot {
+                        return Err(bad_args());
+                    }
+                    *slot = true;
+                    let value = iter.next().ok_or_else(bad_args)?;
+                    runtime_args.extend([arg.as_os_str(), value.as_os_str()]);
+                }
                 ("check", "--json") if !json => json = true,
                 ("check", "--stdin") if !stdin => stdin = true,
                 ("build", "-o") if output.is_none() => {
@@ -253,6 +325,9 @@ fn run(args: Vec<OsString>) -> Result<u8> {
         }
     } else {
         return Err(bad_args());
+    }
+    if cert != key {
+        return Err("provide both --tls-cert and --tls-key".into());
     }
     let project = manifest::Project::open(input.unwrap_or(Path::new("")))?;
     let file = &project.entry;
@@ -268,12 +343,34 @@ fn run(args: Vec<OsString>) -> Result<u8> {
     };
     let mut imports = Vec::new();
     let root = file.file_stem().and_then(|s| s.to_str()).unwrap_or("");
-    let code = compile_package(root, &src, target, &project.packages(), |name| {
+    let load = |name: &str| {
         let path = project.module(name)?;
         let text = fs::read_to_string(&path).map_err(|e| path_error(&path, e))?;
         imports.push((path, text.clone()));
         Ok(text)
-    });
+    };
+    let packages = project.packages();
+    if let Some((line, column)) = cursor {
+        let result = krygo::definition_at(root, &src, &packages, line, column, load)
+            .map_err(|d| format!("{}: {}", d.code, d.message))?;
+        if let Some(pos) = result {
+            let path = if pos.file == 0 {
+                file
+            } else {
+                &imports[pos.file - 1].0
+            };
+            println!(
+                "{{\"file\":{},\"line\":{},\"column\":{}}}",
+                json_string(&path.to_string_lossy()),
+                pos.line,
+                pos.column
+            );
+        } else {
+            println!("null");
+        }
+        return Ok(0);
+    }
+    let code = compile_package(root, &src, target, &packages, load);
     let code = match code {
         Ok(code) => code,
         Err(d) => {
@@ -299,7 +396,7 @@ fn run(args: Vec<OsString>) -> Result<u8> {
         return Ok(0);
     }
     let temp = Scratch::create()?;
-    let binary = temp.build(&code, cmd == "build")?;
+    let binary = temp.build(&code, cmd == "build", tls || cert)?;
     if cmd == "build" {
         let dest = match output {
             Some(p) => p,

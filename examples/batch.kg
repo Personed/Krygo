@@ -1,0 +1,34 @@
+import std::task
+import std::fs
+
+fn load(name: String) -> Result<String, String> uses FileRead {
+    let text = fs::read(name)?
+    return Ok(trim(text))
+}
+
+fn main() uses Console, FileRead {
+    match task::try_map(["blue.txt", "red.txt"], 2, load) {
+        Ok(scores) => {
+            for score in scores {
+                print(score)
+            }
+        }
+        Err(message) => {
+            print(message)
+        }
+    }
+}
+
+fn score(n: Int) -> Result<Int, String> {
+    if n < 0 {
+        return Err("Invalid score {n}")
+    }
+    return Ok(n * 2)
+}
+
+test "ordered scores and the first error in input order" {
+    let values: Result<List<Int>, String> = task::try_map([4, 2, 7], 2, score)
+    assert_eq(values, Ok([8, 4, 14]))
+    assert_eq(task::try_map([-5, -1, 3], 2, score), Err("Invalid score -5"))
+    assert_eq(task::try_map([], 2, score), Ok([]))
+}

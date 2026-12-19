@@ -129,7 +129,12 @@ impl Context<'_> {
             positional(args)?;
             if matches!(
                 path.as_str(),
-                "task::spawn" | "task::join" | "task::map" | "http::serve"
+                "task::spawn"
+                    | "task::join"
+                    | "task::map"
+                    | "task::batch"
+                    | "task::try_map"
+                    | "http::serve"
             ) {
                 return self.callback_call(n, &path, explicit, args, hint);
             }

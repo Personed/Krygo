@@ -4,14 +4,14 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
-const { invoke, completions, utf16 } = require('../core');
+const { invoke, completions, utf16, scalarColumn } = require('../core');
 const compiler = process.env.KRYGO_BIN || path.resolve(__dirname,
     '../../../target/debug/krygo' + (process.platform === 'win32' ? '.exe' : ''));
 
 test('manifest, syntax, snippets and command contributions', () => {
     const extension = require('../package.json');
     const c = extension.contributes;
-    assert.equal(extension.version, '0.4.0');
+    assert.equal(extension.version, '0.5.0');
     assert.deepEqual(c.languages[0].extensions, ['.kg']);
     assert.equal(require('../syntaxes/krygo.tmLanguage.json').scopeName, c.grammars[0].scopeName);
     assert.deepEqual(require('../language-configuration.json').comments, { lineComment: '//' });
@@ -24,6 +24,8 @@ test('completion uses local imports and diagnostics use UTF-16 offsets', () => {
     assert.ok(completions('import std::task as t', 'let list = t::').includes('map'));
     assert.deepEqual(completions('import std::task as t', 'task::'), []);
     assert.equal(utf16('Olá 🚀a', 6), 6);
+    assert.equal(scalarColumn('Olá 🚀a', 6), 6);
+    assert.ok(completions('import std::task as t', 't::try').includes('try_map'));
 });
 
 test('format and check an unsaved buffer via the real CLI', async () => {
@@ -40,6 +42,24 @@ test('format and check an unsaved buffer via the real CLI', async () => {
         assert.equal(await invoke(compiler, ['fmt', '--stdin'], tmp, source),
             'fn main() {\n    print("José")\n}\n');
         await assert.rejects(invoke(compiler, ['fmt', '--stdin'], tmp, 'fn '), /E012/);
+        assert.equal(fs.existsSync(file), false);
+    } finally {
+        fs.rmSync(tmp, { recursive: true, force: true });
+    }
+});
+
+test('jump to an imported declaration through the real compiler', async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'krygo definition '));
+    try {
+        const file = path.join(tmp, 'main.kg');
+        const cup = path.join(tmp, 'cup.kg');
+        fs.writeFileSync(cup, '// 🏁\npub fn score() -> Int {return 25}\nfn secret(){}\n');
+        const line = 'fn main() uses Console {print("🏁") print(c::score())}';
+        const lookup = (word, input = line) => invoke(compiler, ['definition', file, '2',
+            String(scalarColumn(input, input.indexOf(word))), '--stdin'], tmp, 'import cup as c\n' + input);
+        assert.deepEqual(await lookup('score'), { file: cup, line: 2, column: 8 });
+        assert.equal(await lookup('🏁'), null);
+        await assert.rejects(lookup('secret', line.replace('score', 'secret')), /E082/);
         assert.equal(fs.existsSync(file), false);
     } finally {
         fs.rmSync(tmp, { recursive: true, force: true });
