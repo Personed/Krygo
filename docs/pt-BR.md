@@ -67,6 +67,19 @@ O tempo de execução inclui a inicialização de cada processo, inclusive da JV
 
 Para compartilhar uma medição, informe o commit e o ambiente e anexe os arquivos `summary.md` e `samples.json` de `target/benchmarks/`. A CI publica os dois no artefato `krygo-benchmarks-linux-x64`.
 
+### Comparar o backend C11 com a versão 0.7.0
+
+Os [resultados do C11](../benchmarks/results/c11/README.md) incluem um teste com 100 mil registros multilíngues. As duas versões compilam os mesmos programas com `--target host`. O teste alterna a ordem de execução para equilibrar a comparação.
+
+Em Linux x86-64, com GCC e um linker compatível com GNU `--wrap`, execute na raiz da versão candidata
+
+```sh
+git worktree add --detach ../krygo-070 cc9f53b4040e6b3ead95dc25641a312ad406ddf9
+python3 benchmarks/compare_host.py --baseline ../krygo-070 --samples 16
+```
+
+A pasta `target/host-comparison/` recebe o relatório e as amostras. Um executável separado mede as chamadas ao alocador. O total de bytes solicitados é cumulativo. O pico de memória gerenciada indica o maior volume de objetos que o runtime manteve alocado ao mesmo tempo.
+
 ## Recursos da versão 0.5.0
 
 - **Tarefas paralelas** podem consultar o relógio, ler arquivos e fazer requisições nas origens autorizadas. `task::batch` mantém a ordem de entrada. `task::try_map` espera o grupo atual e cancela os grupos seguintes ao encontrar um erro.

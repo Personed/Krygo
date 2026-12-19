@@ -49,6 +49,23 @@ Kotlin uses `kotlinc -include-runtime` and `java -jar`. Its JAR includes the Kot
 
 These are end-to-end CLI measurements. They do not estimate steady-state JVM throughput, HTTP latency or server capacity. Compare the same workload on the same machine. Keep build, execution, memory and size separate.
 
+## Compare two C11 builds
+
+[Results against 0.7.0](results/c11/README.md) · [Comparison script](compare_host.py) · [Mixed UTF-8 workload](host/utf8.kg)
+
+On Linux x86-64, use Git, Python 3.12, Cargo, stable Rust, GCC and a GNU-compatible linker with `--wrap`. Run the following from the candidate checkout. The baseline is a separate checkout of the merged 0.7.0 benchmark suite.
+
+```sh
+git worktree add --detach ../krygo-070 cc9f53b4040e6b3ead95dc25641a312ad406ddf9
+python3 benchmarks/compare_host.py --baseline ../krygo-070 --samples 16
+```
+
+The runner builds both compilers in release mode, then uses both to compile the same five source files with `--target host`. In addition to the four cases above, `utf8` creates 100,000 labels using trimming, a four-byte delimiter, Unicode case conversion, a join and replacement. It checks the resulting length sum of `1275000`. The embedded tests also check the individual labels.
+
+One warm-up build and one warm-up run per compiler precede four measured builds and an even number of measured processes. The order alternates after each pair. Use `--out` to override `target/host-comparison`. On pull requests, CI compares the proposed merge with the base commit and puts the results under `c11/` in the benchmark artifact.
+
+Allocation measurements use a separate build with [GNU linker wrappers](host/allocations.c). The counters cover calls from the generated executable to `malloc`, `calloc` and `realloc`, including temporary buffers. They exclude calls made inside shared libraries. A resize counts its full requested size. The sum of all requested bytes over the run can greatly exceed the peak managed heap reported by `KRYGO_MEMORY_STATS`. Neither metric measures total process RSS.
+
 ## Share a run
 
 Include the source commit, both generated files, CPU and operating system, whether the host was virtualized, and any non-default flags or resource limits. Check the metadata for local details before posting. Use a [GitHub issue](https://github.com/Personed/Krygo/issues) for results or a pull request for a reproducible change. To propose a faster implementation, preserve the input, algorithm and expected output, then show both versions on the same host.
