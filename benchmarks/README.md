@@ -51,17 +51,18 @@ These are end-to-end CLI measurements. They do not estimate steady-state JVM thr
 
 ## Compare two C11 builds
 
-[Incremental edits and compiler size since 0.9.0](results/incremental/README.md) · [Krygo 0.9.0 packages, editor and backend results](results/v0.9/README.md) · [Native execution after #6](results/native-runtime/README.md) · [Krygo 0.8.0 native and C11 results](results/v0.8/README.md) · [Builds, strings and GC](results/text-gc/README.md) · [Collection updates](results/collections/README.md) · [Results against 0.7.1](results/c11-builds/README.md) · [Earlier comparison with 0.7.0](results/c11/README.md) · [Comparison script](compare_host.py) · [Mixed UTF-8 workload](host/utf8.kg)
+[Rust, C11 and native builds compared with 0.9.1](results/builds-and-runtime/README.md) · [Incremental edits and compiler size since 0.9.0](results/incremental/README.md) · [Krygo 0.9.0 packages, editor and backend results](results/v0.9/README.md) · [Native execution after #6](results/native-runtime/README.md) · [Krygo 0.8.0 native and C11 results](results/v0.8/README.md) · [Builds, strings and GC](results/text-gc/README.md) · [Collection updates](results/collections/README.md) · [Results against 0.7.1](results/c11-builds/README.md) · [Earlier comparison with 0.7.0](results/c11/README.md) · [Comparison script](compare_host.py) · [Mixed UTF-8 workload](host/utf8.kg)
 
 Use Git, Python 3.12, Cargo, stable Rust and a C compiler in a clean checkout. Choose GCC on Linux, Apple Clang on macOS or MinGW-w64 GCC on Windows. The Linux x86-64 diagnostics require a GNU-compatible linker with `--wrap`. Use `python` in place of `python3` on Windows.
 
 ```sh
 cargo fetch --locked
-git worktree add --detach ../krygo-090 v0.9.0
-python3 -X utf8 benchmarks/compare_host.py --baseline ../krygo-090 --build-samples 12 --samples 60
+git worktree add --detach ../krygo-091 v0.9.1
+cargo fetch --locked --manifest-path ../krygo-091/Cargo.toml
+python3 -X utf8 benchmarks/compare_host.py --with-rust --baseline ../krygo-091
 ```
 
-The example uses [0.9.0](https://github.com/Personed/Krygo/releases/tag/v0.9.0) as the baseline. Choose another commit to change the baseline. The runner builds both compilers offline in release mode. Fetch the baseline's locked dependencies too if necessary.
+The example uses [0.9.1](https://github.com/Personed/Krygo/releases/tag/v0.9.1) as the baseline. Choose another commit to change the baseline. The runner builds both compilers offline in release mode. For longer runs, append `--build-samples 12 --samples 60`.
 
 Each compiler builds ten programs with `--target host`. The four cases above are joined by six additional workloads. The [reference tests](test_compare_host.py) independently calculate the collection, text and telemetry checksums.
 
@@ -74,6 +75,8 @@ Each compiler builds ten programs with `--target host`. The four cases above are
 | [inspect](host/inspect.kg) | Append 4,096 laps and pass the list into a function to read the most recent lap after each append | `368503818` |
 | [gc](host/gc.kg) | Replace 250,000 telemetry records in a 128-entry window. Keep a snapshot every 4,096 updates and read sector times from both windows | `62040586285` |
 
+With `--with-rust`, both compilers also build all ten programs with the default Rust backend. The runner checks the same answers, times the full build including rustc and linking, and writes `rust/summary.md` and `rust/samples.json` under the output directory. The separate C11 allocation counters do not apply to Rust.
+
 The runner also compares `--target native` on `race`, `fib`, `primes` and [calls](calls/main.kg). The last case invokes a checked scoring helper 6,000,000 times and must print `54000021000000`. Both revisions in the example generate native machine code directly on Windows x86-64, macOS ARM64 and Linux x86-64. Revisions before #6 used C11 for native builds on Windows and macOS. Consider build cost, file size and execution separately.
 
 The C11 cases include allocation, garbage collection and process startup. Lists grow incrementally. Driver IDs repeat, so most map writes replace an existing score. Random insertion into a large ordered map can still require moving a suffix of the table.
@@ -82,7 +85,7 @@ The runner discards the first build and the first execution of each program. Bot
 
 By default, each version gets six builds and 20 process launches per case. The runner writes the C11 report and samples to `target/host-comparison` and the native report and samples to its `native/` subdirectory. Use `--out` to choose another directory. Linux uses [the timing helper](measure.c). On Windows and macOS the Python timer includes process creation, output capture and exit. Compare versions within one system.
 
-On pull requests, CI compares the proposed merge with its base. Download `krygo-c11-Windows-X64`, `krygo-c11-macOS-ARM64` or the `c11/` directory inside `krygo-benchmarks-linux-x64`.
+On pull requests, CI compares the proposed merge with its base using `--with-rust`. Download `krygo-c11-Windows-X64`, `krygo-c11-macOS-ARM64` or the `c11/` directory inside `krygo-benchmarks-linux-x64`.
 
 Linux x86-64 allocation measurements use a separate build with [GNU linker wrappers](host/allocations.c). The counters cover calls from the generated executable to `malloc`, `calloc` and `realloc`, including temporary buffers. They exclude calls made inside shared libraries. A resize counts its full requested size. The sum of all requested bytes over the run can greatly exceed the peak managed heap reported by `KRYGO_MEMORY_STATS`. Neither metric measures total process RSS.
 
@@ -90,7 +93,7 @@ The Linux diagnostics also request `KRYGO_GC_STATS=1`. The `reserved_peak` value
 
 ## Package and editor benchmarks
 
-The paired runner also writes `tools/summary.md` and `tools/samples.json`. Use `--skip-tools` for backend-only comparisons. The [fixture](compare_tools.py) creates 24 local packages and 49 reachable modules with 2,329 declarations. With 0.9.0 as the baseline both compilers run `info`, `tree`, `symbols` and `check`. The first run of each command is discarded. Paired runs alternate order. Times include process launch and output capture. The fixture digest and the sizes of both cold caches are recorded.
+The paired runner also writes `tools/summary.md` and `tools/samples.json`. Use `--skip-tools` for backend-only comparisons. The [fixture](compare_tools.py) creates 24 local packages and 49 reachable modules with 2,329 declarations. With 0.9.0 or 0.9.1 as the baseline both compilers run `info`, `tree`, `symbols` and `check`. The first run of each command is discarded. Paired runs alternate order. Times include process launch and output capture. The fixture digest and the sizes of both cold caches are recorded.
 
 Each compiler gets a separate cache. The runner times a full check without caching, a cold cache and a warm check with no changes. It alternates identical edits for both compilers, changing the first or last transitive module, the unsaved entry buffer, two leaves at once or a public function name. It checks the expected module counts and requires an invalid transitive edit to fail before timing begins. Network latency and editor UI work are outside the measurement.
 
