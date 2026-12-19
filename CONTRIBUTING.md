@@ -72,3 +72,9 @@ Add a positive case and a diagnostic case in [compiler tests](tests/compiler.rs)
 Use synthetic data in tests and examples. Recordings and local executables belong outside Git.
 
 The [championship regression test](tests/championship.rs) drives both Rust and native Vértice executables through the same 180 reproducible seasons. It checks the payout and all eight standings rows after each of 720 rounds. Run it separately with `cargo test --locked --test championship`.
+
+## Publishing a release
+
+Keep the Cargo package and lockfile, example manifests, VS Code extension and download links in sync. Put the new version first in [the changelog](CHANGELOG.md). A push to `main` in `Personed/Krygo` with the exact commit subject `Release Krygo vX.Y.Z` requests a stable release. Reserve that subject for publication.
+
+The [Compiler workflow](.github/workflows/ci.yml) waits for the three operating systems, benchmarks and VS Code. It [packages the tested files](scripts/release.py), verifies the commit, versions and compiler checksums, then creates the tag and GitHub release. It refuses to reuse a tag. After publication, download the assets and check them against `SHA256SUMS`.

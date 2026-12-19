@@ -12,7 +12,7 @@ Open a `.kg` file to activate Krygo. Install the [Krygo compiler](https://github
 
 ## Install a local VSIX
 
-Download the `krygo-vscode` artifact from a successful [Compiler workflow](https://github.com/Personed/Krygo/actions), extract the archive and choose **Extensions → Install from VSIX**. You can also run `code --install-extension krygo-0.7.0.vsix`.
+Download [krygo-0.7.1.vsix](https://github.com/Personed/Krygo/releases/download/v0.7.1/krygo-0.7.1.vsix) and choose **Extensions → Install from VSIX**. You can also run `code --install-extension krygo-0.7.1.vsix`.
 
 ## Develop
 

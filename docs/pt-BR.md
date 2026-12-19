@@ -2,9 +2,13 @@
 
 A Krygo compila arquivos `.kg` para executáveis nativos e WebAssembly. O compilador verifica tipos e efeitos antes de gerar código. Para construir o próprio compilador a partir dos fontes, use Rust 1.80 ou superior, Cargo e um linker.
 
-Baixe o compilador no [GitHub Actions](https://github.com/Personed/Krygo/actions/workflows/ci.yml). Abra uma execução bem-sucedida de **Compiler** e escolha o artefato do seu sistema e arquitetura. Extraia o ZIP e siga o `INSTALL.txt`. No Linux e no macOS, execute `chmod +x krygo`. O arquivo `SHA256SUMS` permite conferir o executável. O destino padrão usa `rustc` e o linker para compilar programas.
+Baixe o [Krygo 0.7.1](https://github.com/Personed/Krygo/releases/tag/v0.7.1) para **Linux x86-64**, **Windows x86-64** ou **macOS ARM64**. Confira o ZIP com o `SHA256SUMS` da release, extraia o pacote e siga o `INSTALL.txt`. O `SHA256SUMS` dentro do ZIP permite conferir o executável. O destino padrão usa `rustc` e o linker para compilar programas.
 
-## Novidades da versão 0.7.0
+## Novidades da versão 0.7.1
+
+O backend C11 reutiliza literais UTF-8, reduz as alocações temporárias e gera código mais simples para operações escalares. Em duas máquinas Linux, o filtro de 100 mil registros de voltas ficou **1,89 a 2,25 vezes mais rápido** que na versão 0.7.0 e fez **69,2% menos chamadas ao alocador**. Os dois programas de texto levaram de 10% a 19% mais tempo para compilar. Veja os [resultados e as amostras](../benchmarks/results/c11/README.md).
+
+## Aplicações nativas
 
 O destino `native` gera executáveis para o sistema atual. Para jogar o [campeonato do Vértice](../examples/vertice/README.md) sem `rustc`, instale GCC ou Clang no Linux ou macOS e GCC do MinGW-w64 no Windows. O compilador Krygo gera C11 temporário e chama essa ferramenta durante a compilação. Use `CC` para indicar o caminho do compilador C.
 
@@ -104,7 +108,7 @@ A reprodução usa os dados gravados e dispensa acesso aos arquivos originais. A
 - **Concorrência** — `task::spawn` inicia um cálculo puro, `task::join` espera o resultado e `task::map` distribui uma lista entre threads, preservando a ordem. A quantidade de tarefas simultâneas é limitada.
 - **Pacotes Git** — Instale uma biblioteca pública por HTTPS e mantenha o `krygo.lock` no repositório. O compilador confere o cache local e funciona sem rede depois da instalação.
 - **Formatação** — `krygo fmt` formata o projeto e `krygo fmt --check` apenas lista arquivos fora do padrão. O formatador reconhece os comentários e a sintaxe da linguagem.
-- **VS Code** — Baixe o artefato `krygo-vscode` no [GitHub Actions](https://github.com/Personed/Krygo/actions/workflows/ci.yml), extraia o ZIP e escolha **Instalar do VSIX**. A extensão usa o compilador local e mostra erros durante a edição. Se precisar, configure `krygo.compilerPath`.
+- **VS Code** — Baixe a [extensão do Krygo](https://github.com/Personed/Krygo/releases/download/v0.7.1/krygo-0.7.1.vsix) e escolha **Instalar do VSIX**. A extensão usa o compilador local e mostra erros durante a edição. Se precisar, configure `krygo.compilerPath`.
 - **Servidor HTTP** — `http::serve` recebe uma função em Krygo. A permissão `Listen` controla a abertura da porta. A [API do Vértice](../examples/vertice/README.md) registra corridas e recupera perfis sem abrir o jogo no navegador.
 
 ```sh

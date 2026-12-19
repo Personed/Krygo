@@ -8,10 +8,11 @@ const { invoke, completions, utf16, scalarColumn } = require('../core');
 const compiler = process.env.KRYGO_BIN || path.resolve(__dirname,
     '../../../target/debug/krygo' + (process.platform === 'win32' ? '.exe' : ''));
 
-test('manifest, syntax, snippets and command contributions', () => {
+test('manifest, syntax, snippets and command contributions', async () => {
     const extension = require('../package.json');
     const c = extension.contributes;
-    assert.equal(extension.version, '0.7.0');
+    const version = await invoke(compiler, ['--version'], __dirname);
+    assert.equal(version.trim(), `krygo ${extension.version}`);
     assert.deepEqual(c.languages[0].extensions, ['.kg']);
     assert.equal(require('../syntaxes/krygo.tmLanguage.json').scopeName, c.grammars[0].scopeName);
     assert.deepEqual(require('../language-configuration.json').comments, { lineComment: '//' });

@@ -2,6 +2,11 @@
 
 Krygo's goal is to keep effects visible as programs grow. For a proposed feature, consider how it reads, how failures are diagnosed and what a recording must contain to replay it. Future milestones are proposals without release dates.
 
+## Implemented in 0.7.1
+
+- The C11 backend simplifies scalar comparisons, shares string literals and avoids temporary allocations. [Paired measurements](../benchmarks/results/c11/README.md) track runtime, allocation counts and build costs against 0.7.0.
+- Linux, Windows and macOS compare C11 output with Rust on a shared set of 4,000 UTF-8 inputs.
+
 ## Implemented in 0.7.0
 
 - [Local executables](backends.md#native-applications) use GCC or Clang for Windows, macOS and Linux. The direct x86-64 and Wasm encoders remain available.

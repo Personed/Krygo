@@ -1,10 +1,14 @@
 # Changelog
 
-## Unreleased
+## 0.7.1 · December 19, 2026
 
-- Emit independent locals and typed comparisons for scalar C11 code. Checked integer operations and short-circuit evaluation are unchanged.
-- Share string literals, avoid temporary containers in text operations and reduce allocation pressure when immediately consuming a lookup or integer parse with `unwrap_or`.
-- [Compare the C11 backend with 0.7.0](benchmarks/results/c11/README.md), including timing, compiler output size and allocation counts.
+[PR #2](https://github.com/Personed/Krygo/pull/2) speeds up programs compiled with the C11 backend. Use `--target host` to select it explicitly. The default backend remains `rust`.
+
+- Scalar code uses independent locals and typed comparisons. Checked arithmetic and short-circuit evaluation are unchanged.
+- UTF-8 operations share string literals and avoid temporary containers. Calling `unwrap_or` directly on a lookup or integer parse also avoids allocations.
+- A new regression test compares C11 and Rust output for 4,000 UTF-8 inputs on Linux, Windows and macOS.
+
+In [paired Linux benchmarks against 0.7.0](benchmarks/results/c11/README.md), filtering 100,000 lap records ran **1.89–2.25× faster** with **69.2% fewer allocator calls**. Transforming multilingual labels ran **1.98–2.65× faster** with **65% fewer calls**. Peak managed memory changed by at most 1.1%. Both text programs took 10–19% longer to compile and produced larger binaries.
 
 ## 0.7.0 · December 19, 2026
 

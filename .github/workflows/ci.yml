@@ -179,3 +179,45 @@ jobs:
           name: krygo-vscode
           path: editors/vscode/*.vsix
           if-no-files-found: error
+
+  release:
+    needs: [test, benchmarks, vscode]
+    if: >-
+      github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+      github.repository == 'Personed/Krygo' &&
+      startsWith(github.event.head_commit.message, 'Release Krygo v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@v4
+        with:
+          path: target/release-input
+      - name: Verify and package tested artifacts from this run
+        id: package
+        run: |
+          version=$(python scripts/release.py)
+          test "$(git log -1 --format=%s)" = "Release Krygo v$version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          cd target/release-assets
+          sha256sum --check SHA256SUMS
+      - name: Publish the tested commit on GitHub
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.package.outputs.version }}
+        run: |
+          tag="v$VERSION"
+          refs=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$tag" --jq '.[].ref')
+          if grep -Fxq "refs/tags/$tag" <<< "$refs"; then
+            echo "Refusing to reuse existing tag $tag" >&2
+            exit 1
+          fi
+          gh release create "$tag" --target "$GITHUB_SHA" --title "Krygo $VERSION" \
+            --notes-file target/release-notes.md --latest target/release-assets/*

@@ -26,7 +26,11 @@ test "names keep their accents" {
 
 This is [a complete program](examples/session.kg). The greeting has no external effects. The compiler checks that every caller of an effectful function declares the effects it uses, including indirect calls.
 
-## New in 0.7.0
+## New in 0.7.1
+
+The C11 backend now shares UTF-8 literals, uses fewer temporary allocations and emits simpler scalar code. On two Linux hosts, filtering 100,000 lap records ran **1.89–2.25× faster** than in 0.7.0 and made **69.2% fewer allocator calls**. See the [paired benchmarks](benchmarks/results/c11/README.md) for build costs, binary sizes and raw samples.
+
+## Native applications
 
 Build and play the [Vértice championship](examples/vertice/README.md) on **Windows, macOS and Linux** without `rustc`. A prebuilt Krygo compiler translates the checked program to C11 and calls GCC or Clang. Use MinGW-w64 GCC on Windows. Once built, the executable can run without either compiler.
 
@@ -41,7 +45,7 @@ krygo build examples/vertice --target native -o vertice
 
 The player earns **68 points and 13,350 credits**. Run the same executable again with the two directory grants. Enter `table 0` to inspect the saved result, then `end` to quit. See the [PowerShell commands](examples/vertice/README.md) for Windows.
 
-The new runtime supports UTF-8 strings, floats, arrays, lists, ordered maps, records, generics, enums, JSON and permissioned files. Krygo tracks live values and reclaims unreachable allocations. Set `KRYGO_MEMORY_STATS=1` to see the managed heap peak and collection count on stderr.
+The C11 runtime supports UTF-8 strings, floats, arrays, lists, ordered maps, records, generics, enums, JSON and permissioned files. Krygo tracks live values and reclaims unreachable allocations. Set `KRYGO_MEMORY_STATS=1` to see the managed heap peak and collection count on stderr.
 
 ### Choosing a target
 
@@ -135,7 +139,7 @@ Try [the collection example](examples/collections.kg) for records, ordered maps,
 
 ## Get started
 
-Download a compiler for Linux, macOS or Windows from the artifacts of a successful [Compiler run](https://github.com/Personed/Krygo/actions/workflows/ci.yml). Match the system and architecture, extract the ZIP and follow `INSTALL.txt`. Each compiler archive includes `SHA256SUMS`. The `krygo-vscode` artifact contains the extension.
+Download [Krygo 0.7.1](https://github.com/Personed/Krygo/releases/tag/v0.7.1) for **Linux x86-64**, **Windows x86-64** or **macOS ARM64**. Check the ZIP against the release's `SHA256SUMS`, extract it and follow `INSTALL.txt`. Each ZIP also includes a checksum for its executable. Install the [VS Code extension](editors/vscode/README.md) from the accompanying VSIX.
 
 To build the compiler from source, install Rust 1.80 or later, Cargo and a native linker. The compiler itself has no third-party crate dependencies. [TLS builds](docs/server.md#https) additionally use Cargo, Rust 1.85+, a C toolchain and pinned rustls dependencies. The HTTP client uses system `curl`. Remote packages require Git. From the repository root, run
 
@@ -218,7 +222,7 @@ Run the resulting program with `./main` on Linux or macOS, or `.\main.exe` on Wi
 
 The bootstrap compiler has its own lexer, parser, type checker and effect checker. It produces a [typed intermediate representation](src/ir.rs). The [Rust emitter](src/emit.rs) embeds the [runtime](src/runtime.rs) and invokes `rustc` through the CLI. The [host emitter](src/backend/host.rs) sequences expressions and registers live values for the [Krygo heap](src/backend/host/values.h). The [direct backends](src/backend) lower checked scalar functions to slots and structured instructions, then encode them as ELF or Wasm.
 
-**0.7.0** supports a single source per dependency name. A hosted registry, automatic reconciliation of version ranges and a source-level debugger remain on the [roadmap](docs/roadmap.md). Syntax and trace formats can change before 1.0.
+Krygo supports a single source per dependency name. A hosted registry, automatic reconciliation of version ranges and a source-level debugger remain on the [roadmap](docs/roadmap.md). Syntax and trace formats can change before 1.0.
 
 ## Contributing
 
