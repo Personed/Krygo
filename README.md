@@ -39,7 +39,9 @@ krygo run examples/native/main.kg --target native
 
 The three builds produce `main.elf`, `main.exe` and `main.macho`. The last command selects the local format and prints `Vértice · 68 points`. For lists, maps, files and other managed values, `native` still uses a C compiler. The full Rust backend remains the default.
 
-The direct encoders inline short helpers in loops and turn final self-calls into loops. The C11 backend can read a collection across a scalar call without forcing a copy on the next update. [Compare builds and execution](benchmarks/README.md#compare-two-c11-builds) with the base of the 0.8 changes.
+The direct encoders inline short helpers in loops and turn final self-calls into loops. The C11 backend can read a collection across a scalar call without forcing a copy on the next update. [See the paired benchmarks](benchmarks/results/v0.8/README.md) and [reproduction steps](benchmarks/README.md#compare-two-c11-builds).
+
+Across four scalar programs, native build times fell **94.1% on Windows** and **94.4% on macOS**. Execution took **24.7% and 49.3% longer** respectively than the earlier C11 builds. On Linux CI the scoring helper benchmark ran **2.10× faster**. These changes are relative to the merged base of 0.8. Use `--target host` to compare your program with the optimized C11 path.
 
 ### C11 improvements since 0.7.1
 

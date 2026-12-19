@@ -25,7 +25,9 @@ Os três comandos de compilação funcionam em qualquer uma dessas plataformas. 
 
 Com `native`, o Krygo escolhe o formato local para inteiros, booleanos, laços, funções e saída de texto literal ou interpolado. Para recursos como mapas, listas e arquivos, o compilador seleciona C11. Para forçar esse caminho, use `host`. O destino padrão continua sendo `rust`.
 
-O otimizador substitui chamadas pequenas dentro de laços e transforma uma chamada à própria função imediatamente antes do retorno em um laço. No C11, uma função que lê uma lista e devolve um inteiro pode evitar a cópia da lista na atualização seguinte. Atualizações de pontuação com a mesma chave reaproveitam a posição no mapa. Os [benchmarks](../benchmarks/README.md#compare-two-c11-builds) medem esses casos separadamente.
+O otimizador substitui chamadas pequenas dentro de laços e transforma uma chamada à própria função imediatamente antes do retorno em um laço. No C11, uma função que lê uma lista e devolve um inteiro pode evitar a cópia da lista na atualização seguinte. Atualizações de pontuação com a mesma chave reaproveitam a posição no mapa. Os [benchmarks da versão 0.8](../benchmarks/results/v0.8/README.md) medem esses casos separadamente.
+
+Nos quatro programas escalares, a média geométrica dos tempos medianos de compilação caiu **94,1% no Windows** e **94,4% no macOS**. O tempo de execução aumentou **24,7%** e **49,3%**, respectivamente, em relação aos executáveis anteriores em C11. No Linux do GitHub Actions, o programa com seis milhões de chamadas passou de 16,732 para 7,957 ms. Na leitura de listas pelo C11, as chamadas ao alocador caíram de 4.097 para 44. Os [dados e o procedimento de reprodução](../benchmarks/results/v0.8/README.md#reproduce-and-verify) incluem as duas rodadas.
 
 ## Novidades da versão 0.7.1
 
