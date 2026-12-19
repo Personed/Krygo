@@ -1,7 +1,10 @@
 /* Krygo host runtime. The generated translation unit owns the entire heap.
  * Collection occurs only at compiler-inserted safe points. Runtime functions
  * may allocate freely without registering intermediate C locals as roots. */
-#ifndef _WIN32
+#if defined(__APPLE__)
+/* Darwin hides O_NOFOLLOW in strict POSIX mode. Keep the link check. */
+#define _DARWIN_C_SOURCE 1
+#elif !defined(_WIN32)
 #define _POSIX_C_SOURCE 200809L
 #else
 #define WIN32_LEAN_AND_MEAN
