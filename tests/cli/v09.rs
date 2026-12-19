@@ -85,3 +85,38 @@ fn symbols_include_private_and_exported_names_without_compiler_prefixes() {
     ));
     assert!(text.contains("pub struct Car") && text.contains("enum Team"));
 }
+
+#[test]
+fn rust_reuses_only_self_updates_and_preserves_eager_arguments() {
+    let p = Project::new(
+        r#"
+        import std::text
+        fn trace(x: Int) -> Int uses Console { print(x) return x }
+        fn alternate() -> List<Int> uses Console { print(99) return [12] }
+        fn main() uses Console {
+            var xs = [4, 5]
+            let saved = xs
+            xs = set(xs, trace(0), trace(xs[1].unwrap_or(8))).unwrap_or(xs)
+            assert_eq(xs, [5, 5])
+            assert_eq(saved, [4, 5])
+            xs = set(xs, trace(-1), trace(9)).unwrap_or(xs)
+            xs = set(xs, 9223372036854775807, trace(7)).unwrap_or(xs)
+            assert_eq(xs, [5, 5])
+            xs = set(xs, 0, 11).unwrap_or(alternate())
+            assert_eq(xs, [11, 5])
+            xs = set(xs, 8, 10).unwrap_or(saved)
+            assert_eq(xs, [4, 5])
+            var words = ["one"; 3]
+            let old = words
+            words = set(words, 2, text::upper(words[0].unwrap_or(""))).unwrap_or(words)
+            assert_eq(old[2], Some("one"))
+            assert_eq(words[2], Some("ONE"))
+            let parts = ["José", "🏁"]
+            let joined = text::join(parts, " ")
+            assert(text::contains(joined, text::replace(text::lower("JOSÉ"), "j", "J")))
+            assert_eq(parts, ["José", "🏁"])
+        }
+    "#,
+    );
+    assert_eq!(p.ok(&["run"]), "0\n5\n-1\n9\n7\n99\n");
+}

@@ -198,6 +198,14 @@ impl Code {
                     self.reference(&[0x0f, 0x84], ARITH);
                     self.here(safe);
                 }
+                if self.plan.literal(r).is_none() {
+                    // A zero high half in both operands proves unsigned
+                    // division gives the signed result. SHR also clears EDX
+                    // on the fast path. Keep the traps above both paths.
+                    self.emit(&[0x48, 0x89, 0xc2, 0x48, 0x09, 0xca]); // mov rdx,rax; or rdx,rcx
+                    self.emit(&[0x48, 0xc1, 0xea, 32, 0x75, 4]); // shr rdx,32; jnz wide
+                    self.emit(&[0xf7, 0xf1, 0xeb, 5]); // div ecx; jmp done
+                }
                 self.emit(&[0x48, 0x99, 0x48, 0xf7, 0xf9]); // cqo, idiv rcx
                 if op == "%" {
                     self.emit(&[0x48, 0x89, 0xd0]);
@@ -275,14 +283,21 @@ impl Code {
                     }
                 }
                 Step::Loop(tests, repeat) => {
+                    // Enter through the condition once. On subsequent iterations
+                    // the last check branches directly back to the body.
+                    let entry = self.forward(&[0xe9]);
                     let top = self.b.len();
-                    let mut exits = Vec::with_capacity(tests.len());
-                    for (check, s) in tests {
+                    self.block(repeat);
+                    self.here(entry);
+                    let ((last, condition), prefix) = tests.split_last().expect("loop test");
+                    let mut exits = Vec::with_capacity(prefix.len());
+                    for (check, s) in prefix {
                         self.block(check);
                         exits.push(self.unless(*s));
                     }
-                    self.block(repeat);
-                    let back = self.forward(&[0xe9]);
+                    self.block(last);
+                    let cc = self.condition(*condition);
+                    let back = self.forward(&[0x0f, 0x80 | cc]);
                     self.patch(back, top);
                     for exit in exits {
                         self.here(exit);
@@ -413,7 +428,7 @@ pub(super) fn encode(unit: &Unit, backend: Backend, cache: &mut dyn CodeCache) -
             layout.push((0, 0));
             continue;
         }
-        let part = fragment("sysv5", f, unit.functions.len(), cache, || {
+        let part = fragment("sysv6", f, unit.functions.len(), cache, || {
             let c = Code::function(f);
             Fragment {
                 bytes: c.b,

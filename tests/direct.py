@@ -97,6 +97,7 @@ fn main() uses Console {
 
 BRANCHES = """
 fn identity(n:Int)->Int {return n}
+fn div_pair(n:Int,d:Int) uses Console {print(n/d) print(n%d)}
 fn probe(i:Int)->Bool uses Console {print(i) return i<3}
 fn score(x:Int, initial:Int)->Int {
     var total=initial
@@ -137,6 +138,18 @@ fn main() uses Console {
     print(identity(11)-identity(4))
     print(identity(3)<identity(7))
     print(identity(4)+identity(5))
+    div_pair(4294967295,3)
+    div_pair(4294967296,3)
+    div_pair(4294967295,4294967296)
+    div_pair(9223372036854775807,4294967295)
+    div_pair(-9223372036854775808,7)
+    div_pair(-22,-5)
+    var remaining=2
+    while remaining>0 && 10/remaining>1 {
+        remaining=remaining-1
+    }
+    assert_eq(remaining,0)
+    while remaining!=0 { assert(false) }
     print(4294967297%identity(4294967296))
 }
 """

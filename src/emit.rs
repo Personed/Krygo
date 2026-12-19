@@ -85,6 +85,14 @@ fn place(e: &Expr) -> String {
     }
 }
 
+// A borrowed literal needs neither a String allocation nor a clone.
+fn borrow(e: &Expr) -> String {
+    match &e.kind {
+        Kind::Text(text) => format!("{text:?}"),
+        _ => format!("&({})", place(e)),
+    }
+}
+
 fn expr(e: &Expr) -> String {
     let loc = format!("{}, {}", e.at.line, e.at.column);
     match &e.kind {
@@ -225,6 +233,10 @@ fn builtin(op: Op, args: &[Expr], loc: &str) -> String {
     let arg = |i: usize| expr(&args[i]);
     let host = || place(&args[0]);
     match op {
+        Standard(symbol) if symbol.starts_with("text_") => {
+            let inputs = args.iter().map(borrow).collect::<Vec<_>>();
+            format!("rt.{symbol}({})", inputs.join(","))
+        }
         Standard(symbol) => format!(
             "rt.{symbol}({})",
             args.iter().map(expr).collect::<Vec<_>>().join(",")
@@ -265,9 +277,9 @@ fn builtin(op: Op, args: &[Expr], loc: &str) -> String {
         ),
         Trim => format!("({}).trim().to_owned()", host()),
         Split => format!(
-            "({}).split(({}).as_str()).map(str::to_owned).collect::<Vec<_>>()",
+            "({}).split({}).map(str::to_owned).collect::<Vec<_>>()",
             host(),
-            place(&args[1])
+            borrow(&args[1])
         ),
     }
 }
@@ -276,6 +288,20 @@ fn builtin(op: Op, args: &[Expr], loc: &str) -> String {
 // arguments before mutation so reads of the original value remain valid.
 fn assignment(name: &str, v: &Expr) -> String {
     if let Kind::Op(op, args) = &v.kind {
+        // set(xs, i, x).unwrap_or(xs) replaces one element or keeps the
+        // original sequence. Evaluate i and x before taking a mutable borrow,
+        // even when i is out of bounds. Other fallbacks must still execute.
+        if let (Op::UnwrapOr, [update, fallback]) = (op, args.as_slice()) {
+            if let Kind::Op(Op::Set, inputs) = &update.kind {
+                if matches!((&inputs[0].kind, &fallback.kind), (Kind::Var(src), Kind::Var(alt)) if src == name && alt == name)
+                {
+                    return format!(
+                        "{{let index={}; let item={}; if let Ok(i)=usize::try_from(index) {{ if let Some(slot)=v_{name}.get_mut(i) {{ *slot=item; }} }} }}",
+                        expr(&inputs[1]), expr(&inputs[2])
+                    );
+                }
+            }
+        }
         if matches!(args.first().map(|a| &a.kind),Some(Kind::Var(n)) if n==name) {
             match op {
                 Op::Push => {
@@ -329,20 +355,32 @@ fn block(stmts: &Block) -> String {
     out
 }
 
-pub(crate) fn rust(program: &Program, target: Target) -> String {
-    let mut out = String::from(include_str!("runtime.rs"));
-    for source in [
+// Only imported standard modules can introduce calls to these implementations.
+// Always keep the startup checks for runtime arguments and TLS configuration,
+// and the Task type, which can occur in signatures without a task import.
+pub(crate) fn runtime_sources(access: &crate::project::Access) -> Vec<&'static str> {
+    let mut sources = vec![
+        include_str!("runtime.rs"),
         include_str!("runtime/stdlib.rs"),
-        include_str!("runtime/json.rs"),
-        include_str!("runtime/files.rs"),
-        include_str!("runtime/http.rs"),
         include_str!("runtime/tasks.rs"),
         include_str!("runtime/transport.rs"),
-        include_str!("runtime/server.rs"),
-    ] {
-        out.push_str(source);
-        out.push('\n');
+    ];
+    if access.imports_standard("json") {
+        sources.push(include_str!("runtime/json.rs"));
     }
+    if access.imports_standard("fs") {
+        sources.push(include_str!("runtime/files.rs"));
+    }
+    if access.imports_standard("http") {
+        sources.push(include_str!("runtime/http.rs"));
+        sources.push(include_str!("runtime/server.rs"));
+    }
+    sources
+}
+
+pub(crate) fn rust(program: &Program, target: Target, sources: Vec<&str>) -> String {
+    let mut out = sources.join("\n");
+    out.push('\n');
     for data in &program.types {
         writeln!(out, "#[derive(Clone, Debug, PartialEq)]").unwrap();
         let decl = format!("Data_{}{}", data.name, parameters(&data.params, false));

@@ -112,6 +112,7 @@ pub fn compile_package(
         check::check_only(&module, access, &[])?;
         return Ok(String::new());
     }
+    let sources = emit::runtime_sources(&access);
     let program = check::validate(&module, access, target)?;
     if let Some(f) = program.functions.iter().find(|f| f.foreign.is_some()) {
         return Err(f.at.error(
@@ -119,7 +120,7 @@ pub fn compile_package(
             "C functions require --target object or --target native with --link",
         ));
     }
-    Ok(emit::rust(&program, target))
+    Ok(emit::rust(&program, target, sources))
 }
 
 /// Check a complete project and emit a binary directly from the typed IR.

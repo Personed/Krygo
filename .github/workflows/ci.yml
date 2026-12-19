@@ -10,7 +10,7 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 12
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
         with:
@@ -102,12 +102,12 @@ jobs:
           ref: ${{ github.event.pull_request.base.sha }}
           path: target/host-base
           persist-credentials: false
-      - name: Compare C11 builds, sizes and execution on this platform
+      - name: Compare C11, native and Rust builds and execution on this platform
         if: github.event_name == 'pull_request' && runner.os != 'Linux'
         shell: bash
         run: |
-          python -X utf8 benchmarks/compare_host.py --baseline target/host-base
-          cat target/host-comparison/summary.md >> "$GITHUB_STEP_SUMMARY"
+          python -X utf8 benchmarks/compare_host.py --with-rust --baseline target/host-base
+          cat target/host-comparison/{,native/,rust/}summary.md >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         if: github.event_name == 'pull_request' && runner.os != 'Linux'
         with:
@@ -117,7 +117,7 @@ jobs:
 
   benchmarks:
     runs-on: ubuntu-latest
-    timeout-minutes: 12
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
         with:
@@ -157,11 +157,11 @@ jobs:
           ref: ${{ github.event.pull_request.base.sha }}
           path: target/host-base
           persist-credentials: false
-      - name: Compare C11 runtime and allocation counts on the same runner
+      - name: Compare C11, native and Rust programs and check C11 allocation counts
         if: github.event_name == 'pull_request'
         run: |
-          python benchmarks/compare_host.py --baseline target/host-base --out target/benchmarks/c11
-          cat target/benchmarks/c11/summary.md >> "$GITHUB_STEP_SUMMARY"
+          python benchmarks/compare_host.py --with-rust --baseline target/host-base --out target/benchmarks/c11
+          cat target/benchmarks/c11/{,native/,rust/}summary.md >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         with:
           name: krygo-benchmarks-linux-x64

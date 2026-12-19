@@ -16,6 +16,8 @@ use std::io::{self, BufRead, BufReader, Lines, Read as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+#[cold]
+#[inline(never)]
 fn fail(message: impl Display) -> ! {
     eprintln!("krygo: {message}");
     std::process::exit(1)
@@ -25,12 +27,17 @@ fn io_or_fail<T>(v: io::Result<T>) -> T {
     v.unwrap_or_else(|e| fail(e))
 }
 
+#[cold]
+#[inline(never)]
+fn arithmetic_error(line: usize, column: usize) -> ! {
+    fail(format!(
+        "{line}:{column} integer overflow or division by zero"
+    ))
+}
+
+#[inline]
 fn integer(v: Option<i64>, line: usize, column: usize) -> i64 {
-    v.unwrap_or_else(|| {
-        fail(format!(
-            "{line}:{column} integer overflow or division by zero"
-        ))
-    })
+    v.unwrap_or_else(|| arithmetic_error(line, column))
 }
 
 fn check(ok: bool, line: usize, column: usize) {
@@ -43,6 +50,54 @@ fn check_eq<T: PartialEq + Debug>(a: T, b: T, line: usize, column: usize) {
     if a != b {
         fail(format!("{line}:{column} assertion failed, {a:?} != {b:?}"))
     }
+}
+
+fn grant_root(path: &Path) -> PathBuf {
+    let root = path
+        .canonicalize()
+        .unwrap_or_else(|e| fail(format!("invalid directory {path:?}: {e}")));
+    if !root.is_dir() {
+        fail(format!("expected a directory: {path:?}"))
+    }
+    root
+}
+
+// Require an exact origin, including the scheme and any explicit port.
+// Only DNS names and IPv4 are accepted. Keep the transport's URL grammar
+// small so that its authority cannot be reinterpreted as user information.
+fn http_origin(url: &str) -> Option<&str> {
+    if url.len() > 8192
+        || url
+            .chars()
+            .any(|c| c.is_control() || c.is_whitespace() || matches!(c, '\\' | '#'))
+    {
+        return None;
+    }
+    let (scheme, rest) = url.split_once("://")?;
+    if !matches!(scheme, "http" | "https") {
+        return None;
+    }
+    let authority = rest.split(['/', '?']).next()?;
+    let host = if let Some((host, port)) = authority.split_once(':') {
+        if !port.bytes().all(|c| c.is_ascii_digit()) || port.parse::<u16>().ok()? == 0 {
+            return None;
+        }
+        host
+    } else {
+        authority
+    };
+    if host.len() > 253
+        || !host.split('.').all(|s| {
+            !s.is_empty()
+                && s.len() <= 63
+                && !s.starts_with('-')
+                && !s.ends_with('-')
+                && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        })
+    {
+        return None;
+    }
+    Some(&url[..scheme.len() + 3 + authority.len()])
 }
 
 const HEADER: &str = "krygo-trace 1";
@@ -69,20 +124,30 @@ struct Runtime {
 
 fn encode(s: &str) -> String {
     let mut result = String::with_capacity(s.len() * 2);
+    const HEX: &[u8; 16] = b"0123456789abcdef";
     for byte in s.bytes() {
-        write!(result, "{byte:02x}").unwrap();
+        result.push(HEX[(byte >> 4) as usize] as char);
+        result.push(HEX[(byte & 15) as usize] as char);
     }
     result
 }
 
 fn decode(s: &str) -> Option<String> {
-    if s.len() % 2 != 0 || !s.bytes().all(|b| b.is_ascii_hexdigit()) {
+    fn nibble(b: u8) -> Option<u8> {
+        match b {
+            b'0'..=b'9' => Some(b - b'0'),
+            b'a'..=b'f' => Some(b - b'a' + 10),
+            b'A'..=b'F' => Some(b - b'A' + 10),
+            _ => None,
+        }
+    }
+    if s.len() % 2 != 0 {
         return None;
     }
-    let bytes = (0..s.len())
-        .step_by(2)
-        .map(|i| u8::from_str_radix(&s[i..i + 2], 16).ok())
-        .collect::<Option<Vec<u8>>>()?;
+    let mut bytes = Vec::with_capacity(s.len() / 2);
+    for pair in s.as_bytes().chunks_exact(2) {
+        bytes.push(nibble(pair[0])? << 4 | nibble(pair[1])?);
+    }
     String::from_utf8(bytes).ok()
 }
 
@@ -183,6 +248,16 @@ impl Runtime {
                 write!(log, "{kind}\t{}:{value}", value.len()).unwrap();
                 value
             }
+            trace => Self::replay_value(trace, id, kind),
+        }
+    }
+
+    // All event producers share one replay parser, independent of the
+    // closure used for a live read.
+    #[inline(never)]
+    fn replay_value(trace: &mut Trace, id: usize, kind: &str) -> String {
+        match trace {
+            Trace::Live | Trace::Record(_) | Trace::Capture(_) => unreachable!(),
             Trace::Playback { data, offset } => {
                 let (tag, frame) = data[*offset..]
                     .split_once('\t')
@@ -254,15 +329,14 @@ impl Runtime {
     }
 
     fn output(&self, s: String) {
-        let expected = self.event("out", || s.clone());
-        if expected != s {
+        if !matches!(*self.trace.borrow(), Trace::Live) && self.event("out", || s.clone()) != s {
             fail(format!("output mismatch at event {}", self.index.get()));
         }
         io_or_fail(writeln!(io::stdout().lock(), "{s}"));
     }
 
     fn input(&self) -> String {
-        self.event("in", || {
+        let read = || {
             let mut s = String::new();
             if io_or_fail(io::stdin().read_line(&mut s)) == 0 {
                 fail("unexpected end of input");
@@ -274,7 +348,12 @@ impl Runtime {
                 }
             }
             s
-        })
+        };
+        if matches!(*self.trace.borrow(), Trace::Live) {
+            read()
+        } else {
+            self.event("in", read)
+        }
     }
 
     fn now_ms(&self) -> i64 {

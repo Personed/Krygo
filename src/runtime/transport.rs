@@ -1,5 +1,9 @@
 // Native TLS is an opt-in build. Neither a missing key nor an invalid
 // handshake can switch a TLS build to plaintext.
+use std::net::TcpStream;
+use std::time::{Duration, Instant};
+
+const REQUEST_TIME: Duration = Duration::from_secs(10);
 enum Transport {
     Off,
     #[cfg(feature = "krygo_tls")]

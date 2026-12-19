@@ -1,13 +1,3 @@
-fn grant_root(path: &Path) -> PathBuf {
-    let root = path
-        .canonicalize()
-        .unwrap_or_else(|e| fail(format!("invalid directory {path:?}: {e}")));
-    if !root.is_dir() {
-        fail(format!("expected a directory: {path:?}"))
-    }
-    root
-}
-
 fn linked(meta: &std::fs::Metadata) -> bool {
     #[cfg(windows)]
     {

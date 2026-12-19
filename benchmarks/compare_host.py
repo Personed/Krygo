@@ -114,7 +114,8 @@ def compare(work, compilers, case, answer, samples, build_samples, target="host"
 def table(data):
     env = data["environment"]
     target = data.get("target", "host")
-    title = "Native executable comparison" if target == "native" else "C11 backend comparison"
+    title = {"native": "Native executable comparison", "host": "C11 backend comparison",
+             "rust": "Default Rust backend comparison"}[target]
     lines = [f"# {title}", "",
              f"Baseline `{data['baseline']}`",
              "", f"Candidate `{env['revision']}`", "",
@@ -159,6 +160,9 @@ def table(data):
                 start = a.get("reserved_peak", a["peak_bytes"])
                 lines.append(f"| {row['workload']} | {start:,} → {b['reserved_peak']:,} | "
                              f"{b['reused']:,} | {b['cached']:,} |")
+    elif target == "rust":
+        lines.extend(["", "Build time includes Rust code generation, rustc and linking. "
+                      "Run time includes process startup. RSS samples are collected on Linux x86-64."])
     elif target == "native":
         lines.extend(["", "Native uses the local executable backend selected by each compiler. "
                       "Timing includes process creation. RSS samples are collected on Linux x86-64."])
@@ -172,6 +176,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--baseline", type=Path, required=True, help="path to the older checkout")
     parser.add_argument("--skip-tools", action="store_true", help="only compare backends")
+    parser.add_argument("--with-rust", action="store_true",
+                        help="also compare the default Rust backend on the ten C11 inputs")
     parser.add_argument("--samples", type=int, default=20)
     parser.add_argument("--build-samples", type=int, default=6)
     parser.add_argument("--out", type=Path, default=ROOT / "target/host-comparison")
@@ -196,8 +202,10 @@ def main():
         work = Path(temp)
         if LINUX_STATS:
             check(["cc", "-O2", "-Wall", "-Werror", HERE / "measure.c", "-o", work / "measure"])
-        for target, cases, dest in [("host", WORKLOADS, args.out),
-                                    ("native", NATIVE_CASES, args.out / "native")]:
+        suites = [("host", WORKLOADS, args.out), ("native", NATIVE_CASES, args.out / "native")]
+        if args.with_rust:
+            suites.append(("rust", WORKLOADS, args.out / "rust"))
+        for target, cases, dest in suites:
             suite = dict(data, target=target, rows=[], linux_stats=LINUX_STATS and target == "host")
             for case, answer in cases.items():
                 print(f"Checking {target} {case}", flush=True)

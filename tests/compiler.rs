@@ -151,3 +151,34 @@ fn truncated_programs_are_diagnostics_instead_of_panics() {
         }
     }
 }
+
+#[test]
+fn rust_sources_follow_transitive_standard_imports() {
+    let minimal = compile("fn main() {}", Target::Application).unwrap();
+    for symbol in [
+        "struct JsonReader",
+        "fn fs_read(",
+        "fn http_transfer(",
+        "fn serve(",
+    ] {
+        assert!(!minimal.contains(symbol), "{symbol}");
+    }
+    for symbol in ["fn grant_root(", "fn http_origin(", "fn configure("] {
+        assert!(minimal.contains(symbol), "{symbol}");
+    }
+    let app = krygo::compile_project("", "import lib fn main() { lib::go() }", Target::Application, |path| {
+        Ok(match path {
+            "lib" => "import helper pub fn go() { helper::run() }",
+            "helper" => "import std::json as j import std::http as h import std::fs as f pub fn run() { assert(j::parse(\"null\").is_ok()) }",
+            _ => panic!("unexpected module {path}"),
+        }.into())
+    }).unwrap();
+    for symbol in [
+        "struct JsonReader",
+        "fn fs_read(",
+        "fn http_transfer(",
+        "fn serve(",
+    ] {
+        assert!(app.contains(symbol), "{symbol}");
+    }
+}

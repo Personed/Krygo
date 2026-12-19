@@ -1,28 +1,28 @@
 // Standard functions share a calling convention, including pure methods.
 const MAX_BYTES: usize = 1_048_576;
 impl Runtime {
-    fn text_upper(&self, s: String) -> String {
+    fn text_upper(&self, s: &str) -> String {
         s.to_uppercase()
     }
-    fn text_lower(&self, s: String) -> String {
+    fn text_lower(&self, s: &str) -> String {
         s.to_lowercase()
     }
-    fn text_starts_with(&self, s: String, p: String) -> bool {
-        s.starts_with(&p)
+    fn text_starts_with(&self, s: &str, p: &str) -> bool {
+        s.starts_with(p)
     }
-    fn text_ends_with(&self, s: String, p: String) -> bool {
-        s.ends_with(&p)
+    fn text_ends_with(&self, s: &str, p: &str) -> bool {
+        s.ends_with(p)
     }
-    fn text_contains(&self, s: String, p: String) -> bool {
-        s.contains(&p)
+    fn text_contains(&self, s: &str, p: &str) -> bool {
+        s.contains(p)
     }
-    fn text_replace(&self, s: String, from: String, to: String) -> String {
-        s.replace(&from, &to)
+    fn text_replace(&self, s: &str, from: &str, to: &str) -> String {
+        s.replace(from, to)
     }
-    fn text_join(&self, parts: Vec<String>, sep: String) -> String {
-        parts.join(&sep)
+    fn text_join(&self, parts: &[String], sep: &str) -> String {
+        parts.join(sep)
     }
-    fn text_lines(&self, s: String) -> Vec<String> {
+    fn text_lines(&self, s: &str) -> Vec<String> {
         s.lines().map(str::to_owned).collect()
     }
     fn math_min(&self, a: i64, b: i64) -> i64 {

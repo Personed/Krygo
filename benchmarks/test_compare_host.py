@@ -19,6 +19,16 @@ class HostComparison(unittest.TestCase):
         self.assertIn("--target native", report)
         self.assertNotIn("allocation runs", report)
 
+    def test_rust_report_distinguishes_build_and_process_times(self):
+        env = dict(revision="head", system="Linux", kernel="test", cpu="x64", cpus=2, utc="utc")
+        report = host.table(dict(environment=env, baseline="base", samples=20, build_samples=6,
+                                 cc="cc", rustc="rustc", python="py", rows=[],
+                                 linux_stats=False, target="rust"))
+        self.assertIn("--target rust", report)
+        self.assertIn("rustc and linking", report)
+        self.assertNotIn("C11 backend", report)
+        self.assertNotIn("allocation runs", report)
+
     def test_string_checksum(self):
         feed = "　 " + " → ".join(["São Paulo • 東京 • Nürburgring • Côte d’Azur 🚗"] * 4)
         names = ["Álex", "Zoë", "李", "Andre\u0301"]
