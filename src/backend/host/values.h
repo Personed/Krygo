@@ -346,8 +346,15 @@ static V assign_set(V v,V key,V x) {
     v.obj->data[(size_t)key.i]=x;
     return v;
 }
-static V assign_put(V v,V key,V x) {
-    Position pos=locate(v,key);
+/* A literal is private until the last entry is installed. Reserve space
+ * once, including duplicates, and expose only initialized entries to GC. */
+static V map_builder(size_t entries) {
+    V map=aggregate(KG_MAP,plus(entries,entries));
+    map.obj->len=0;
+    map.obj->exclusive=true;
+    return map;
+}
+static V put_at(V v,V key,V x,Position pos) {
     size_t n=v.obj->len, at=pos.at;
     bool found=pos.found;
     v=editable(v,found ? 0 : 2);
@@ -359,6 +366,9 @@ static V assign_put(V v,V key,V x) {
     }
     data[at+1]=x;
     return v;
+}
+static V assign_put(V v,V key,V x) {
+    return put_at(v,key,x,locate(v,key));
 }
 static V assign_remove(V v,V key) {
     Position pos=locate(v,key);

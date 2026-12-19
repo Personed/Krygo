@@ -76,6 +76,25 @@ pub fn negate(a:Bool)->Bool{return !a}
 """
 
 
+TAIL = """
+fn swap(n:Int,a:Int,b:Int)->Int {
+    if n==0 {return a*10+b}
+    return swap(n-1,b,a)
+}
+fn step(a:Int,b:Int)->Int{return a+b+a}
+fn first(a:Int,b:Int)->Int{return a}
+fn trace(a:Int)->Int uses Console {print(a) return a}
+fn main() uses Console {
+    print(swap(500001,3,8))
+    var x=2
+    for i in 0..3 {
+        x=step(x,first(trace(i),trace(i+10)))
+    }
+    print(x)
+}
+"""
+
+
 def verify_pe(data):
     assert data[:2] == b"MZ"
     offset, = struct.unpack_from("<I", data, 60)
@@ -146,6 +165,20 @@ def exercise(root):
         assert "2 passed" in run(CLI, "test", ROOT / "examples/fibonacci.kg", "--target", target)
         assert run(CLI, "run", SAMPLES / "main.kg", "--target", target) == "Vértice · 68 points\n"
         print(f"{target} matched Rust for recursion, branches, short circuit, UTF-8 and integer limits")
+
+    (root / "tail.kg").write_text(TAIL)
+    for target in ([LOCAL, "wasm"] if LOCAL else ["wasm"]):
+        assert run(CLI, "run", "tail.kg", "--target", target) == "83\n0\n10\n1\n11\n2\n12\n20\n"
+    if LOCAL:
+        # Cross 4 KiB stack pages, the 4096-slot addressing boundary and
+        # multiple code pages. Exercise nonconstant, checked arithmetic.
+        stmts = "x=x+n\n" * 4400
+        (root / "large.kg").write_text("fn sum(n:Int)->Int {var x=0\n" + stmts
+                                      + "let last=n+7 return x+last} fn main() uses Console {print(sum(3))}")
+        assert run(CLI, "run", "large.kg", "--target", LOCAL) == "13210\n"
+        label = "São Paulo · 鈴鹿 🏁" * 3000
+        (root / "huge.kg").write_text('fn main() uses Console {print("' + label + '")}', encoding="utf-8")
+        assert run(CLI, "run", "huge.kg", "--target", LOCAL) == label + "\n"
 
     (root / "math.kg").write_text(ARITHMETIC)
     run(CLI, "build", "math.kg", "--target", "wasm")

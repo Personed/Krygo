@@ -58,7 +58,7 @@ impl CodeCache for () {
 
 type Slot = usize;
 type Block = Vec<Step>;
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 enum Step {
     Const(Slot, i64),
     Copy(Slot, Slot),
@@ -97,9 +97,7 @@ pub(crate) fn compile(
     cache: &mut dyn CodeCache,
 ) -> Result<Binary> {
     let mut unit = lower::lower(program, target, backend)?;
-    for function in &mut unit.functions {
-        opt::optimize(function);
-    }
+    opt::optimize_calls(&mut unit.functions);
     let header = if backend == Backend::Object {
         elf::header(&unit)
     } else {

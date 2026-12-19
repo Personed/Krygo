@@ -106,6 +106,43 @@ test "updates retain an old value passed into another collection" {
 
 // Consume the deterministic edit stream from tests/host.py. Report a row
 // after every step so a later restore cannot hide a mutation of a snapshot.
+fn check_copy(xs: List<Int>) -> Int {
+    var copy = xs
+    copy = set(copy, 0, 19).unwrap_or(copy)
+    return copy[0].unwrap_or(-1)
+}
+
+fn inspect_laps(xs: List<Int>) -> Int {
+    return xs[len(xs) - 1].unwrap_or(-1)
+}
+
+test "scalar calls borrow only through their return" {
+    var laps: List<Int> = []
+    for i in 0..512 {
+        laps = push(laps, i)
+        assert_eq(inspect_laps(laps), i)
+    }
+    assert_eq(check_copy(laps), 19)
+    assert_eq(laps[0], Some(0))
+    let saved = keep(laps)
+    laps = push(laps, 512)
+    assert_eq(len(saved), 512)
+    assert_eq(len(laps), 513)
+}
+
+test "ordered updates keep snapshots and evaluate both operands" {
+    var points = {"z": 3, "x": 42, "x": 9, "a": 2}
+    let original = points
+    let k = "x"
+    points = put(points, k, points[k].unwrap_or(5) * 3)
+    points = put(points, "b", points["b"].unwrap_or(6) - 2)
+    points = put(points, "z", points["x"].unwrap_or(0) / 3)
+    points = put(points, "a", points["a"].unwrap_or(9) % 2)
+    assert_eq(keys(points), ["a", "b", "x", "z"])
+    assert_eq(values(points), [0, 4, 27, 9])
+    assert_eq(values(original), [2, 9, 3])
+}
+
 fn main() uses Console {
     var xs: List<Int> = []
     var m: Map<Int, Int> = {}

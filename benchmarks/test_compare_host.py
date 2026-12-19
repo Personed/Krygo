@@ -8,6 +8,17 @@ import compare_host as host
 
 
 class HostComparison(unittest.TestCase):
+    def test_native_checksums_and_comparison(self):
+        n = 6_000_000
+        self.assertEqual(str(3 * n * (n - 1) // 2 + 5 * n), host.NATIVE_CASES["calls"])
+        self.assertEqual(set(host.NATIVE_CASES), {"race", "fib", "primes", "calls"})
+        env = dict(revision="head", system="Darwin", kernel="test", cpu="arm64", cpus=2, utc="utc")
+        report = host.table(dict(environment=env, baseline="main", samples=2, build_samples=2,
+                                 cc="cc", rustc="rustc", python="py", rows=[],
+                                 linux_stats=False, target="native"))
+        self.assertIn("--target native", report)
+        self.assertNotIn("allocation runs", report)
+
     def test_string_checksum(self):
         feed = "　 " + " → ".join(["São Paulo • 東京 • Nürburgring • Côte d’Azur 🚗"] * 4)
         names = ["Álex", "Zoë", "李", "Andre\u0301"]
@@ -38,6 +49,7 @@ class HostComparison(unittest.TestCase):
         laps = [60000 + (i * 7919) % 60001 for i in range(4096)]
         total = 2 * sum(laps) + 5 * sum(i % 13 for i in range(len(laps)))
         self.assertEqual(str(total), host.WORKLOADS["list"])
+        self.assertEqual(str(sum(laps)), host.WORKLOADS["inspect"])
 
         scores = [0] * 1024
         for i in range(16384):
