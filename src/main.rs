@@ -5,7 +5,7 @@ mod format_cli;
 mod incremental;
 mod manifest;
 mod packages;
-use krygo::{compile_package, Target};
+use krygo::{compile_package, CodeCache, Target};
 use std::env::{self, consts::EXE_SUFFIX};
 use std::ffi::OsString;
 use std::fs::{self, DirBuilder, File, OpenOptions};
@@ -415,26 +415,18 @@ fn run(args: Vec<OsString>) -> Result<u8> {
     };
     let packages = project.packages();
     let mut cache = incremental::Cache::open(opts.incremental.as_deref(), cmd == "check")?;
-    let check_key = if cmd == "check" {
-        cache.check_key(file, &packages)
-    } else {
-        None
-    };
-    if check_key
-        .as_ref()
-        .is_some_and(|key| cache.fresh(key, &src, &project))
-    {
-        eprintln!("incremental check: reused");
-        return checked(file, json);
-    }
     let mut imports = Vec::new();
     let root = file.file_stem().and_then(|s| s.to_str()).unwrap_or("");
-    let load = |name: &str| {
+    let mut read = |id: Option<usize>, name: &str| {
+        if let Some(id) = id {
+            imports.truncate(id - 1);
+        }
         let path = project.module(name)?;
         let text = fs::read_to_string(&path).map_err(|e| path_error(&path, e))?;
-        imports.push((path, text.clone(), name.to_owned()));
+        imports.push((path, text.clone()));
         Ok(text)
     };
+    let load = |name: &str| read(None, name);
     if cmd == "symbols" {
         let symbols = krygo::project_symbols(root, &src, &packages, load)
             .map_err(|d| format!("{}: {}", d.code, d.message))?;
@@ -491,18 +483,36 @@ fn run(args: Vec<OsString>) -> Result<u8> {
         }
         return Ok(0);
     }
-    let code = match backend {
-        direct::Plan::Direct(b) => {
-            krygo::compile_binary(root, &src, target, b, &packages, load, &mut cache)
-                .map(krygo::NativeOutput::Machine)
-                .map(direct::Output::Native)
+    let code = if cmd == "check" && cache.enabled() {
+        let key = format!("check-2 {file:?} {packages:?}");
+        let previous = cache.read(key.as_bytes());
+        match krygo::check_incremental(
+            root,
+            &src,
+            &packages,
+            |id, name| read(Some(id), name),
+            previous.as_deref(),
+        ) {
+            Ok(update) => {
+                cache.save_check(key.as_bytes(), update)?;
+                return checked(file, json);
+            }
+            Err(d) => Err(d),
         }
-        direct::Plan::Native(direct) => {
-            krygo::compile_native(root, &src, target, direct, &packages, load, &mut cache)
-                .map(direct::Output::Native)
-        }
-        direct::Plan::Rust => {
-            compile_package(root, &src, target, &packages, load).map(direct::Output::Rust)
+    } else {
+        match backend {
+            direct::Plan::Direct(b) => {
+                krygo::compile_binary(root, &src, target, b, &packages, load, &mut cache)
+                    .map(krygo::NativeOutput::Machine)
+                    .map(direct::Output::Native)
+            }
+            direct::Plan::Native(direct) => {
+                krygo::compile_native(root, &src, target, direct, &packages, load, &mut cache)
+                    .map(direct::Output::Native)
+            }
+            direct::Plan::Rust => {
+                compile_package(root, &src, target, &packages, load).map(direct::Output::Rust)
+            }
         }
     };
     let code = match code {
@@ -511,7 +521,7 @@ fn run(args: Vec<OsString>) -> Result<u8> {
             let (path, text) = if d.at.file == 0 {
                 (file, &src)
             } else {
-                let (p, t, _) = &imports[d.at.file - 1];
+                let (p, t) = &imports[d.at.file - 1];
                 (p, t)
             };
             if json {
@@ -528,9 +538,6 @@ fn run(args: Vec<OsString>) -> Result<u8> {
         }
     };
     if target == Target::Check {
-        if let Some(key) = check_key {
-            cache.save_check(&key, &src, &imports)?;
-        }
         return checked(file, json);
     }
     let temp = Scratch::create()?;

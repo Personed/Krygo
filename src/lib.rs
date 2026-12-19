@@ -15,6 +15,8 @@ mod ir;
 mod lex;
 mod parse;
 mod project;
+mod recheck;
+pub use recheck::{check_incremental, CheckUpdate};
 mod stdlib;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -106,19 +108,18 @@ pub fn compile_package(
     mut load: impl FnMut(&str) -> std::result::Result<String, String>,
 ) -> Result<String> {
     let (module, access) = project::collect(root, source, packages, &mut load)?;
-    let program = check::validate(&module, access, target)?;
-    match target {
-        Target::Check => Ok(String::new()),
-        _ => {
-            if let Some(f) = program.functions.iter().find(|f| f.foreign.is_some()) {
-                return Err(f.at.error(
-                    "E100",
-                    "C functions require --target object or --target native with --link",
-                ));
-            }
-            Ok(emit::rust(&program, target))
-        }
+    if target == Target::Check {
+        check::check_only(&module, access, &[])?;
+        return Ok(String::new());
     }
+    let program = check::validate(&module, access, target)?;
+    if let Some(f) = program.functions.iter().find(|f| f.foreign.is_some()) {
+        return Err(f.at.error(
+            "E100",
+            "C functions require --target object or --target native with --link",
+        ));
+    }
+    Ok(emit::rust(&program, target))
 }
 
 /// Check a complete project and emit a binary directly from the typed IR.

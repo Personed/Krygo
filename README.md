@@ -26,13 +26,17 @@ test "names keep their accents" {
 
 This is [a complete program](examples/session.kg). The greeting has no external effects. The compiler checks that every caller of an effectful function declares the effects it uses, including indirect calls.
 
+## Incremental checks after 0.9.0
+
+Run `krygo check --incremental target/checks` before and after editing a function. If only function or test bodies change, Krygo checks the edited modules and reuses the remaining bodies. Changes to declarations or imports trigger a full check. See [cache behavior and diagnostics](docs/tooling.md#incremental-checks).
+
 ## Krygo 0.9.0 · Packages and development tools
 
 Find the [scoring library](docs/projects.md#package-registry) with `krygo search championship` and install it with `krygo add scoring`. Compatible version ranges share one pin. Inspect the offline graph with `krygo tree --json`. Commit the manifest and lock together.
 
 Run `krygo check --incremental target/checks` to reuse a successful check of an unchanged project. `krygo symbols --json` lists declarations across reachable modules. [VS Code](editors/vscode/README.md) adds workspace symbol search, dependency inspection and optional incremental diagnostics. [Read how changes invalidate the cache](docs/tooling.md#incremental-checks).
 
-On a 24-package project, a repeated check with no edits took **91.5% less time on Linux**, **63.4% less on Windows** and **55.9% less on macOS** than a full 0.8.0 check. Changes trigger a full check. [See the costs after edits, executable sizes and raw timings](benchmarks/results/v0.9/README.md).
+On a 24-package project, a repeated check with no edits took **91.5% less time on Linux**, **63.4% less on Windows** and **55.9% less on macOS** than a full 0.8.0 check. In 0.9.0, any source edit triggers a full check. [See the costs after edits, executable sizes and raw timings](benchmarks/results/v0.9/README.md).
 
 ## Native performance after 0.8.0
 

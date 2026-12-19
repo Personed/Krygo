@@ -26,3 +26,19 @@ class ProjectCommands(unittest.TestCase):
                                                            f"incremental check: {message}".encode())
             with self.assertRaises(ValueError):
                 tools.measure("krygo", Path("."), Path("cache"), case)
+
+    @patch.object(tools.subprocess, "run")
+    def test_partial_edits_require_exact_reuse_counts_and_stdin(self, run):
+        for case, checked in tools.BODY_EDITS.items():
+            buffer = b"fn main(){}" if case == "buffer" else None
+            correct = f"checked {checked}, reused {49 - checked}"
+            for marker in ["checked", "reused", "checked 1, reused 0", correct]:
+                run.return_value = subprocess.CompletedProcess([], 0, b'{"ok":true}',
+                                                               f"incremental check: {marker}".encode())
+                if marker == correct:
+                    tools.measure("krygo", Path("."), Path("cache"), case, partial=True, buffer=buffer)
+                    self.assertEqual("--stdin" in run.call_args.args[0], case == "buffer")
+                    self.assertEqual(run.call_args.kwargs["input"], buffer)
+                else:
+                    with self.assertRaises(ValueError):
+                        tools.measure("krygo", Path("."), Path("cache"), case, partial=True, buffer=buffer)

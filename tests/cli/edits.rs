@@ -1,0 +1,111 @@
+use super::*;
+
+fn compare(p: &Project, buffer: Option<&str>, expected: Option<&str>) -> String {
+    let mut args = vec!["check", "--json"];
+    if buffer.is_some() {
+        args.push("--stdin");
+    }
+    let input = buffer.unwrap_or_default();
+    let full = p.run(&args, input);
+    args.extend(["--incremental", "cache"]);
+    let cached = p.run(&args, input);
+    assert_eq!(cached.status.code(), full.status.code(), "{cached:?}");
+    assert_eq!(cached.stdout, full.stdout, "{cached:?}");
+    if let Some(status) = expected {
+        assert!(cached.status.success(), "{cached:?}");
+        assert_eq!(
+            String::from_utf8_lossy(&cached.stderr).trim(),
+            format!("incremental check: {status}")
+        );
+    } else {
+        assert_eq!(cached.status.code(), Some(1), "{cached:?}");
+    }
+    String::from_utf8(cached.stdout).unwrap()
+}
+
+#[test]
+fn edited_bodies_keep_diagnostics_and_other_modules_reusable() {
+    let main = "import a import b\nfn main() uses Console {print(a::val() + b::val())}";
+    let p = Project::new(main);
+    let padding = "🏁".repeat(100);
+    let a = format!(
+        "// {padding}\r\npub fn val()->Int{{// {padding} }}\r\n if true {{return 4}} return 5}}\r\n\
+         test \"pontuação\" {{ assert_eq(val(), 4) }}"
+    );
+    let b = "pub fn val()->Int{return 2}";
+    p.write("a.kg", &a);
+    p.write("b.kg", b);
+    compare(&p, None, Some("checked"));
+    compare(&p, None, Some("reused"));
+    let edit = main.replace("print(", "print(\"café 🏁 {{}}\") print(");
+    compare(&p, Some(&edit), Some("checked 1, reused 2"));
+    compare(&p, Some(&edit.replace("b::val()", "b::missing()")), None);
+    compare(&p, Some(&edit), Some("reused"));
+
+    p.write("a.kg", &a.replace("return 4", "return 10"));
+    p.write("b.kg", &b.replace('2', "200"));
+    compare(&p, Some(&edit), Some("checked 2, reused 1"));
+    for invalid in [
+        a.replace("return 4", "return true"),
+        a.replace("return 5", "print(1) return 5"),
+        a.replace("return 4", "return ("),
+        a.replace("assert_eq(val(), 4)", "unknown()"),
+    ] {
+        p.write("a.kg", &invalid);
+        assert!(compare(&p, Some(&edit), None).contains("a.kg"));
+    }
+    p.write("a.kg", &a.replace("return 4", "return 10"));
+    compare(&p, Some(&edit), Some("reused"));
+    p.write("a.kg", &a.replace("val(), 4", "val(), 9"));
+    compare(&p, Some(&edit), Some("checked 1, reused 2"));
+    compare(&p, None, Some("checked 1, reused 2"));
+}
+
+#[test]
+fn changed_declarations_and_imports_rediscover_the_graph() {
+    let p = Project::new("import a fn total()->Int{return a::val()}");
+    let a = "import b pub fn val()->Int{return b::val()}";
+    let b = "pub fn val()->Int{return 1}";
+    p.write("a.kg", a);
+    p.write("b.kg", b);
+    compare(&p, None, Some("checked"));
+    for changed in [
+        "fn val()->Int{return 1}",
+        "pub fn val()->Bool{return true}",
+        "pub fn val()->Int uses Console{return 1}",
+        "pub fn val(n:Int)->Int{return n}",
+        "import a pub fn val()->Int{return a::val()}",
+    ] {
+        p.write("b.kg", changed);
+        compare(&p, None, None);
+    }
+    p.write("b.kg", b);
+    compare(&p, None, Some("reused"));
+    p.write("b.kg", &format!("{b} pub struct Point {{x: Int}}"));
+    compare(&p, None, Some("checked"));
+    p.write(
+        "a.kg",
+        "import extra import c pub fn val()->Int{return c::val()}",
+    );
+    p.write("extra.kg", "pub fn val()->Int{return 8}");
+    p.write("c.kg", "pub fn val()->Int{\n return false\n}");
+    assert!(compare(&p, None, None).contains("c.kg"));
+    p.write("c.kg", b);
+    compare(&p, None, Some("checked"));
+    p.write("c.kg", &b.replace('1', "42"));
+    compare(&p, None, Some("checked 1, reused 3"));
+}
+
+#[cfg(unix)]
+#[test]
+fn unchanged_bytes_do_not_bypass_import_path_checks() {
+    let p = Project::new("import dep fn main(){dep::run()}");
+    let text = "pub fn run(){}";
+    let other = Project::new(text);
+    p.write("dep.kg", text);
+    compare(&p, None, Some("checked"));
+    let file = p.0.join("dep.kg");
+    fs::remove_file(&file).unwrap();
+    std::os::unix::fs::symlink(other.0.join("main.kg"), &file).unwrap();
+    assert!(compare(&p, None, None).contains("E080"));
+}

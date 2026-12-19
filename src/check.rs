@@ -71,9 +71,33 @@ pub(crate) fn validate(
     access: crate::project::Access,
     target: Target,
 ) -> Result<Program> {
+    validate_bodies(m, access, target, &[], true)
+}
+
+/// Validate body semantics without building a retained program. Object and
+/// Wasm emission also use Target::Check and still require the complete IR.
+pub(crate) fn check_only(
+    m: &ast::Module,
+    access: crate::project::Access,
+    reused: &[bool],
+) -> Result<()> {
+    validate_bodies(m, access, Target::Check, reused, false).map(drop)
+}
+
+fn validate_bodies(
+    m: &ast::Module,
+    access: crate::project::Access,
+    target: Target,
+    reused: &[bool],
+    emit: bool,
+) -> Result<Program> {
+    debug_assert!(reused.is_empty() || target == Target::Check);
     let table = Symbols::collect(m, access, target)?;
     let mut functions = Vec::new();
     for (f, sig) in m.functions.iter().zip(&table.functions) {
+        if reused.get(f.name.at.file) == Some(&true) {
+            continue;
+        }
         let mut cx = Context::new(&table, Some(sig));
         for ((name, _), (_, ty)) in f.params.iter().zip(&sig.params) {
             cx.bind(name, ty, false)?;
@@ -85,6 +109,9 @@ pub(crate) fn validate(
                 format!("{} must return {} on every path", sig.name, sig.result),
             ));
         }
+        if !emit {
+            continue;
+        }
         functions.push(Function {
             at: f.name.at,
             exported: f.exported && f.name.at.file == 0,
@@ -95,8 +122,14 @@ pub(crate) fn validate(
     }
     let mut tests = vec![];
     for (name, body) in &m.tests {
+        if reused.get(name.at.file) == Some(&true) {
+            continue;
+        }
         let mut cx = Context::new(&table, None);
-        tests.push((name.text.clone(), cx.body(body)?.0));
+        let stmts = cx.body(body)?.0;
+        if emit {
+            tests.push((name.text.clone(), stmts));
+        }
     }
     Ok(Program {
         // Option and Result use the native representation. Emit all other types.

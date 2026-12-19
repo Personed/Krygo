@@ -40,6 +40,7 @@ The direct tests use Node.js and, on Linux x86-64, `cc` and `ar`. The [compariso
 | [parse.rs](src/parse.rs) | Parse declarations, blocks and expressions by precedence |
 | [ast.rs](src/ast.rs) | Define the syntax tree |
 | [project.rs](src/project.rs) | Resolve module paths, visibility, namespaces and dependency cycles |
+| [recheck.rs](src/recheck.rs) | Validate successful check records, compare declaration digests and select bodies to check |
 | [format.rs](src/format.rs) | Format source using parser roles and lexer comments |
 | [callbacks.rs](src/check/callbacks.rs) | Type-check task and HTTP handler boundaries |
 | [packages.rs](src/packages.rs) | Resolve Git sources, caches and locks |

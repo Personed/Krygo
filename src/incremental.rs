@@ -2,7 +2,6 @@
 //! Match the entire codegen key and detect damaged entries before reuse.
 use super::{env, fs, io, path_error, OpenOptions, Path, PathBuf, Result};
 use krygo::CodeCache;
-use sha2::{Digest, Sha256};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::Write;
 
@@ -112,60 +111,26 @@ impl krygo::CodeCache for Cache {
     }
 }
 
-// A successful check applies only to identical input bytes and the same
-// namespace. Resolve every logical import again, including package aliases.
-// A changed input falls back to the normal front end and diagnostics.
-fn digest(data: &[u8]) -> String {
-    format!("{:x}", Sha256::digest(data))
-}
-
 impl Cache {
-    pub fn check_key(&self, file: &Path, packages: &[String]) -> Option<Vec<u8>> {
-        self.enabled()
-            .then(|| format!("check-1 {file:?} {packages:?}").into_bytes())
-    }
-
-    pub fn fresh(&mut self, key: &[u8], source: &str, project: &super::manifest::Project) -> bool {
-        let Some(entry) = self.read(key) else {
-            return false;
-        };
-        let Ok(text) = std::str::from_utf8(&entry) else {
-            return false;
-        };
-        let mut lines = text.lines();
-        if lines.next() != Some(&digest(source.as_bytes())) {
-            return false;
-        }
-        lines.all(|line| {
-            let Some((name, expected)) = line.split_once('\t') else {
-                return false;
-            };
-            if !name.split("::").all(krygo::is_identifier) {
-                return false;
+    pub fn save_check(&mut self, key: &[u8], update: krygo::CheckUpdate) -> Result<()> {
+        match update {
+            krygo::CheckUpdate::Reused => eprintln!("incremental check: reused"),
+            krygo::CheckUpdate::Checked {
+                record,
+                checked,
+                reused,
+            } => {
+                self.write(key, &record);
+                if let Some(e) = self.failure.take() {
+                    return Err(e);
+                }
+                if reused == 0 {
+                    eprintln!("incremental check: checked");
+                } else {
+                    eprintln!("incremental check: checked {checked}, reused {reused}");
+                }
             }
-            project
-                .module(name)
-                .ok()
-                .and_then(|p| fs::read(p).ok())
-                .is_some_and(|data| digest(&data) == expected)
-        })
-    }
-
-    pub fn save_check(
-        &mut self,
-        key: &[u8],
-        source: &str,
-        imports: &[(PathBuf, String, String)],
-    ) -> Result<()> {
-        let mut record = digest(source.as_bytes());
-        for (_, text, name) in imports {
-            record.push_str(&format!("\n{name}\t{}", digest(text.as_bytes())));
         }
-        self.write(key, record.as_bytes());
-        if let Some(e) = self.failure.take() {
-            return Err(e);
-        }
-        eprintln!("incremental check: checked");
         Ok(())
     }
 }

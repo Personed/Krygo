@@ -1,6 +1,7 @@
 use crate::{Pos, Result};
+use std::borrow::Cow;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tag {
     Word,
     Integer,
@@ -10,13 +11,14 @@ pub enum Tag {
     End,
 }
 #[derive(Clone, Debug)]
-pub struct Token {
+pub struct Token<'a> {
     pub tag: Tag,
     pub at: Pos,
-    pub value: String,
+    pub offset: usize,
+    pub value: Cow<'a, str>,
 }
 
-pub fn tokens(source: &str, file: usize) -> Result<Vec<Token>> {
+pub fn tokens(source: &str, file: usize) -> Result<Vec<Token<'_>>> {
     scan(source, file, |_, _| {})
 }
 
@@ -24,53 +26,58 @@ pub(crate) fn scan(
     source: &str,
     file: usize,
     mut comment: impl FnMut(Pos, String),
-) -> Result<Vec<Token>> {
-    let mut stream = source.chars().peekable();
+) -> Result<Vec<Token<'_>>> {
+    let mut stream = source.char_indices().peekable();
     let mut tokens = Vec::new();
     let mut pos = Pos {
         file,
         line: 1,
         column: 1,
     };
-    while let Some(c) = stream.next() {
+    while let Some((offset, c)) = stream.next() {
         let at = pos;
         pos.column += 1;
-        let mut value = String::from(c);
-        let tag = match c {
-            '\n' => {
+        if c.is_whitespace() {
+            if c == '\n' {
                 pos.line += 1;
                 pos.column = 1;
-                continue;
             }
-            c if c.is_whitespace() => continue,
-            '/' if stream.peek() == Some(&'/') => {
-                while let Some(c) = stream.next_if(|c| *c != '\n') {
-                    value.push(c);
+            continue;
+        }
+        // Most tokens are literal slices. Allocate only for decoded strings
+        // and names that survive into the syntax tree.
+        let mut decoded = None;
+        let tag = match c {
+            '/' if matches!(stream.peek(), Some((_, '/'))) => {
+                while stream.next_if(|(_, c)| *c != '\n').is_some() {
                     pos.column += 1;
                 }
-                comment(at, value);
+                let end = stream.peek().map_or(source.len(), |&(i, _)| i);
+                comment(at, source[offset..end].to_owned());
                 continue;
             }
             'a'..='z' | 'A'..='Z' | '_' => {
-                while let Some(c) = stream.next_if(|c| c.is_ascii_alphanumeric() || *c == '_') {
-                    value.push(c);
+                while stream
+                    .next_if(|(_, c)| c.is_ascii_alphanumeric() || *c == '_')
+                    .is_some()
+                {
                     pos.column += 1;
                 }
                 Tag::Word
             }
             '0'..='9' => {
-                while let Some(c) = stream.next_if(char::is_ascii_digit) {
-                    value.push(c);
+                while stream.next_if(|(_, c)| c.is_ascii_digit()).is_some() {
                     pos.column += 1;
                 }
-                if stream.peek() == Some(&'.')
-                    && stream.clone().nth(1).is_some_and(|n| n.is_ascii_digit())
+                if matches!(stream.peek(), Some((_, '.')))
+                    && stream
+                        .clone()
+                        .nth(1)
+                        .is_some_and(|(_, n)| n.is_ascii_digit())
                 {
                     stream.next();
-                    value.push('.');
                     pos.column += 1;
-                    while let Some(c) = stream.next_if(char::is_ascii_digit) {
-                        value.push(c);
+                    while stream.next_if(|(_, c)| c.is_ascii_digit()).is_some() {
                         pos.column += 1;
                     }
                     Tag::Decimal
@@ -79,9 +86,9 @@ pub(crate) fn scan(
                 }
             }
             '"' => {
-                value.clear();
+                let mut value = String::new();
                 loop {
-                    let ch = stream
+                    let (_, ch) = stream
                         .next()
                         .ok_or_else(|| at.error("E001", "unterminated string"))?;
                     pos.column += 1;
@@ -95,7 +102,7 @@ pub(crate) fn scan(
                                 column: pos.column - 1,
                             };
                             pos.column += 1;
-                            value.push(match stream.next() {
+                            value.push(match stream.next().map(|(_, ch)| ch) {
                                 Some('n') => '\n',
                                 Some('r') => '\r',
                                 Some('t') => '\t',
@@ -107,11 +114,12 @@ pub(crate) fn scan(
                         _ => value.push(ch),
                     }
                 }
+                decoded = Some(value);
                 Tag::Text
             }
             _ => {
                 if matches!(
-                    (c, stream.peek()),
+                    (c, stream.peek().map(|(_, ch)| ch)),
                     ('-' | '=', Some('>'))
                         | (':', Some(':'))
                         | ('=' | '!' | '<' | '>', Some('='))
@@ -119,7 +127,7 @@ pub(crate) fn scan(
                         | ('|', Some('|'))
                         | ('.', Some('.'))
                 ) {
-                    value.push(stream.next().unwrap());
+                    stream.next();
                     pos.column += 1;
                 } else if !"(){}[]:,.=+-*/%!<>;?".contains(c) {
                     return Err(at.error("E003", format!("unexpected character {c:?}")));
@@ -127,12 +135,24 @@ pub(crate) fn scan(
                 Tag::Symbol
             }
         };
-        tokens.push(Token { at, tag, value });
+        let value = if let Some(text) = decoded {
+            Cow::Owned(text)
+        } else {
+            let end = stream.peek().map_or(source.len(), |&(i, _)| i);
+            Cow::Borrowed(&source[offset..end])
+        };
+        tokens.push(Token {
+            at,
+            tag,
+            value,
+            offset,
+        });
     }
     tokens.push(Token {
         at: pos,
+        offset: source.len(),
         tag: Tag::End,
-        value: String::new(),
+        value: Cow::Borrowed(""),
     });
     Ok(tokens)
 }

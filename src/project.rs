@@ -111,25 +111,45 @@ struct Project {
 }
 type Loader<'a> = dyn FnMut(&str) -> std::result::Result<String, String> + 'a;
 
+type Reader<'a> = dyn FnMut(usize, &str, Pos) -> Result<Module> + 'a;
+
 pub(crate) fn collect(
     root: &str,
     source: &str,
     packages: &[String],
     load: &mut Loader<'_>,
 ) -> Result<(Module, Access)> {
+    collect_with(root, packages, &mut |id, key, at| {
+        let imported;
+        let text = if id == 0 {
+            source
+        } else {
+            imported = load(key)
+                .map_err(|msg| at.error("E080", format!("cannot import '{key}': {msg}")))?;
+            &imported
+        };
+        parse::module(lex::tokens(text, id)?)
+    })
+}
+
+pub(crate) fn collect_with(
+    root: &str,
+    packages: &[String],
+    read: &mut Reader<'_>,
+) -> Result<(Module, Access)> {
     let mut p = Project {
         packages: packages.iter().cloned().collect(),
         ..Project::default()
     };
     p.files.insert(root.into(), 0);
-    p.visit(0, root, source, load)?;
+    p.visit(0, root, Pos::default(), read)?;
     Ok((p.merged, p.access))
 }
 
 impl Project {
-    fn visit(&mut self, id: usize, path: &str, source: &str, load: &mut Loader<'_>) -> Result<()> {
+    fn visit(&mut self, id: usize, path: &str, at: Pos, read: &mut Reader<'_>) -> Result<()> {
         self.active.insert(id);
-        let mut m = parse::module(lex::tokens(source, id)?)?;
+        let mut m = read(id, path, at)?;
         let mut scope = Scope::default();
         for name in m.exports {
             scope.public.insert(name.text);
@@ -199,10 +219,8 @@ impl Project {
                 other
             } else {
                 let other = self.files.len();
-                let src = load(&key)
-                    .map_err(|msg| at.error("E080", format!("cannot import '{key}': {msg}")))?;
                 self.files.insert(key.clone(), other);
-                self.visit(other, &key, &src, load)?;
+                self.visit(other, &key, at, read)?;
                 other
             };
             let here = &mut self.access.scopes[id];

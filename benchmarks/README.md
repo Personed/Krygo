@@ -57,11 +57,11 @@ Use Git, Python 3.12, Cargo, stable Rust and a C compiler in a clean checkout. C
 
 ```sh
 cargo fetch --locked
-git worktree add --detach ../krygo-080 2431e67637dbda441871bdc6407976b414a823af
-python3 -X utf8 benchmarks/compare_host.py --baseline ../krygo-080 --build-samples 12 --samples 60
+git worktree add --detach ../krygo-090 v0.9.0
+python3 -X utf8 benchmarks/compare_host.py --baseline ../krygo-090 --build-samples 12 --samples 60
 ```
 
-The example uses the merge of [#6](https://github.com/Personed/Krygo/pull/6) as the baseline. Choose another commit to change the baseline. The runner builds both compilers offline in release mode. Fetch the baseline's locked dependencies too if necessary.
+The example uses [0.9.0](https://github.com/Personed/Krygo/releases/tag/v0.9.0) as the baseline. Choose another commit to change the baseline. The runner builds both compilers offline in release mode. Fetch the baseline's locked dependencies too if necessary.
 
 Each compiler builds ten programs with `--target host`. The four cases above are joined by six additional workloads. The [reference tests](test_compare_host.py) independently calculate the collection, text and telemetry checksums.
 
@@ -90,9 +90,11 @@ The Linux diagnostics also request `KRYGO_GC_STATS=1`. The `reserved_peak` value
 
 ## Package and editor benchmarks
 
-The paired runner also writes `tools/summary.md` and `tools/samples.json`. Use `--skip-tools` for backend-only comparisons. The [fixture](compare_tools.py) creates 24 local packages and 49 reachable modules with 2,329 declarations. Both compilers run `info` and `check --json`. The two additional check rows compare a full baseline check with candidate `--incremental` on an unchanged project and after alternating a single transitive edit. An invalid edit must fail before timing begins. The first run of each command is discarded. Paired runs alternate order. Timings include process launch and output capture.
+The paired runner also writes `tools/summary.md` and `tools/samples.json`. Use `--skip-tools` for backend-only comparisons. The [fixture](compare_tools.py) creates 24 local packages and 49 reachable modules with 2,329 declarations. With 0.9.0 as the baseline both compilers run `info`, `tree`, `symbols` and `check`. The first run of each command is discarded. Paired runs alternate order. Times include process launch and output capture. The fixture digest and the sizes of both cold caches are recorded.
 
-The candidate also runs `tree --json` and `symbols --json`. These commands have no 0.8.0 equivalent. The runner validates outputs, cache hits and invalidations and records a reproducible digest of the generated fixture. Network latency and editor UI work are outside the measurement.
+Each compiler gets a separate cache. The runner times a full check without caching, a cold cache and a warm check with no changes. It alternates identical edits for both compilers, changing the first or last transitive module, the unsaved entry buffer, two leaves at once or a public function name. It checks the expected module counts and requires an invalid transitive edit to fail before timing begins. Network latency and editor UI work are outside the measurement.
+
+For a baseline without incremental checks the runner retains the [0.8.0 comparison](results/v0.9/README.md) format. The baseline runs a full check and only the candidate can run `symbols` and `tree`.
 
 ## Share a run
 
