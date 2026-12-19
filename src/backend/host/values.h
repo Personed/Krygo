@@ -7,10 +7,7 @@
 #elif !defined(_WIN32)
 #define _POSIX_C_SOURCE 200809L
 #else
-#define WIN32_LEAN_AND_MEAN
-#define NOMINMAX
 #define __USE_MINGW_ANSI_STDIO 1
-#include <windows.h>
 #include <io.h>
 #include <fcntl.h>
 #endif

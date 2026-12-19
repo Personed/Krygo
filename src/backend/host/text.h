@@ -164,6 +164,15 @@ static V k_print_text(V v) {
     return unit();
 }
 static V k_print_float(V value) { return k_print_text(decimal(value.f,false)); }
+static int input_byte(void) {
+#if defined(__APPLE__) || defined(__linux__)
+    /* The C11 runtime is single-threaded and owns stdin. Keep stdio's
+     * buffering and EOF handling without acquiring a lock per byte. */
+    return getc_unlocked(stdin);
+#else
+    return getchar();
+#endif
+}
 static V k_input(void) {
     /* Keep short lines on the stack. For long lines, spill whole chunks
      * and validate only after reassembly (a UTF-8 scalar can straddle chunks). */
@@ -171,7 +180,7 @@ static V k_input(void) {
     size_t n=0;
     Buffer spill={0};
     int c;
-    while ((c=getchar())!=EOF && c!='\n') {
+    while ((c=input_byte())!=EOF && c!='\n') {
         if (n==sizeof line) {
             append(&spill,line,n);
             n=0;
