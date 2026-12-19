@@ -25,6 +25,26 @@ The second form reads the current editor buffer while using the supplied filenam
 
 Lines and columns are one-based. Columns count Unicode scalar values. The filename can refer to an imported module. CLI usage errors, malformed project metadata, missing toolchains and I/O errors use stderr.
 
+## Incremental checks
+
+```sh
+krygo check examples/vertice --incremental target/checks --json
+krygo check examples/vertice --incremental target/checks --json
+```
+
+Use a trusted local directory. The first successful check stores source digests and logical import names. A repeat with the same compiler inputs, root, package names and source bytes can skip parsing and type checking. Each invocation validates project metadata and installed Git snapshots and resolves the imported files again. A changed root, including `--stdin`, or a changed dependency triggers a full check. Failures are never cached. Cache status goes to stderr so JSON output stays usable. Enabling the cache adds work on the first run and after edits.
+
+## Project symbols
+
+```sh
+krygo symbols examples/scoring
+krygo symbols examples/vertice --json
+```
+
+The compiler parses the entry and reachable imports. It lists functions, structs, enums and tests with their original names, including private declarations. JSON entries contain `file`, `line`, `column`, `kind`, `name` and `public`. Positions use the same one-based scalar columns as diagnostics. Use `--stdin` for the entry buffer. Type errors can still be indexed. Syntax and import errors stop indexing for that root.
+
+In a trusted VS Code workspace, **Go to Symbol in Workspace** searches open Krygo buffers and projects with a `krygo.toml`. Save dependent files for other roots to see their changes. **Krygo: Show Package Dependencies** displays the active directory's installed graph. Enable `krygo.incrementalChecks` to cache successful diagnostics in VS Code workspace storage. It defaults to off.
+
 ## Go to Definition
 
 ```sh

@@ -17,7 +17,9 @@ test('manifest, syntax, snippets and command contributions', async () => {
     assert.equal(require('../syntaxes/krygo.tmLanguage.json').scopeName, c.grammars[0].scopeName);
     assert.deepEqual(require('../language-configuration.json').comments, { lineComment: '//' });
     assert.ok(Object.keys(require('../snippets/krygo.json')).length >= 5);
-    assert.equal(c.commands.length, 4);
+    assert.equal(c.commands.length, 5);
+    assert.ok(c.commands.some(command => command.command === 'krygo.dependencies'));
+    assert.equal(c.configuration.properties['krygo.incrementalChecks'].default, false);
     const setting = c.configuration.properties['krygo.target'];
     assert.deepEqual(setting.enum, ['rust', 'native', 'host', 'elf', 'pe', 'macho', 'wasm']);
     assert.equal(setting.default, 'rust');
@@ -65,6 +67,29 @@ test('jump to an imported declaration through the real compiler', async () => {
         assert.equal(await lookup('🏁'), null);
         await assert.rejects(lookup('secret', line.replace('score', 'secret')), /E082/);
         assert.equal(fs.existsSync(file), false);
+    } finally {
+        fs.rmSync(tmp, { recursive: true, force: true });
+    }
+});
+
+test('index a package and check unsaved input against its dependency graph', async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'krygo symbols '));
+    try {
+        const file = path.join(tmp, 'main.kg');
+        await invoke(compiler, ['init'], tmp);
+        await invoke(compiler, ['new', '--lib', 'scoring'], tmp);
+        await invoke(compiler, ['add', 'cup', 'scoring'], tmp);
+        const graph = await invoke(compiler, ['tree', '--json'], tmp);
+        assert.deepEqual(graph.dependencies, ['cup']);
+        const input = 'import cup\nfn race()->Int{return cup::double(3)}';
+        const rows = await invoke(compiler, ['symbols', '--json', '--stdin', file], tmp, input);
+        assert.deepEqual(rows[0], { file, line: 2, column: 4, kind: 'fn', name: 'race', public: false });
+        assert.ok(rows.some(s => s.public && s.name === 'double' && s.file.endsWith('lib.kg')));
+        const check = () => invoke(compiler, ['check', '--json', '--stdin', file, '--incremental', 'cache'], tmp, input);
+        assert.equal((await check()).ok, true);
+        assert.equal((await check()).ok, true);
+        fs.writeFileSync(path.join(tmp, 'scoring', 'lib.kg'), 'fn double(n:Int)->Int{return n}');
+        assert.equal((await check()).code, 'E082');
     } finally {
         fs.rmSync(tmp, { recursive: true, force: true });
     }

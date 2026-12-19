@@ -11,6 +11,7 @@ import sys
 from tempfile import TemporaryDirectory
 from time import perf_counter_ns
 
+import compare_tools
 from run import CASES, HERE, ROOT, check, environment, lap_data, measure
 
 HOST = HERE / "host"
@@ -170,6 +171,7 @@ def table(data):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--baseline", type=Path, required=True, help="path to the older checkout")
+    parser.add_argument("--skip-tools", action="store_true", help="only compare backends")
     parser.add_argument("--samples", type=int, default=20)
     parser.add_argument("--build-samples", type=int, default=6)
     parser.add_argument("--out", type=Path, default=ROOT / "target/host-comparison")
@@ -206,6 +208,16 @@ def main():
             print(report)
             (dest / "summary.md").write_text(report, encoding="utf-8")
             (dest / "samples.json").write_text(json.dumps(suite, indent=2) + "\n", encoding="utf-8")
+
+        if not args.skip_tools:
+            print("Checking package and editor commands", flush=True)
+            tools = compare_tools.compare(work, dict(before=before, after=after), data)
+            dest = args.out / "tools"
+            dest.mkdir(parents=True, exist_ok=True)
+            report = compare_tools.table(tools)
+            print(report)
+            (dest / "summary.md").write_text(report, encoding="utf-8")
+            (dest / "samples.json").write_text(json.dumps(tools, indent=2) + "\n", encoding="utf-8")
 
 
 if __name__ == "__main__":

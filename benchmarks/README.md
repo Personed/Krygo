@@ -51,7 +51,7 @@ These are end-to-end CLI measurements. They do not estimate steady-state JVM thr
 
 ## Compare two C11 builds
 
-[Native execution after #6](results/native-runtime/README.md) · [Krygo 0.8.0 native and C11 results](results/v0.8/README.md) · [Builds, strings and GC](results/text-gc/README.md) · [Collection updates](results/collections/README.md) · [Results against 0.7.1](results/c11-builds/README.md) · [Earlier comparison with 0.7.0](results/c11/README.md) · [Comparison script](compare_host.py) · [Mixed UTF-8 workload](host/utf8.kg)
+[Krygo 0.9.0 packages, editor and backend results](results/v0.9/README.md) · [Native execution after #6](results/native-runtime/README.md) · [Krygo 0.8.0 native and C11 results](results/v0.8/README.md) · [Builds, strings and GC](results/text-gc/README.md) · [Collection updates](results/collections/README.md) · [Results against 0.7.1](results/c11-builds/README.md) · [Earlier comparison with 0.7.0](results/c11/README.md) · [Comparison script](compare_host.py) · [Mixed UTF-8 workload](host/utf8.kg)
 
 Use Git, Python 3.12, Cargo, stable Rust and a C compiler in a clean checkout. Choose GCC on Linux, Apple Clang on macOS or MinGW-w64 GCC on Windows. The Linux x86-64 diagnostics require a GNU-compatible linker with `--wrap`. Use `python` in place of `python3` on Windows.
 
@@ -87,6 +87,12 @@ On pull requests, CI compares the proposed merge with its base. Download `krygo-
 Linux x86-64 allocation measurements use a separate build with [GNU linker wrappers](host/allocations.c). The counters cover calls from the generated executable to `malloc`, `calloc` and `realloc`, including temporary buffers. They exclude calls made inside shared libraries. A resize counts its full requested size. The sum of all requested bytes over the run can greatly exceed the peak managed heap reported by `KRYGO_MEMORY_STATS`. Neither metric measures total process RSS.
 
 The Linux diagnostics also request `KRYGO_GC_STATS=1`. The `reserved_peak` value is the maximum simultaneous size of active and cached objects, including their headers. The runner checks that cached blocks have been released at exit and that the reserved peak stays within 128 KiB of the active peak. The block reuse table uses the active peak for a baseline without a cache. Allocator calls, reused blocks and collection cycles answer different questions. A block can be reused many times across successive collections.
+
+## Package and editor benchmarks
+
+The paired runner also writes `tools/summary.md` and `tools/samples.json`. Use `--skip-tools` for backend-only comparisons. The [fixture](compare_tools.py) creates 24 local packages and 49 reachable modules with 2,329 declarations. Both compilers run `info` and `check --json`. The two additional check rows compare a full baseline check with candidate `--incremental` on an unchanged project and after alternating a single transitive edit. An invalid edit must fail before timing begins. The first run of each command is discarded. Paired runs alternate order. Timings include process launch and output capture.
+
+The candidate also runs `tree --json` and `symbols --json`. These commands have no 0.8.0 equivalent. The runner validates outputs, cache hits and invalidations and records a reproducible digest of the generated fixture. Network latency and editor UI work are outside the measurement.
 
 ## Share a run
 

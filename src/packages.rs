@@ -1,4 +1,4 @@
-//! Git-backed, source-only packages. Only add/fetch/update access the network.
+//! Git-backed, source-only packages. Only search/add/fetch/update access the network.
 //! The compiler checks a snapshot against the lock before loading any modules.
 use super::{
     env, fs, io,
@@ -55,12 +55,15 @@ fn version(s: &str) -> Option<[u64; 3]> {
         .collect::<Option<Vec<_>>>()?;
     parts.try_into().ok()
 }
-fn compatible(base: [u64; 3], candidate: [u64; 3], tilde: bool) -> bool {
-    let prefix = if tilde {
+fn fixed(base: [u64; 3], tilde: bool) -> usize {
+    if tilde {
         2
     } else {
         base.iter().position(|&v| v != 0).map_or(3, |i| i + 1)
-    };
+    }
+}
+fn compatible(base: [u64; 3], candidate: [u64; 3], tilde: bool) -> bool {
+    let prefix = fixed(base, tilde);
     candidate >= base && candidate[..prefix] == base[..prefix]
 }
 
@@ -142,12 +145,20 @@ fn save_pins(pins: &Pins) -> Result<()> {
     manifest::replace(Path::new(LOCK), &raw)
 }
 
+// Honor a caller-supplied CA bundle in managed networks. Relative paths
+// would resolve inside the temporary repository. No Git configuration,
+// credentials or certificate verification overrides are inherited.
+fn allow_env(key: &str, value: &std::ffi::OsStr) -> bool {
+    let key = key.to_ascii_uppercase();
+    !key.starts_with("GIT_") || (key == "GIT_SSL_CAINFO" && Path::new(value).is_absolute())
+}
+
 // No working tree, hooks, credential helpers or submodule recursion.
 // Run in an isolated directory with only HTTPS and loopback HTTP enabled.
 fn git(dir: &Path) -> Command {
     let mut cmd = Command::new("git");
-    for (k, _) in env::vars_os() {
-        if k.to_string_lossy().starts_with("GIT_") {
+    for (k, v) in env::vars_os() {
+        if !allow_env(&k.to_string_lossy(), &v) {
             cmd.env_remove(k);
         }
     }
@@ -227,14 +238,14 @@ fn insert(files: &mut Sources, name: &str, bytes: Vec<u8>) -> Result<()> {
     Ok(())
 }
 
-fn download(source: &str, locked: Option<&Pin>) -> Result<(Pin, Sources)> {
-    let src = remote(source).ok_or("expected a public HTTPS Git URL and a valid revision")?;
+// Read an explicitly selected revision without checking out package code.
+fn fetch_revision(src: &Remote<'_>, locked: Option<&Pin>) -> Result<(Scratch, String)> {
     let temp = Scratch::create()?;
     let dir = &temp.0;
     git_text(dir, &["init", "--bare", "--quiet", "--template="])?;
     let revision = match locked {
         Some(pin) => pin.commit.clone(),
-        None => select(dir, &src)?,
+        None => select(dir, src)?,
     };
     let mut fetch = git(dir);
     fetch.args(["fetch", "--quiet", "--no-tags", "--no-recurse-submodules"]);
@@ -249,6 +260,13 @@ fn download(source: &str, locked: Option<&Pin>) -> Result<(Pin, Sources)> {
     if !oid(&commit) || (oid(&revision) && !commit.eq_ignore_ascii_case(&revision)) {
         return Err("unexpected Git revision".into());
     }
+    Ok((temp, commit))
+}
+
+fn download(source: &str, locked: Option<&Pin>) -> Result<(Pin, Sources)> {
+    let src = remote(source).ok_or("expected a public HTTPS Git URL and a valid revision")?;
+    let (temp, commit) = fetch_revision(&src, locked)?;
+    let dir = &temp.0;
     let tree = if src.subdir.is_empty() {
         commit.clone()
     } else {
@@ -389,12 +407,28 @@ fn cached(root: &Path, pin: &Pin, source: Option<&Sources>) -> Result<PathBuf> {
     Ok(folder)
 }
 
+mod range;
+pub mod registry;
 mod resolve;
 pub use resolve::{edit, installed, sync, Libraries};
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn only_an_absolute_git_ca_bundle_is_inherited() {
+        let bundle = env::current_dir().unwrap().join("certs.pem");
+        assert!(allow_env("GIT_SSL_CAINFO", bundle.as_os_str()));
+        assert!(!allow_env("GIT_SSL_CAINFO", "relative.pem".as_ref()));
+        for key in [
+            "GIT_SSL_NO_VERIFY",
+            "git_ssl_no_verify",
+            "GIT_CONFIG_GLOBAL",
+            "GIT_ASKPASS",
+        ] {
+            assert!(!allow_env(key, bundle.as_os_str()));
+        }
+    }
     #[test]
     fn stable_versions_and_zero_major_ranges() {
         assert!(compatible([1, 2, 3], [1, 9, 0], false));

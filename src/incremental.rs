@@ -1,6 +1,8 @@
 //! Explicit, trusted build directories only. A filename is a lookup hint.
 //! Match the entire codegen key and detect damaged entries before reuse.
 use super::{env, fs, io, path_error, OpenOptions, Path, PathBuf, Result};
+use krygo::CodeCache;
+use sha2::{Digest, Sha256};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::Write;
 
@@ -17,18 +19,21 @@ pub struct Cache {
     failure: Option<String>,
 }
 impl Cache {
-    pub fn open(path: Option<&Path>) -> Result<Self> {
+    pub fn open(path: Option<&Path>, checking: bool) -> Result<Self> {
         let Some(path) = path else {
             return Ok(Self::default());
         };
         if path.as_os_str().is_empty() || path.is_symlink() {
             return Err("expected a trusted cache directory without symlinks".into());
         }
-        // Separate compiler revisions, including local development builds
-        // which may have the same package version.
-        let exe = env::current_exe().map_err(|e| e.to_string())?;
-        let fingerprint = hash(&fs::read(&exe).map_err(|e| path_error(&exe, e))?);
-        let root = path.join(format!("krygo-{fingerprint:016x}"));
+        let root = if checking {
+            path.join(concat!("check-", env!("KRYGO_CHECK_ID")))
+        } else {
+            // Generated code is tied to the exact compiler binary.
+            let exe = env::current_exe().map_err(|e| e.to_string())?;
+            let fingerprint = hash(&fs::read(&exe).map_err(|e| path_error(&exe, e))?);
+            path.join(format!("krygo-{fingerprint:016x}"))
+        };
         if root.is_symlink() {
             return Err("invalid cache directory".into());
         }
@@ -104,5 +109,63 @@ impl krygo::CodeCache for Cache {
         if let Err(e) = write() {
             self.failure = Some(path_error(&dest, e));
         }
+    }
+}
+
+// A successful check applies only to identical input bytes and the same
+// namespace. Resolve every logical import again, including package aliases.
+// A changed input falls back to the normal front end and diagnostics.
+fn digest(data: &[u8]) -> String {
+    format!("{:x}", Sha256::digest(data))
+}
+
+impl Cache {
+    pub fn check_key(&self, file: &Path, packages: &[String]) -> Option<Vec<u8>> {
+        self.enabled()
+            .then(|| format!("check-1 {file:?} {packages:?}").into_bytes())
+    }
+
+    pub fn fresh(&mut self, key: &[u8], source: &str, project: &super::manifest::Project) -> bool {
+        let Some(entry) = self.read(key) else {
+            return false;
+        };
+        let Ok(text) = std::str::from_utf8(&entry) else {
+            return false;
+        };
+        let mut lines = text.lines();
+        if lines.next() != Some(&digest(source.as_bytes())) {
+            return false;
+        }
+        lines.all(|line| {
+            let Some((name, expected)) = line.split_once('\t') else {
+                return false;
+            };
+            if !name.split("::").all(krygo::is_identifier) {
+                return false;
+            }
+            project
+                .module(name)
+                .ok()
+                .and_then(|p| fs::read(p).ok())
+                .is_some_and(|data| digest(&data) == expected)
+        })
+    }
+
+    pub fn save_check(
+        &mut self,
+        key: &[u8],
+        source: &str,
+        imports: &[(PathBuf, String, String)],
+    ) -> Result<()> {
+        let mut record = digest(source.as_bytes());
+        for (_, text, name) in imports {
+            record.push_str(&format!("\n{name}\t{}", digest(text.as_bytes())));
+        }
+        self.write(key, record.as_bytes());
+        if let Some(e) = self.failure.take() {
+            return Err(e);
+        }
+        eprintln!("incremental check: checked");
+        Ok(())
     }
 }
