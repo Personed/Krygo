@@ -4,6 +4,10 @@ A Krygo compila arquivos `.kg` para executáveis nativos e WebAssembly. O compil
 
 Baixe a [versão estável mais recente](https://github.com/Personed/Krygo/releases/latest) para **Linux x86-64**, **Windows x86-64** ou **macOS ARM64**. Confira o ZIP com o `SHA256SUMS` da release, extraia o pacote e siga o `INSTALL.txt`. O `SHA256SUMS` dentro do ZIP permite conferir o executável. O destino padrão usa `rustc` e o linker para compilar programas.
 
+## Versão em desenvolvimento comparada à 0.9.1
+
+Na primeira comparação com o backend Rust padrão, os dez programas compilaram em menos tempo nos três sistemas. A redução mediana por programa foi de **19,9% no Linux, 15,9% no Windows e 16,3% no macOS**. Atualizar um elemento pode dispensar a cópia da lista inteira. Os maiores ganhos de execução apareceram na telemetria e nas listas. A simulação de corrida levou mais tempo. Veja os [tempos por programa, os resultados de C11 e código nativo e as amostras originais](../benchmarks/results/builds-and-runtime/README.md). A [PR #10](https://github.com/Personed/Krygo/pull/10) também mede o campeonato do Vértice após reduzir as cópias entre funções.
+
 ## Krygo 0.9.1 · Verificação incremental mais rápida e compilador menor
 
 Execute `krygo check --incremental target/checks` antes e depois de editar uma função. Se só mudarem os corpos de funções ou testes, o Krygo verifica os módulos editados e reaproveita os demais. Ele relê os arquivos e confere as declarações. Uma mudança fora desses corpos, até em um comentário, exige verificação completa. Erros preservam o último resultado válido. O modo `--stdin` também aceita edições ainda não salvas no VS Code.

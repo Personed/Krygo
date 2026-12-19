@@ -169,9 +169,15 @@ impl Drop for Scratch {
 // Never replace a source file, prior build or symlink via -o.
 fn install(bin: &Path, dest: &Path) -> io::Result<()> {
     let mut src = File::open(bin)?;
+    create_output(dest, |output| {
+        io::copy(&mut src, output)?;
+        output.set_permissions(src.metadata()?.permissions())
+    })
+}
+
+fn create_output(dest: &Path, write: impl FnOnce(&mut File) -> io::Result<()>) -> io::Result<()> {
     let mut output = OpenOptions::new().write(true).create_new(true).open(dest)?;
-    let result = io::copy(&mut src, &mut output)
-        .and_then(|_| output.set_permissions(src.metadata()?.permissions()));
+    let result = write(&mut output);
     if result.is_err() {
         drop(output);
         let _ = fs::remove_file(dest);

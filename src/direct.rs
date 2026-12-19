@@ -3,6 +3,7 @@ use super::{env, fs, install, path_error, Command, Path, PathBuf, Result, Scratc
 use krygo::{Backend, Binary};
 use krygo::{CodeCache, NativeOutput};
 use std::ffi::OsStr;
+use std::io::Write;
 
 #[derive(Default)]
 pub struct Options {
@@ -76,20 +77,78 @@ impl Options {
         args: &[&OsStr],
         mut cache: super::incremental::Cache,
     ) -> Result<u8> {
-        let temp = Scratch::create()?;
         let wasm = self.target.as_deref() == Some("wasm");
         let object = self.target.as_deref() == Some("object");
+        let mut scratch = None;
         let Binary {
             bytes,
             header: header_text,
         } = match binary {
             NativeOutput::Machine(binary) => binary,
             NativeOutput::C(source) => Binary {
-                bytes: compile_c(&temp, &source, cmd == "build", &mut cache)?,
+                bytes: compile_c(
+                    scratch.insert(Scratch::create()?),
+                    &source,
+                    cmd == "build",
+                    &mut cache,
+                )?,
                 header: String::new(),
             },
         };
         cache.finish()?;
+        let destination = || {
+            output.unwrap_or_else(|| {
+                let mut base = file.file_stem().unwrap_or_default().to_owned();
+                base.push(if wasm {
+                    ".wasm"
+                } else if object {
+                    ".o"
+                } else if self.target.as_deref() == Some("pe") {
+                    ".exe"
+                } else if self.target.as_deref() == Some("macho") {
+                    ".macho"
+                } else if self.target.as_deref() == Some("elf") || cfg!(target_os = "linux") {
+                    ".elf"
+                } else {
+                    env::consts::EXE_SUFFIX
+                });
+                PathBuf::from(base)
+            })
+        };
+        // The encoder already owns the complete image. Only execution or
+        // an external link needs a temporary file on the build host.
+        if cmd == "build" && self.link.is_empty() {
+            let dest = destination();
+            if let Some(header) = &self.header {
+                if *header == dest || header.try_exists().map_err(|e| path_error(header, e))? {
+                    return Err("choose a new, separate header path".into());
+                }
+            }
+            super::create_output(&dest, |file| {
+                file.write_all(&bytes)?;
+                #[cfg(unix)]
+                if !wasm && !object {
+                    use std::os::unix::fs::PermissionsExt;
+                    file.set_permissions(fs::Permissions::from_mode(0o755))?;
+                }
+                Ok(())
+            })
+            .map_err(|e| path_error(&dest, e))?;
+            if let Some(path) = &self.header {
+                if let Err(e) =
+                    super::create_output(path, |file| file.write_all(header_text.as_bytes()))
+                {
+                    let _ = fs::remove_file(&dest);
+                    return Err(path_error(path, e));
+                }
+            }
+            println!("built {}", dest.display());
+            return Ok(0);
+        }
+        let temp = match scratch {
+            Some(dir) => dir,
+            None => Scratch::create()?,
+        };
         let code = temp.0.join(format!("unit{}", env::consts::EXE_SUFFIX));
         fs::write(&code, bytes).map_err(|e| path_error(&code, e))?;
         let program = if self.link.is_empty() {
@@ -126,37 +185,8 @@ impl Options {
             app
         };
         if cmd == "build" {
-            let dest = output.unwrap_or_else(|| {
-                let mut base = file.file_stem().unwrap_or_default().to_owned();
-                base.push(if wasm {
-                    ".wasm"
-                } else if object {
-                    ".o"
-                } else if self.target.as_deref() == Some("pe") {
-                    ".exe"
-                } else if self.target.as_deref() == Some("macho") {
-                    ".macho"
-                } else if self.target.as_deref() == Some("elf") || cfg!(target_os = "linux") {
-                    ".elf"
-                } else {
-                    env::consts::EXE_SUFFIX
-                });
-                PathBuf::from(base)
-            });
-            if let Some(header) = &self.header {
-                if *header == dest || header.try_exists().map_err(|e| path_error(header, e))? {
-                    return Err("choose a new, separate header path".into());
-                }
-            }
+            let dest = destination();
             install(&program, &dest).map_err(|e| path_error(&dest, e))?;
-            if let Some(path) = &self.header {
-                let header = temp.0.join("krygo.h");
-                if let Err(e) = fs::write(&header, header_text).and_then(|_| install(&header, path))
-                {
-                    let _ = fs::remove_file(&dest);
-                    return Err(path_error(path, e));
-                }
-            }
             println!("built {}", dest.display());
             return Ok(0);
         }

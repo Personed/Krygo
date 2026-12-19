@@ -50,6 +50,13 @@ def inputs():
     for width in (127, 128, 129, 511, 512, 513):
         edges.extend([("A" * width, "A", "é"), ("İ" * width, "İ", "b"),
                       ("x" * (width - 3) + "ßa", "x", "ab")])
+    # Exercise both sides of the split boundary cache and strict signed
+    # integer parsing, including embedded zeroes and many leading zeroes.
+    edges.extend([("🚗".join(["x"] * n), "🚗", ".") for n in (7, 8, 9, 10, 40)])
+    edges.extend((row, ",", "|") for row in (
+        "0", "-0", "+", "-", "0" * 100 + "71", "+9223372036854775807",
+        "9223372036854775808", "-9223372036854775808", "-9223372036854775809",
+        "18446744073709551616", "9" * 100, "42\0", "１２", " 3", "3 "))
     cases = RANDOM_CASES + len(edges)
     lines = [str(cases)]
     for row in edges:

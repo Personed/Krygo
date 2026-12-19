@@ -1,11 +1,9 @@
 // Native HTTP/1.x server. One bounded request per connection. Parsing the
 // same saved frame during replay keeps handler changes observable offline.
 use std::collections::BTreeMap;
-use std::net::{SocketAddr, TcpListener, TcpStream};
-use std::time::{Duration, Instant};
+use std::net::{SocketAddr, TcpListener};
 
 const HEADER_LIMIT: usize = 16 * 1024;
-const REQUEST_TIME: Duration = Duration::from_secs(10);
 
 fn http_token(s: &str) -> bool {
     !s.is_empty()

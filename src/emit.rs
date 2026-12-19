@@ -85,6 +85,32 @@ fn place(e: &Expr) -> String {
     }
 }
 
+// A borrowed literal needs neither a String allocation nor a clone.
+fn borrow(e: &Expr) -> String {
+    match &e.kind {
+        Kind::Text(text) => format!("{text:?}"),
+        _ => format!("&({})", place(e)),
+    }
+}
+
+// Parameters are immutable. Pass concrete records and collections by
+// reference, but clone at value uses (returning or saving an input).
+// Generic functions retain their value ABI even when instantiated with
+// a collection. The checker records all inferred type arguments on calls.
+fn shared_parameter(t: &Ty, generic: bool) -> &'static str {
+    if !generic && matches!(t, Ty::List(_) | Ty::Map(..) | Ty::Named(..)) {
+        "&"
+    } else {
+        ""
+    }
+}
+
+// Workers own their input. Borrow only inside the worker after transfer.
+fn worker(items: &Expr, name: &str) -> String {
+    let prefix = shared_parameter(items.ty.item().expect("checked worker input"), false);
+    format!("|ctx,item|function_{name}(ctx,{prefix}item)")
+}
+
 fn expr(e: &Expr) -> String {
     let loc = format!("{}, {}", e.at.line, e.at.column);
     match &e.kind {
@@ -100,7 +126,13 @@ fn expr(e: &Expr) -> String {
         ),
         Kind::Call(n, ts, args) => {
             let mut inputs = vec!["rt".to_string()];
-            inputs.extend(values(args));
+            inputs.extend(args.iter().map(|arg| {
+                if shared_parameter(&arg.ty, !ts.is_empty()).is_empty() {
+                    expr(arg)
+                } else {
+                    borrow(arg)
+                }
+            }));
             format!("function_{n}{}({})", arguments(ts), inputs.join(", "))
         }
         Kind::Spawn(n, ts, args) => {
@@ -109,7 +141,8 @@ fn expr(e: &Expr) -> String {
             let mut params = vec!["worker".to_owned()];
             for (i, arg) in args.iter().enumerate() {
                 write!(code, "let capture_{i}={};", expr(arg)).unwrap();
-                params.push(format!("capture_{i}"));
+                let prefix = shared_parameter(&arg.ty, !ts.is_empty());
+                params.push(format!("{prefix}capture_{i}"));
             }
             write!(
                 code,
@@ -120,13 +153,20 @@ fn expr(e: &Expr) -> String {
             .unwrap();
             code
         }
-        Kind::ParallelMap(items, n) => format!("parallel_map({},function_{n})", expr(items)),
+        Kind::ParallelMap(items, n) => {
+            format!("parallel_map({},{})", expr(items), worker(items, n))
+        }
         Kind::Batch(items, limit, n, fallible) => {
             let op = if *fallible { "try_map" } else { "batch" };
-            format!("rt.task_{op}({},{},function_{n})", expr(items), expr(limit))
+            format!(
+                "rt.task_{op}({},{},{})",
+                expr(items),
+                expr(limit),
+                worker(items, n)
+            )
         }
         Kind::Serve(addr, count, n) => format!(
-            "rt.serve({},{},|ctx,req|function_{n}(ctx,req).into())",
+            "rt.serve({},{},|ctx,req|function_{n}(ctx,&req).into())",
             expr(addr),
             expr(count)
         ),
@@ -225,6 +265,10 @@ fn builtin(op: Op, args: &[Expr], loc: &str) -> String {
     let arg = |i: usize| expr(&args[i]);
     let host = || place(&args[0]);
     match op {
+        Standard(symbol) if symbol.starts_with("text_") => {
+            let inputs = args.iter().map(borrow).collect::<Vec<_>>();
+            format!("rt.{symbol}({})", inputs.join(","))
+        }
         Standard(symbol) => format!(
             "rt.{symbol}({})",
             args.iter().map(expr).collect::<Vec<_>>().join(",")
@@ -265,9 +309,9 @@ fn builtin(op: Op, args: &[Expr], loc: &str) -> String {
         ),
         Trim => format!("({}).trim().to_owned()", host()),
         Split => format!(
-            "({}).split(({}).as_str()).map(str::to_owned).collect::<Vec<_>>()",
+            "({}).split({}).map(str::to_owned).collect::<Vec<_>>()",
             host(),
-            place(&args[1])
+            borrow(&args[1])
         ),
     }
 }
@@ -276,6 +320,20 @@ fn builtin(op: Op, args: &[Expr], loc: &str) -> String {
 // arguments before mutation so reads of the original value remain valid.
 fn assignment(name: &str, v: &Expr) -> String {
     if let Kind::Op(op, args) = &v.kind {
+        // set(xs, i, x).unwrap_or(xs) replaces one element or keeps the
+        // original sequence. Evaluate i and x before taking a mutable borrow,
+        // even when i is out of bounds. Other fallbacks must still execute.
+        if let (Op::UnwrapOr, [update, fallback]) = (op, args.as_slice()) {
+            if let Kind::Op(Op::Set, inputs) = &update.kind {
+                if matches!((&inputs[0].kind, &fallback.kind), (Kind::Var(src), Kind::Var(alt)) if src == name && alt == name)
+                {
+                    return format!(
+                        "{{let index={}; let item={}; if let Ok(i)=usize::try_from(index) {{ if let Some(slot)=v_{name}.get_mut(i) {{ *slot=item; }} }} }}",
+                        expr(&inputs[1]), expr(&inputs[2])
+                    );
+                }
+            }
+        }
         if matches!(args.first().map(|a| &a.kind),Some(Kind::Var(n)) if n==name) {
             match op {
                 Op::Push => {
@@ -329,20 +387,32 @@ fn block(stmts: &Block) -> String {
     out
 }
 
-pub(crate) fn rust(program: &Program, target: Target) -> String {
-    let mut out = String::from(include_str!("runtime.rs"));
-    for source in [
+// Only imported standard modules can introduce calls to these implementations.
+// Always keep the startup checks for runtime arguments and TLS configuration,
+// and the Task type, which can occur in signatures without a task import.
+pub(crate) fn runtime_sources(access: &crate::project::Access) -> Vec<&'static str> {
+    let mut sources = vec![
+        include_str!("runtime.rs"),
         include_str!("runtime/stdlib.rs"),
-        include_str!("runtime/json.rs"),
-        include_str!("runtime/files.rs"),
-        include_str!("runtime/http.rs"),
         include_str!("runtime/tasks.rs"),
         include_str!("runtime/transport.rs"),
-        include_str!("runtime/server.rs"),
-    ] {
-        out.push_str(source);
-        out.push('\n');
+    ];
+    if access.imports_standard("json") {
+        sources.push(include_str!("runtime/json.rs"));
     }
+    if access.imports_standard("fs") {
+        sources.push(include_str!("runtime/files.rs"));
+    }
+    if access.imports_standard("http") {
+        sources.push(include_str!("runtime/http.rs"));
+        sources.push(include_str!("runtime/server.rs"));
+    }
+    sources
+}
+
+pub(crate) fn rust(program: &Program, target: Target, sources: Vec<&str>) -> String {
+    let mut out = sources.join("\n");
+    out.push('\n');
     for data in &program.types {
         writeln!(out, "#[derive(Clone, Debug, PartialEq)]").unwrap();
         let decl = format!("Data_{}{}", data.name, parameters(&data.params, false));
@@ -378,7 +448,8 @@ pub(crate) fn rust(program: &Program, target: Target) -> String {
         )
         .unwrap();
         for (name, t) in &s.params {
-            write!(out, ", v_{name}: {}", ty(t)).unwrap();
+            let prefix = shared_parameter(t, !s.generics.is_empty());
+            write!(out, ", v_{name}: {prefix}{}", ty(t)).unwrap();
         }
         writeln!(out, ") -> {} {}", ty(&s.result), block(&f.body)).unwrap();
     }

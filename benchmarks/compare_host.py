@@ -1,5 +1,6 @@
 """Compare two release compilers against identical inputs on the same host."""
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -12,6 +13,7 @@ from tempfile import TemporaryDirectory
 from time import perf_counter_ns
 
 import compare_tools
+import vertice
 from run import CASES, HERE, ROOT, check, environment, lap_data, measure
 
 HOST = HERE / "host"
@@ -64,6 +66,20 @@ def diagnostics(build, stdin, answer):
 
 
 def timed_run(work, binary, case, label, answer, stdin):
+    if case == "vertice":
+        # Read the complete UTF-8 transcript and validate it outside timing.
+        cmd = [work / "measure", binary] if LINUX_STATS else [binary]
+        with stdin.open("rb") as stream:
+            start = perf_counter_ns()
+            result = subprocess.run(cmd, stdin=stream, capture_output=True, check=True, timeout=150)
+            elapsed = perf_counter_ns() - start
+        rss = None
+        if LINUX_STATS:
+            elapsed, rss = map(int, result.stderr.split())
+        output = result.stdout.decode("utf-8").replace("\r\n", "\n")
+        if vertice.digest(output) != answer or elapsed <= 0 or (rss is not None and rss < 0):
+            raise ValueError(f"Invalid championship output or timing for {label}")
+        return elapsed, rss
     if LINUX_STATS:
         return measure(case, label, [work / "measure", binary], answer, stdin)
     with stdin.open("rb") as stream:
@@ -76,9 +92,13 @@ def timed_run(work, binary, case, label, answer, stdin):
 
 
 def compare(work, compilers, case, answer, samples, build_samples, target="host"):
-    src = HOST / f"{case}.kg" if case in HOST_CASES else HERE / case / "main.kg"
     stdin = work / "input"
-    stdin.write_bytes(lap_data() if case == "laps" else b"")
+    if case == "vertice":
+        src = ROOT / "examples/vertice/main.kg"
+        stdin.write_bytes(vertice.championship())
+    else:
+        src = HOST / f"{case}.kg" if case in HOST_CASES else HERE / case / "main.kg"
+        stdin.write_bytes(lap_data() if case == "laps" else b"")
     builds, rows = {}, {}
     for label, cli in compilers.items():
         check([cli, "test", src, "--target", target])
@@ -106,6 +126,9 @@ def compare(work, compilers, case, answer, samples, build_samples, target="host"
         order.reverse()
     for label, cmd in builds.items():
         rows[label]["bytes"] = cmd[-1].stat().st_size
+        # Outside the timed region, identify programs whose generated images
+        # are identical even when process startup and scheduling differ.
+        rows[label]["sha256"] = hashlib.sha256(cmd[-1].read_bytes()).hexdigest()
         if LINUX_STATS and target == "host":
             rows[label].update(diagnostics(cmd, stdin, answer))
     return dict(workload=case, expected=answer, **rows)
@@ -114,7 +137,10 @@ def compare(work, compilers, case, answer, samples, build_samples, target="host"
 def table(data):
     env = data["environment"]
     target = data.get("target", "host")
-    title = "Native executable comparison" if target == "native" else "C11 backend comparison"
+    title = {"native": "Native executable comparison", "host": "C11 backend comparison",
+             "rust": "Default Rust backend comparison"}[target]
+    if data["rows"] and data["rows"][0]["workload"] == "vertice":
+        title = "Vértice championship with Rust · 180 seasons and 720 races"
     lines = [f"# {title}", "",
              f"Baseline `{data['baseline']}`",
              "", f"Candidate `{env['revision']}`", "",
@@ -159,6 +185,9 @@ def table(data):
                 start = a.get("reserved_peak", a["peak_bytes"])
                 lines.append(f"| {row['workload']} | {start:,} → {b['reserved_peak']:,} | "
                              f"{b['reused']:,} | {b['cached']:,} |")
+    elif target == "rust":
+        lines.extend(["", "Build time includes Rust code generation, rustc and linking. "
+                      "Run time includes process startup. RSS samples are collected on Linux x86-64."])
     elif target == "native":
         lines.extend(["", "Native uses the local executable backend selected by each compiler. "
                       "Timing includes process creation. RSS samples are collected on Linux x86-64."])
@@ -172,6 +201,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--baseline", type=Path, required=True, help="path to the older checkout")
     parser.add_argument("--skip-tools", action="store_true", help="only compare backends")
+    parser.add_argument("--with-rust", action="store_true",
+                        help="also compare the default Rust backend on the ten C11 inputs")
+    parser.add_argument("--with-vertice", action="store_true",
+                        help="time the Vértice terminal separately with the default Rust backend")
     parser.add_argument("--samples", type=int, default=20)
     parser.add_argument("--build-samples", type=int, default=6)
     parser.add_argument("--out", type=Path, default=ROOT / "target/host-comparison")
@@ -196,8 +229,12 @@ def main():
         work = Path(temp)
         if LINUX_STATS:
             check(["cc", "-O2", "-Wall", "-Werror", HERE / "measure.c", "-o", work / "measure"])
-        for target, cases, dest in [("host", WORKLOADS, args.out),
-                                    ("native", NATIVE_CASES, args.out / "native")]:
+        suites = [("host", WORKLOADS, args.out), ("native", NATIVE_CASES, args.out / "native")]
+        if args.with_rust:
+            suites.append(("rust", WORKLOADS, args.out / "rust"))
+        if args.with_vertice:
+            suites.append(("rust", {"vertice": vertice.TRANSCRIPT}, args.out / "vertice"))
+        for target, cases, dest in suites:
             suite = dict(data, target=target, rows=[], linux_stats=LINUX_STATS and target == "host")
             for case, answer in cases.items():
                 print(f"Checking {target} {case}", flush=True)

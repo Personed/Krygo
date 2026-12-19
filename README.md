@@ -26,6 +26,10 @@ test "names keep their accents" {
 
 This is [a complete program](examples/session.kg). The greeting has no external effects. The compiler checks that every caller of an effectful function declares the effects it uses, including indirect calls.
 
+## Development builds compared with 0.9.1
+
+In the [first comparison](benchmarks/results/builds-and-runtime/README.md), all ten programs compiled in less time with the default Rust backend. The median reduction per program was **19.9% on Linux, 15.9% on Windows and 16.3% on macOS**. Updating one list element can now avoid copying the whole list. The biggest gains were in telemetry and list updates. The race simulation took longer. [PR #10](https://github.com/Personed/Krygo/pull/10) adds results for the Vértice championship after reducing copies across function calls.
+
 ## Krygo 0.9.1 · Faster incremental checks and a smaller compiler
 
 Run `krygo check --incremental target/checks` before and after editing a function. If only function or test bodies change, Krygo checks the edited modules and reuses the remaining bodies. Changes to declarations or imports trigger a full check. See [cache behavior and diagnostics](docs/tooling.md#incremental-checks).

@@ -27,6 +27,13 @@ fn private(at: Pos, name: &str) -> crate::Diagnostic {
     )
 }
 impl Access {
+    // Use resolved module names, including aliases in transitive imports.
+    pub fn imports_standard(&self, module: &str) -> bool {
+        self.scopes
+            .iter()
+            .any(|scope| scope.standard.values().any(|m| m == module))
+    }
+
     pub fn is_public(&self, at: Pos, name: &str) -> bool {
         self.scopes[at.file].public.contains(name)
     }

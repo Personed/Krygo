@@ -119,13 +119,22 @@ static V k_trim(V v) {
     return text(s+start,end-start);
 }
 static bool parse_integer(V v, int64_t *result) {
-    const char *p=bytes(v);
+    const unsigned char *p=(const unsigned char *)bytes(v);
     size_t n=byte_length(v);
-    if (!n || (*p!='-' && *p!='+' && (*p<'0' || *p>'9'))) return false;
-    char *end;
-    errno=0;
-    *result=strtoll(p,&end,10);
-    return errno!=ERANGE && end==p+n;
+    if (!n) return false;
+    bool negative=p[0]=='-';
+    size_t i=negative || p[0]=='+';
+    if (i==n) return false;
+    // Accumulate the magnitude, including the extra unit for INT64_MIN.
+    // Check before multiplying so even arbitrarily long input cannot wrap.
+    uint64_t limit=(uint64_t)INT64_MAX+negative, x=0;
+    for (; i<n; i++) {
+        unsigned digit=(unsigned)p[i]-'0';
+        if (digit>9 || x>limit/10 || (x==limit/10 && digit>limit%10)) return false;
+        x=x*10+digit;
+    }
+    *result=x>(uint64_t)INT64_MAX ? INT64_MIN : negative ? -(int64_t)x : (int64_t)x;
+    return true;
 }
 static V k_parse_int(V v) {
     int64_t x;
@@ -308,14 +317,22 @@ static V split_scalars(V s) {
 }
 static V split(V s,V sep,bool lines) {
     size_t n=byte_length(s), m=byte_length(sep);
-    /* Count non-overlapping delimiters before allocating the result. */
-    size_t fields=0, start=0;
-    for (size_t at; (at=find_text(s,sep,start))<n; start=at+m) fields++;
-    if (!lines || start<n) fields++;
+    /* Remember the first few boundaries while sizing the list. Short
+     * records need only one scan, long ones use bounded stack space. */
+    enum { SAVED = 8 };
+    size_t ends[SAVED], fields=0, start=0;
+    for (size_t at; (at=find_text(s,sep,start))<n; start=at+m) {
+        if (fields<SAVED) ends[fields]=at;
+        fields++;
+    }
+    if (!lines || start<n) {
+        if (fields<SAVED) ends[fields]=n;
+        fields++;
+    }
     V xs=aggregate(KG_SEQ,fields);
     start=0;
     for (size_t i=0; i<fields; i++) {
-        size_t at=find_text(s,sep,start);
+        size_t at=i<SAVED ? ends[i] : find_text(s,sep,start);
         size_t end=at;
         if (lines && at<n && end>start && bytes(s)[end-1]=='\r') end--;
         xs.obj->data[i]=(!start && end==n) ? s : text(bytes(s)+start,end-start);
