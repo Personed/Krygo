@@ -26,23 +26,25 @@ pub(crate) fn emit(p: &Program, target: Target) -> Result<String> {
                     .error("E101", format!("{} requires --target rust", effect.name())));
             }
         }
-        let n = f.sig.params.len();
-        let params = if n == 0 {
+        let params = if f.sig.params.is_empty() {
             "void".into()
         } else {
-            (0..n)
-                .map(|j| format!("V p{j}"))
+            f.sig
+                .params
+                .iter()
+                .enumerate()
+                .map(|(j, (_, ty))| format!("{} p{j}", abi(ty).name))
                 .collect::<Vec<_>>()
                 .join(", ")
         };
-        let signature = format!("static V fn{i}({params})");
+        let result = abi(&f.sig.result);
+        let signature = format!("static {} fn{i}({params})", result.name);
         writeln!(code, "{signature};").unwrap();
-        let mut cx = Emitter::new(p, &mut features);
+        let mut cx = Emitter::new(p, &mut features, result.field);
         for (j, (name, ty)) in f.sig.params.iter().enumerate() {
-            cx.managed |= managed(ty);
-            let v = cx.alloc();
+            let v = cx.alloc(managed(ty));
             cx.names.push((name, v));
-            writeln!(cx.out, "SLOT({v}) = p{j};").unwrap();
+            writeln!(cx.out, "SLOT({v}) = {}(p{j});", abi(ty).wrap).unwrap();
         }
         cx.block(&f.body)?;
         cx.finish(&signature, &mut body);
@@ -50,19 +52,19 @@ pub(crate) fn emit(p: &Program, target: Target) -> Result<String> {
     let mut main = String::from("int main(int argc, char **argv) {\n  startup(argc, argv);\n");
     if target == Target::Tests {
         for (i, (name, block)) in p.tests.iter().enumerate() {
-            let mut cx = Emitter::new(p, &mut features);
+            let mut cx = Emitter::new(p, &mut features, "");
             cx.block(block)?;
             cx.finish(&format!("static V test{i}(void)"), &mut body);
             writeln!(
                 main,
-                "k_print({}); test{i}(); poll_heap();",
+                "k_print_text({}); test{i}(); poll_heap();",
                 features.literal(&format!("test {name}"))
             )
             .unwrap();
         }
         writeln!(
             main,
-            "k_print({});",
+            "k_print_text({});",
             features.literal(&format!("{} passed", p.tests.len()))
         )
         .unwrap();
@@ -74,9 +76,24 @@ pub(crate) fn emit(p: &Program, target: Target) -> Result<String> {
             .expect("checked application");
         writeln!(main, "fn{id}();").unwrap();
     }
-    if features.casing {
+    if features.upper || features.lower {
         code.push_str(include_str!("host/case.h"));
-        case_table(&mut code);
+        if features.upper {
+            code.push_str(include_str!(concat!(env!("OUT_DIR"), "/upper.h")));
+            case_data(
+                &mut code,
+                "upper",
+                include_bytes!(concat!(env!("OUT_DIR"), "/upper.bin")),
+            );
+        }
+        if features.lower {
+            code.push_str(include_str!(concat!(env!("OUT_DIR"), "/lower.h")));
+            case_data(
+                &mut code,
+                "lower",
+                include_bytes!(concat!(env!("OUT_DIR"), "/lower.bin")),
+            );
+        }
     }
     if features.json {
         code.push_str(include_str!("host/json.h"));
@@ -103,30 +120,21 @@ pub(crate) fn emit(p: &Program, target: Target) -> Result<String> {
     Ok(code)
 }
 
-// Use the compiler's Unicode version, independent of the user's C locale.
-fn case_table(code: &mut String) {
-    for upper in [false, true] {
-        let name = if upper { "upper" } else { "lower" };
-        writeln!(code, "static const Case {name}[] = {{").unwrap();
-        for c in (128..=0x10ffff).filter_map(char::from_u32) {
-            let mut buf = [0u8; 12];
-            let mut n = 0;
-            let mut push = |v: char| n += v.encode_utf8(&mut buf[n..]).len();
-            if upper {
-                c.to_uppercase().for_each(&mut push);
-            } else {
-                c.to_lowercase().for_each(&mut push);
-            }
-            if buf[..n] != *c.encode_utf8(&mut [0; 4]).as_bytes() {
-                writeln!(code, "{{{},\"{}\"}},", c as u32, escaped(&buf[..n])).unwrap();
-            }
-        }
-        writeln!(code,"}};\nstatic V k_text_{name}(V x) {{ return convert(x,{name},sizeof({name})/sizeof(Case),{upper}); }}").unwrap();
+fn case_data(code: &mut String, name: &str, data: &[u8]) {
+    let upper = name == "upper";
+    writeln!(code, "static const char {name}_bytes[] =").unwrap();
+    for chunk in data.chunks(32) {
+        writeln!(code, "\"{}\"", escaped(chunk)).unwrap();
     }
+    writeln!(code, ";\nstatic V k_text_{name}(V x) {{ return convert(x,{name},sizeof({name})/sizeof(Case),{name}_bytes,{upper}); }}").unwrap();
 }
 
 fn escaped(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("\\{b:03o}")).collect()
+    let mut out = String::with_capacity(bytes.len() * 4);
+    for byte in bytes {
+        write!(out, "\\{byte:03o}").unwrap();
+    }
+    out
 }
 fn slots(fields: &[usize]) -> String {
     fields
@@ -150,7 +158,8 @@ fn pack(kind: &str, tag: &str, fields: &[usize]) -> String {
 
 #[derive(Default)]
 struct Features {
-    casing: bool,
+    upper: bool,
+    lower: bool,
     json: bool,
     files: bool,
     literals: BTreeMap<String, usize>,
@@ -168,24 +177,69 @@ fn managed(ty: &Ty) -> bool {
     !matches!(ty, Ty::Int | Ty::Float | Ty::Bool | Ty::Unit)
 }
 
+fn integer_literal(n: i64) -> String {
+    format!("(int64_t)UINT64_C({})", n as u64)
+}
+
+// A single assignment of the form x = x +/- constant has no observable
+// effects besides the checked update. Leave all other branches intact.
+fn adjustment(block: &Block) -> Option<(&str, i64)> {
+    let [Stmt::Set(dst, value)] = block.as_slice() else {
+        return None;
+    };
+    let Kind::Binary(left, op, right) = &value.kind else {
+        return None;
+    };
+    let (Kind::Var(src), Kind::Int(n)) = (&left.kind, &right.kind) else {
+        return None;
+    };
+    if src != dst {
+        return None;
+    }
+    match op.as_str() {
+        "+" => Some((dst, *n)),
+        "-" => Some((dst, n.checked_neg()?)),
+        _ => None,
+    }
+}
+
+// A function boundary uses the declared signature. Generic parameters
+// stay tagged even when a call supplies a scalar.
+struct Abi {
+    name: &'static str,
+    field: &'static str,
+    wrap: &'static str,
+}
+fn abi(ty: &Ty) -> Abi {
+    let (name, field, wrap) = match ty {
+        Ty::Int => ("int64_t", ".i", "integer"),
+        Ty::Bool => ("bool", ".i", "k_bool"),
+        Ty::Float => ("double", ".f", "floating"),
+        _ => ("V", "", ""),
+    };
+    Abi { name, field, wrap }
+}
+
 struct Emitter<'a, 'b> {
+    result_field: &'static str,
     features: &'b mut Features,
     managed: bool,
     program: &'a Program,
     out: String,
     names: Vec<(&'a str, usize)>,
-    next: usize,
+    roots: Vec<bool>,
     peak: usize,
 }
 impl<'a, 'b> Emitter<'a, 'b> {
-    fn new(program: &'a Program, features: &'b mut Features) -> Self {
+    fn new(program: &'a Program, features: &'b mut Features, result_field: &'static str) -> Self {
         Self {
             program,
+            result_field,
             features,
             managed: false,
             out: String::new(),
             names: vec![],
-            next: 0,
+            roots: Vec::new(),
             peak: 1,
         }
     }
@@ -210,28 +264,37 @@ impl<'a, 'b> Emitter<'a, 'b> {
         }
         writeln!(
             dst,
-            "{}\nreturn leave(active, unit());\n#undef SLOT\n}}",
-            self.out
+            "{}\nreturn leave(active, unit()){};\n#undef SLOT\n}}",
+            self.out, self.result_field
         )
         .unwrap();
     }
-    fn alloc(&mut self) -> usize {
-        let id = self.next;
-        self.next += 1;
-        self.peak = self.peak.max(self.next);
+    fn alloc(&mut self, root: bool) -> usize {
+        self.managed |= root;
+        let id = self.roots.len();
+        self.roots.push(root);
+        self.peak = self.peak.max(self.roots.len());
         id
     }
     fn release(&mut self, mark: usize) {
-        // Until the first managed value there are no pointers to clear.
-        if self.managed && self.next > mark {
+        // The marker only follows tagged references. Scalar slots cannot
+        // retain objects, and dead references need only lose their tag.
+        let expired = &self.roots[mark..];
+        if expired.len() > 4 && expired.contains(&true) {
             writeln!(
                 self.out,
                 "memset(s+{mark}, 0, {}*sizeof(V));",
-                self.next - mark
+                expired.len()
             )
             .unwrap();
+        } else {
+            for (i, root) in expired.iter().enumerate() {
+                if *root {
+                    writeln!(self.out, "SLOT({}).kind=KG_UNIT;", mark + i).unwrap();
+                }
+            }
         }
-        self.next = mark;
+        self.roots.truncate(mark);
     }
     fn var(&self, name: &str) -> usize {
         self.names.iter().rev().find(|(n, _)| *n == name).unwrap().1
@@ -252,16 +315,15 @@ impl<'a, 'b> Emitter<'a, 'b> {
     }
     fn block(&mut self, b: &'a Block) -> Result<()> {
         let scope = self.names.len();
-        let start = self.next;
+        let start = self.roots.len();
         for stmt in b {
-            let mut mark = self.next;
+            let mut mark = self.roots.len();
             match stmt {
                 Stmt::Let(n, _, e) => {
-                    let d = self.alloc();
-                    mark += 1;
+                    // The expression already owns one fresh slot.
                     let v = self.expr(e)?;
-                    self.names.push((n, d));
-                    writeln!(self.out, "SLOT({d})=SLOT({v});").unwrap();
+                    self.names.push((n, v));
+                    mark += 1;
                 }
                 Stmt::Set(n, e) => {
                     let d = self.var(n);
@@ -270,18 +332,39 @@ impl<'a, 'b> Emitter<'a, 'b> {
                 }
                 Stmt::Return(e) => {
                     let v = self.expr(e)?;
-                    writeln!(self.out, "return leave(active,SLOT({v}));").unwrap();
+                    writeln!(
+                        self.out,
+                        "return leave(active,SLOT({v})){};",
+                        self.result_field
+                    )
+                    .unwrap();
                 }
                 Stmt::Eval(e) => {
                     self.expr(e)?;
                 }
                 Stmt::If(c, y, n) => {
                     let v = self.expr(c)?;
-                    writeln!(self.out, "if (SLOT({v}).i) {{").unwrap();
-                    self.block(y)?;
-                    self.out.push_str("} else {\n");
-                    self.block(n)?;
-                    self.out.push_str("}\n");
+                    let offsets = adjustment(y)
+                        .zip(adjustment(n))
+                        .filter(|((a, _), (b, _))| a == b);
+                    if let Some(((name, yes), (_, no))) = offsets {
+                        // Select the operand first. Only the chosen addition
+                        // can overflow, and the condition still runs once.
+                        let d = self.var(name);
+                        writeln!(
+                            self.out,
+                            "SLOT({d})=add(SLOT({d}).i,SLOT({v}).i ? {} : {});",
+                            integer_literal(yes),
+                            integer_literal(no)
+                        )
+                        .unwrap();
+                    } else {
+                        writeln!(self.out, "if (SLOT({v}).i) {{").unwrap();
+                        self.block(y)?;
+                        self.out.push_str("} else {\n");
+                        self.block(n)?;
+                        self.out.push_str("}\n");
+                    }
                 }
                 Stmt::While(c, b) => {
                     self.out.push_str("for (;;) {\n");
@@ -293,7 +376,7 @@ impl<'a, 'b> Emitter<'a, 'b> {
                 }
                 Stmt::For(n, first, last, b) => {
                     let a = self.expr(first)?;
-                    let d = self.alloc();
+                    let d = self.alloc(last.is_none());
                     if let Some(end) = last {
                         let z = self.expr(end)?;
                         writeln!(self.out,"for (int64_t i{d}=SLOT({a}).i; i{d}<SLOT({z}).i; i{d}++) {{\nSLOT({d})=integer(i{d});").unwrap();
@@ -317,15 +400,15 @@ impl<'a, 'b> Emitter<'a, 'b> {
         args.iter().map(|e| self.expr(e)).collect()
     }
     fn expr(&mut self, e: &'a Expr) -> Result<usize> {
-        self.managed |= managed(&e.ty) || matches!(e.kind, Kind::Op(Op::Print, _));
         if let Kind::Op(Op::Standard(s), _) = &e.kind {
-            self.features.casing |= matches!(*s, "text_upper" | "text_lower");
+            self.features.upper |= *s == "text_upper";
+            self.features.lower |= *s == "text_lower";
             self.features.json |= s.starts_with("json_");
             self.features.files |= s.starts_with("fs_");
         }
-        let d = self.alloc();
+        let d = self.alloc(managed(&e.ty));
         let value = match &e.kind {
-            Kind::Int(i) => format!("integer((int64_t)UINT64_C({}))", *i as u64),
+            Kind::Int(i) => format!("integer({})", integer_literal(*i)),
             Kind::Float(x) => format!("floating({x:?})"),
             Kind::Bool(b) => format!("k_bool({b})"),
             Kind::Text(t) => self.features.literal(t),
@@ -348,6 +431,9 @@ impl<'a, 'b> Emitter<'a, 'b> {
             // Evaluate every argument, including the eager fallback, in order.
             Kind::Op(Op::UnwrapOr, args) => {
                 let (f, inputs) = match &args[0].kind {
+                    Kind::Op(Op::Get, xs) if xs[0].ty.item().is_some() => {
+                        ("k_index_or", xs.as_slice())
+                    }
                     Kind::Op(Op::Get, xs) => ("k_get_or", xs.as_slice()),
                     Kind::Op(Op::ParseInt, xs) => ("k_parse_int_or", xs.as_slice()),
                     _ => ("k_unwrap", &args[..1]),
@@ -356,53 +442,79 @@ impl<'a, 'b> Emitter<'a, 'b> {
                 values.push(self.expr(&args[1])?);
                 format!("{f}({})", slots(&values))
             }
-            Kind::Call(_, _, args) | Kind::Op(_, args) => {
-                let f = match &e.kind {
-                    Kind::Call(name, ..) => format!(
-                        "fn{}",
-                        self.program
-                            .functions
-                            .iter()
-                            .position(|f| &f.sig.name == name)
-                            .unwrap()
-                    ),
-                    Kind::Op(op, _) => format!(
-                        "k_{}",
-                        match op {
-                            Op::Print => "print",
-                            Op::Input => "input",
-                            Op::Len => "len",
-                            Op::Str => "str",
-                            Op::Assert => "assert",
-                            Op::AssertEq => "assert_eq",
-                            Op::Get => "get",
-                            Op::Set => "set",
-                            Op::Push => "push",
-                            Op::Put => "put",
-                            Op::Remove => "remove",
-                            Op::Contains => "contains",
-                            Op::Keys => "keys",
-                            Op::Values => "values",
-                            Op::IsSome => "is_some",
-                            Op::IsOk => "is_ok",
-                            Op::ParseInt => "parse_int",
-                            Op::Trim => "trim",
-                            Op::Split => "split",
-                            Op::Standard(s)
-                                if ["text_", "json_", "math_", "fs_"]
-                                    .iter()
-                                    .any(|p| s.starts_with(p)) =>
-                                s,
-                            _ =>
-                                return Err(e.at.error(
-                                    "E101",
-                                    "this runtime operation requires --target rust"
-                                )),
+            Kind::Call(name, _, args) => {
+                let (id, f) = self
+                    .program
+                    .functions
+                    .iter()
+                    .enumerate()
+                    .find(|(_, f)| &f.sig.name == name)
+                    .unwrap();
+                let values = self
+                    .args(args)?
+                    .into_iter()
+                    .zip(&f.sig.params)
+                    .map(|(slot, (_, ty))| format!("SLOT({slot}){}", abi(ty).field))
+                    .collect::<Vec<_>>()
+                    .join(",");
+                format!("{}(fn{id}({values}))", abi(&f.sig.result).wrap)
+            }
+            Kind::Op(op, args) => {
+                let f = match op {
+                    Op::Print => match args[0].ty {
+                        Ty::Int => "print_int",
+                        Ty::Bool => "print_bool",
+                        Ty::Text => "print_text",
+                        Ty::Float => {
+                            // Formatting a float may allocate a temporary.
+                            self.managed = true;
+                            "print_float"
                         }
-                    ),
-                    _ => unreachable!(),
+                        _ => unreachable!("checked print operand"),
+                    },
+                    Op::Input => "input",
+                    Op::Len => "len",
+                    Op::Str => "str",
+                    Op::Assert => "assert",
+                    Op::AssertEq => "assert_eq",
+                    Op::Get => "get",
+                    Op::Set => "set",
+                    Op::Push => "push",
+                    Op::Put => "put",
+                    Op::Remove => "remove",
+                    Op::Contains => "contains",
+                    Op::Keys => "keys",
+                    Op::Values => "values",
+                    Op::IsSome => "is_some",
+                    Op::IsOk => "is_ok",
+                    Op::ParseInt => "parse_int",
+                    Op::Trim => "trim",
+                    Op::Split if matches!(&args[1].kind, Kind::Text(sep) if !sep.is_empty()) => {
+                        "split_nonempty"
+                    }
+                    Op::Split => "split",
+                    Op::Standard("text_replace")
+                        if matches!(
+                            (&args[1].kind, &args[2].kind),
+                            (Kind::Text(from), Kind::Text(to)) if !from.is_empty() && from.len() == to.len()
+                        ) =>
+                    {
+                        "replace_fixed"
+                    }
+                    Op::Standard(s)
+                        if ["text_", "json_", "math_", "fs_"]
+                            .iter()
+                            .any(|p| s.starts_with(p)) =>
+                    {
+                        s
+                    }
+                    _ => {
+                        return Err(e
+                            .at
+                            .error("E101", "this runtime operation requires --target rust"))
+                    }
                 };
-                format!("{f}({})", slots(&self.args(args)?))
+                format!("k_{f}({})", slots(&self.args(args)?))
             }
             Kind::Record(fields) => {
                 let mut values = vec![0; fields.len()];
@@ -467,6 +579,8 @@ impl<'a, 'b> Emitter<'a, 'b> {
                             format!("k_bool({x}.i {op} {y}.i)")
                         }
                         _ if l.ty == Ty::Float => format!("k_bool({x}.f {op} {y}.f)"),
+                        (_, "==") if l.ty == Ty::Text => format!("k_bool(same_text({x},{y}))"),
+                        (_, "!=") if l.ty == Ty::Text => format!("k_bool(!same_text({x},{y}))"),
                         (_, "==") => format!("k_bool(equal({x},{y}))"),
                         (_, "!=") => format!("k_bool(!equal({x},{y}))"),
                         _ => format!("k_bool(compare({x},{y}) {op} 0)"),
@@ -495,11 +609,11 @@ impl<'a, 'b> Emitter<'a, 'b> {
                     };
                     let prefix = if i == 0 { "" } else { "else " };
                     writeln!(self.out, "{prefix}if ({cond}) {{").unwrap();
-                    let (scope, mark) = (self.names.len(), self.next);
+                    let (scope, mark) = (self.names.len(), self.roots.len());
                     if let Pattern::Variant(_, names) = &arm.pattern {
                         for (j, name) in names.iter().enumerate() {
                             if name != "_" {
-                                let slot = self.alloc();
+                                let slot = self.alloc(true);
                                 writeln!(self.out, "SLOT({slot})=child(SLOT({v}),{j});").unwrap();
                                 self.names.push((name, slot));
                             }

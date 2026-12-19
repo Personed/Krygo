@@ -185,11 +185,19 @@ fn compile_c(
             "cc".into()
         }
     });
-    let flags = [
+    let mut flags = vec![
         "-std=c11",
         if optimized { "-O2" } else { "-O1" },
         "-ffp-contract=off",
     ];
+    if optimized {
+        // Drop local symbols at link time without changing code optimization.
+        if cfg!(target_os = "macos") {
+            flags.push("-Wl,-x");
+        } else if cfg!(any(target_os = "linux", windows)) {
+            flags.push("-s");
+        }
+    }
     let missing = |e| {
         format!("cannot start {cc:?} ({e}). Install GCC or Clang and set CC to the driver path")
     };

@@ -150,11 +150,28 @@ static V k_str(V v) {
     snprintf(buf,sizeof buf,"%" PRId64,v.i);
     return string(buf);
 }
-static V k_print(V value) {
-    V v=k_str(value);
+static V k_print_int(V v) {
+    if (printf("%" PRId64 "\n",v.i)<0 || fflush(stdout)) die("console write failed");
+    return unit();
+}
+static V k_print_bool(V v) {
+    if (puts(v.i ? "true" : "false")==EOF || fflush(stdout)) die("console write failed");
+    return unit();
+}
+static V k_print_text(V v) {
     if (fwrite(bytes(v),1,count(v),stdout)!=count(v) ||
         putchar('\n')==EOF || fflush(stdout)) die("console write failed");
     return unit();
+}
+static V k_print_float(V value) { return k_print_text(decimal(value.f,false)); }
+static int input_byte(void) {
+#if defined(__APPLE__) || defined(__linux__)
+    /* The C11 runtime is single-threaded and owns stdin. Keep stdio's
+     * buffering and EOF handling without acquiring a lock per byte. */
+    return getc_unlocked(stdin);
+#else
+    return getchar();
+#endif
 }
 static V k_input(void) {
     /* Keep short lines on the stack. For long lines, spill whole chunks
@@ -163,7 +180,7 @@ static V k_input(void) {
     size_t n=0;
     Buffer spill={0};
     int c;
-    while ((c=getchar())!=EOF && c!='\n') {
+    while ((c=input_byte())!=EOF && c!='\n') {
         if (n==sizeof line) {
             append(&spill,line,n);
             n=0;
@@ -243,20 +260,21 @@ static void insert_item(Vector *xs, V v) {
     }
     xs->p[xs->n++]=v;
 }
+static V split_scalars(V s) {
+    size_t n=count(s);
+    size_t chars=(size_t)k_len(s).i;
+    V xs=aggregate(KG_SEQ,plus(chars,2));
+    xs.obj->data[0]=xs.obj->data[chars+1]=string("");
+    size_t at=0;
+    for (size_t i=1; i<=chars; i++) {
+        size_t start=at;
+        decode(bytes(s),n,&at);
+        xs.obj->data[i]=text(bytes(s)+start,at-start);
+    }
+    return xs;
+}
 static V split(V s,V sep,bool lines) {
     size_t n=count(s), m=count(sep);
-    if (!m) {
-        size_t chars=(size_t)k_len(s).i;
-        V xs=aggregate(KG_SEQ,plus(chars,2));
-        xs.obj->data[0]=xs.obj->data[chars+1]=string("");
-        size_t at=0;
-        for (size_t i=1; i<=chars; i++) {
-            size_t start=at;
-            decode(bytes(s),n,&at);
-            xs.obj->data[i]=text(bytes(s)+start,at-start);
-        }
-        return xs;
-    }
     /* Count non-overlapping delimiters before allocating the result. */
     size_t fields=0, start=0;
     for (size_t at; (at=find_text(s,sep,start))<n; start=at+m) fields++;
@@ -273,10 +291,25 @@ static V split(V s,V sep,bool lines) {
     }
     return xs;
 }
-static V k_split(V s,V sep) { return split(s,sep,false); }
+static V k_split_nonempty(V s,V sep) { return split(s,sep,false); }
+static V k_split(V s,V sep) {
+    return count(sep) ? k_split_nonempty(s,sep) : split_scalars(s);
+}
 static V k_text_lines(V s) {
     static Object lf={.tag="\n", .len=1, .marked=true};
     return split(s,(V){.kind=KG_STRING, .obj=&lf},true);
+}
+/* Equal nonzero byte widths preserve every match offset. Search the
+ * original string and patch one fresh copy, even for overlapping needles. */
+static V k_replace_fixed(V s, V from, V to) {
+    size_t at=find_text(s,from,0);
+    if (at==count(s)) return s;
+    V v=text(bytes(s),count(s));
+    do {
+        memcpy(storage(v)+at,bytes(to),count(from));
+        at=find_text(s,from,at+count(from));
+    } while (at<count(s));
+    return v;
 }
 static V k_text_replace(V s, V from, V to) {
     if (!count(from)) {
@@ -298,6 +331,7 @@ static V k_text_replace(V s, V from, V to) {
         }
         return result;
     }
+    if (count(from)==count(to)) return k_replace_fixed(s,from,to);
     size_t at=find_text(s,from,0);
     if (at==count(s)) return s;
     Buffer out={0};
