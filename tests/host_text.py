@@ -29,6 +29,12 @@ fn main() uses Console {
         print(parse_int(row).unwrap_or(-1))
         print("«{row}» {i}")
     }
+    let pages = parse_int(input()).unwrap_or(0)
+    for i in 0..pages {
+        let page = input()
+        print(text::upper(page))
+        print(text::lower(page))
+    }
 }
 '''
 
@@ -45,13 +51,20 @@ def inputs():
         sep = rng.choice(["", "ab", "a", "ß", "🚗", "\0", "漢", "ΑΑ", "✨", row[:rng.randrange(7)]])
         replacement = rng.choice(["", "OK", "☕é", "\0", "🫧"])
         lines.extend([row, sep, replacement])
-    return ("\n".join(lines) + "\n").encode("utf-8")
+    # Exercise every valid non-ASCII scalar, including the gaps in strided
+    # ranges. Spaces isolate each character from contextual case rules.
+    pages = []
+    for first in range(0, 0x110000, 4096):
+        pages.append(" ".join(chr(c) for c in range(max(128, first), first + 4096)
+                              if not 0xD800 <= c <= 0xDFFF))
+    lines.extend([str(len(pages)), *pages])
+    return ("\n".join(lines) + "\n").encode("utf-8"), len(pages)
 
 
 def exercise(root):
     source = root / "text.kg"
     source.write_text(PROGRAM, encoding="utf-8")
-    data = inputs()
+    data, pages = inputs()
 
     def run(target):
         binary = root / (target + EXT)
@@ -61,13 +74,17 @@ def exercise(root):
 
     expected = run("rust")
     actual = run("host")
-    assert expected.count(b"\n") == CASES * 10
+    assert expected.count(b"\n") == CASES * 10 + pages * 2
     if actual != expected:
         for i, (a, b) in enumerate(zip(actual.split(b"\n"), expected.split(b"\n"))):
             if a != b:
+                if i >= CASES * 10:
+                    page, direction = divmod(i - CASES * 10, 2)
+                    raise AssertionError(f"Unicode page {page}, conversion {direction} differs")
                 raise AssertionError(f"case {i // 10}, output {i % 10}: {a!r} != {b!r}")
         raise AssertionError("different output lengths")
     print(f"Host matched Rust for {CASES} UTF-8 cases and {CASES * 10} outputs")
+    print("Uppercase and lowercase matched Rust on every isolated non-ASCII scalar")
 
 
 if __name__ == "__main__":

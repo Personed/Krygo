@@ -197,14 +197,16 @@ static int compare(V a, V b) {
     int c=memcmp(bytes(a), bytes(b), n<m?n:m);
     return c ? c : (n>m)-(n<m);
 }
+static bool same_text(V a,V b) {
+    return a.obj==b.obj || (count(a)==count(b) && !memcmp(bytes(a),bytes(b),count(a)));
+}
 static bool equal(V a, V b) {
     if (a.kind!=b.kind) return false;
     switch (a.kind) {
         case KG_UNIT: return true;
         case KG_FLOATVAL: return a.f==b.f;
         case KG_INTVAL: case KG_BOOLEAN: return a.i==b.i;
-        case KG_STRING:
-            return a.obj==b.obj || (count(a)==count(b) && !memcmp(bytes(a),bytes(b),count(a)));
+        case KG_STRING: return same_text(a,b);
         default:
             if (a.obj->len!=b.obj->len || !tagged(a,b.obj->tag)) return false;
             for (size_t i=0; i<a.obj->len; i++)
@@ -238,6 +240,9 @@ static const V *lookup(V v, V key) {
 static V k_get(V v, V key) {
     const V *p=lookup(v,key);
     return p ? some(*p) : none();
+}
+static V k_index_or(V v, V key, V fallback) {
+    return key.i>=0 && (uint64_t)key.i<v.obj->len ? child(v,(size_t)key.i) : fallback;
 }
 static V k_get_or(V v, V key, V fallback) {
     const V *p=lookup(v,key);

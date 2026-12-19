@@ -13,6 +13,29 @@ CLI = ROOT / "target" / "release" / ("krygo" + EXT)
 EXAMPLES = ROOT / "examples"
 CUP = EXAMPLES / "vertice"
 
+SCALARS = r'''
+fn id<A>(x: A) -> A { return x }
+fn flip(b: Bool) -> Bool { return !b }
+fn choose(b: Bool, a: Float, other: Float) -> Float {
+    if b { return a }
+    return other
+}
+fn number(n: Int, parts: List<String>) -> Int {
+    let value = parts[n].unwrap_or("0")
+    return parse_int(value).unwrap_or(1)
+}
+fn main() uses Console {
+    print(id(-9223372036854775808))
+    print(flip(id(false)))
+    print(flip(true))
+    print(choose(false, 1.5, id(-0.25)))
+    print(choose(true, 2.5, 3.0))
+    print(number(1, ["bad", "42"]))
+    print(number(-1, ["bad"]))
+    print(id(input()) != "a")
+}
+'''
+
 HEAP = r'''
 import std::text
 
@@ -102,6 +125,9 @@ fn main() uses Console {
     assert_eq(text::replace("a🚗b🚗", "🚗", "元"), "a元b元")
     assert_eq(text::replace("", "", "X"), "X")
     assert_eq(text::replace("aaaaa", "aa", "b"), "bba")
+    assert_eq(text::replace("aaaaa", "aa", "ab"), "ababa")
+    assert_eq(text::replace("éßé", "é", "ab"), "abßab")
+    assert_eq(text::replace("da", "é", "ø"), "da")
     assert_eq(text::replace("ñ", "n", "no"), "ñ")
     assert_eq(split("界x界界","界"), ["","x","",""])
     assert_eq(split("",""), ["",""])
@@ -179,6 +205,12 @@ def exercise(root):
     out, stats = run(app)
     assert out == "1275000\n" and "live=0 " in stats, (out, stats)
 
+    (root / "scalars.kg").write_text(SCALARS, encoding="utf-8")
+    scalars, _ = build("scalars.kg", "scalars", "host")
+    out, stats = run(scalars, stdin=b"a\x00b\n")
+    assert out == "-9223372036854775808\ntrue\nfalse\n-0.25\n2.5\n42\n0\ntrue\n", out
+    assert "live=0 " in stats, stats
+
     # The first field spans two input chunks inside a four-byte scalar.
     # Preserve embedded NULs, a CRLF boundary, and a final line without LF.
     (root / "text.kg").write_text(TEXT, encoding="utf-8")
@@ -215,7 +247,9 @@ def exercise(root):
 
     (root / "heap.kg").write_text("fn main() uses Console { print(42) }")
     changed, stats = build("heap.kg", "changed", "host", cache)
-    assert "0 reused, 1 compiled" in stats and run(changed)[0] == "42\n"
+    assert "0 reused, 1 compiled" in stats
+    out, heap = run(changed)
+    assert out == "42\n" and "live=0 peak=0 collections=1" in heap, (out, heap)
     run(CLI, "build", "heap.kg", "--target", "host", "-o", app, fail=True)
     assert app.read_bytes() == again.read_bytes()
     for expr in ["9223372036854775807+1", "-9223372036854775808 % -1", "3/0"]:
