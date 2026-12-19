@@ -1,10 +1,13 @@
 [package]
 name = "krygo"
-version = "0.7.1"
+version = "0.8.0"
 edition = "2021"
 rust-version = "1.80"
 description = "A small native language with checked effects and replayable programs"
 publish = false
+
+[dependencies]
+sha2 = "0.10.9"
 
 [profile.release]
 lto = "thin"

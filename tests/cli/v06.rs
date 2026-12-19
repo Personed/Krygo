@@ -2,7 +2,7 @@ use super::*;
 
 #[test]
 fn incremental_reuses_functions_relinks_and_recovers_from_damage() {
-    for target in ["elf", "object", "wasm"] {
+    for target in ["elf", "pe", "macho", "object", "wasm"] {
         let p = Project::new("import scores fn main() uses Console {print(scores::total(8))}");
         p.write("scores.kg", "pub fn total(n:Int)->Int{return n+1}");
         let build = |dest: &str, hits: usize, misses: usize| {
@@ -72,6 +72,8 @@ fn direct_compilation_needs_no_toolchain_and_protects_existing_paths() {
     for (target, name) in [
         ("wasm", "main.wasm"),
         ("elf", "main.elf"),
+        ("pe", "main.exe"),
+        ("macho", "main.macho"),
         ("object", "main.o"),
     ] {
         success(
@@ -121,7 +123,13 @@ fn rust_incremental_checks_source_changes() {
     assert_eq!(p.ok(&["run", "--incremental", "cache"]), "57\n");
 }
 
-#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[cfg(any(
+    all(
+        any(target_os = "linux", target_os = "windows"),
+        target_arch = "x86_64"
+    ),
+    all(target_os = "macos", target_arch = "aarch64")
+))]
 #[test]
 fn native_traps_checked_integer_errors_without_a_signal() {
     for expr in [

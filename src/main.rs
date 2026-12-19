@@ -35,15 +35,15 @@ Krygo — a native programming language with checked effects
   krygo build --target object FILE [--header FILE] [-o FILE]
   krygo --version                   Show the compiler version
 
-Build, run and test accept --target rust (default), native, host, elf or wasm
+Build, run and test accept --target rust (default), native, host, elf, pe, macho or wasm
 and --incremental DIR. Use --link FILE.o with native on Linux x86-64.
 PATH is a file or project directory, defaulting to the current directory.
 Run options are --record LOG, --allow-read DIR, --allow-write DIR and
 --allow-net ORIGIN or --allow-listen IP:PORT (both repeatable).
 Pass --tls-cert CHAIN.pem --tls-key KEY.pem to run a TLS server.
 File and network access are disabled by default.
-Native uses direct ELF on Linux x86-64 when possible, otherwise host.
-Host needs GCC or Clang. Direct elf, object and wasm support scalar code.
+Native tries ELF (Linux x64), PE (Windows x64) or Mach-O (macOS ARM64), then host.
+Host needs GCC or Clang. Direct elf, pe, macho, object and wasm support scalar code.
 Traces contain full payloads.";
 
 const STARTER: &str = r#"fn greet(name: String) -> String {
@@ -415,8 +415,8 @@ fn run(args: Vec<OsString>) -> Result<u8> {
                 .map(krygo::NativeOutput::Machine)
                 .map(direct::Output::Native)
         }
-        direct::Plan::Native(elf) => {
-            krygo::compile_native(root, &src, target, elf, &packages, load, &mut cache)
+        direct::Plan::Native(direct) => {
+            krygo::compile_native(root, &src, target, direct, &packages, load, &mut cache)
                 .map(direct::Output::Native)
         }
         direct::Plan::Rust => {

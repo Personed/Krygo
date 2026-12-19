@@ -53,7 +53,7 @@ pub(super) fn lower(program: &ir::Program, target: Target, backend: Backend) -> 
         if backend != Backend::Wasm && sig.params.len() > 6 {
             return Err(f.at.error(
                 "E101",
-                "the x86-64 backend currently accepts at most six parameters",
+                "this machine-code backend currently accepts at most six parameters",
             ));
         }
         if backend == Backend::Object
@@ -126,7 +126,7 @@ pub(super) fn lower(program: &ir::Program, target: Target, backend: Backend) -> 
             "expected fn main or at least one public function to export",
         ));
     }
-    if backend == Backend::Native && unit.entry.is_none() {
+    if matches!(backend, Backend::Native | Backend::Pe | Backend::MachO) && unit.entry.is_none() {
         return Err(start.error("E024", "missing entry point fn main()"));
     }
     if backend == Backend::Wasm

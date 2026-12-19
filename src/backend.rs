@@ -1,18 +1,35 @@
 //! Structured scalar instructions shared by the direct encoders. A slot
 //! holds a signed 64-bit value. Checked booleans are represented by 0 and 1.
 use crate::{ir, Pos, Result, Target};
+mod arm64;
 mod elf;
 pub(crate) mod host;
 mod lower;
+mod macho;
 mod opt;
 mod wasm;
 mod x86;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Backend {
+    /// Linux x86-64 ELF (retained for compatibility).
     Native,
+    Pe,
+    MachO,
     Object,
     Wasm,
+}
+
+impl Backend {
+    /// Direct executable format for the current compiler host, if supported.
+    pub fn local() -> Option<Self> {
+        match (std::env::consts::OS, std::env::consts::ARCH) {
+            ("linux", "x86_64") => Some(Self::Native),
+            ("windows", "x86_64") => Some(Self::Pe),
+            ("macos", "aarch64") => Some(Self::MachO),
+            _ => None,
+        }
+    }
 }
 
 pub struct Binary {
@@ -90,7 +107,74 @@ pub(crate) fn compile(
     };
     let bytes = match backend {
         Backend::Wasm => wasm::module(&unit, cache),
-        Backend::Object | Backend::Native => x86::encode(&unit, backend, cache)?,
+        Backend::MachO => arm64::encode(&unit, cache)?,
+        Backend::Pe | Backend::Object | Backend::Native => x86::encode(&unit, backend, cache)?,
     };
     Ok(Binary { bytes, header })
+}
+
+const WRITE: u32 = u32::MAX;
+const NUMBER: u32 = WRITE - 1;
+const DATA: u32 = WRITE - 2;
+const ARITH: u32 = WRITE - 3;
+const ASSERT: u32 = WRITE - 4;
+
+// Cache unresolved machine code, never absolute addresses. Every build
+// relinks the fragments, including when another function has moved.
+#[derive(Default)]
+struct Fragment {
+    bytes: Vec<u8>,
+    refs: Vec<(usize, u32)>,
+}
+impl Fragment {
+    fn pack(&self) -> Vec<u8> {
+        let mut out = (self.refs.len() as u32).to_le_bytes().to_vec();
+        for &(offset, id) in &self.refs {
+            out.extend((offset as u32).to_le_bytes());
+            out.extend(id.to_le_bytes());
+        }
+        out.extend(&self.bytes);
+        out
+    }
+    fn unpack(data: &[u8], count: usize) -> Option<Self> {
+        let mut words = data
+            .chunks_exact(4)
+            .map(|n| u32::from_le_bytes(n.try_into().unwrap()));
+        let len = words.next()? as usize;
+        let body = data.get(4usize.checked_add(len.checked_mul(8)?)?..)?;
+        let mut refs = vec![];
+        for _ in 0..len {
+            let offset = words.next()? as usize;
+            let id = words.next()?;
+            if offset.checked_add(4)? > body.len() || (id as usize >= count && id < ASSERT) {
+                return None;
+            }
+            refs.push((offset, id));
+        }
+        Some(Self {
+            bytes: body.to_vec(),
+            refs,
+        })
+    }
+}
+fn fragment(
+    arch: &str,
+    f: &Func,
+    count: usize,
+    cache: &mut dyn CodeCache,
+    generate: impl FnOnce() -> Fragment,
+) -> Fragment {
+    if !cache.enabled() {
+        return generate();
+    }
+    let key = format!("{arch}:{f:?}");
+    if let Some(part) = cache
+        .read(key.as_bytes())
+        .and_then(|bytes| Fragment::unpack(&bytes, count))
+    {
+        return part;
+    }
+    let part = generate();
+    cache.write(key.as_bytes(), &part.pack());
+    part
 }

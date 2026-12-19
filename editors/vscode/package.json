@@ -2,7 +2,7 @@
   "name": "krygo",
   "displayName": "Krygo",
   "description": "Navigate, format, check, test and run native Krygo programs.",
-  "version": "0.7.1",
+  "version": "0.8.0",
   "publisher": "personed",
   "license": "UNLICENSED",
   "engines": {
@@ -108,14 +108,14 @@
           "type": "string",
           "scope": "machine",
           "default": "krygo",
-          "description": "Path to the Krygo 0.7 or newer executable."
+          "description": "Path to the Krygo 0.8 or newer executable."
         },
         "krygo.target": {
           "type": "string",
-          "enum": ["rust", "native", "host", "elf", "wasm"],
+          "enum": ["rust", "native", "host", "elf", "pe", "macho", "wasm"],
           "default": "rust",
           "scope": "resource",
-          "description": "Backend for Run, Test and Build. Native selects the local executable format. Host uses GCC or Clang. ELF runs on Linux x86-64. Wasm execution requires Node.js."
+          "description": "Backend for Run, Test and Build. Native selects the local executable format. Host uses GCC or Clang. ELF runs on Linux x86-64, PE on Windows x86-64 and Mach-O on macOS ARM64. Wasm execution requires Node.js."
         },
         "krygo.diagnostics": {
           "type": "boolean",

@@ -47,16 +47,24 @@ impl Options {
         }
         let linux = cfg!(all(target_os = "linux", target_arch = "x86_64"));
         match target {
-            "native" if self.link.is_empty() => Ok(Plan::Native(linux && args.is_empty())),
+            "native" if self.link.is_empty() => Ok(Plan::Native(args.is_empty())),
             "native" if linux => Ok(Plan::Direct(Backend::Object)),
             "native" => Err("--link requires Linux x86-64".into()),
             "host" => Ok(Plan::Native(false)),
             "elf" if cmd == "build" || linux => Ok(Plan::Direct(Backend::Native)),
             "elf" => Err("running an ELF requires Linux x86-64".into()),
+            "pe" if cmd == "build" || Backend::local() == Some(Backend::Pe) => {
+                Ok(Plan::Direct(Backend::Pe))
+            }
+            "pe" => Err("running a PE requires Windows x86-64".into()),
+            "macho" if cmd == "build" || Backend::local() == Some(Backend::MachO) => {
+                Ok(Plan::Direct(Backend::MachO))
+            }
+            "macho" => Err("running a Mach-O requires macOS ARM64".into()),
             "object" if cmd == "build" => Ok(Plan::Direct(Backend::Object)),
             "object" => Err("object output requires krygo build".into()),
             "wasm" => Ok(Plan::Direct(Backend::Wasm)),
-            _ => Err("expected --target rust, native, host, elf, object or wasm".into()),
+            _ => Err("expected --target rust, native, host, elf, pe, macho, object or wasm".into()),
         }
     }
     pub fn finish(
@@ -124,6 +132,10 @@ impl Options {
                     ".wasm"
                 } else if object {
                     ".o"
+                } else if self.target.as_deref() == Some("pe") {
+                    ".exe"
+                } else if self.target.as_deref() == Some("macho") {
+                    ".macho"
                 } else if self.target.as_deref() == Some("elf") || cfg!(target_os = "linux") {
                     ".elf"
                 } else {

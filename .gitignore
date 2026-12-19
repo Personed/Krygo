@@ -8,6 +8,7 @@ __pycache__/
 *.pem
 *.exe
 *.elf
+*.macho
 *.wasm
 *.o
 *.a

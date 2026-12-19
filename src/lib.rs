@@ -137,20 +137,20 @@ pub fn compile_binary(
     backend::compile(&program, target, backend, cache)
 }
 
-/// The embedding application can install the ELF bytes or compile the C11
+/// The embedding application can install the executable bytes or compile the C11
 /// translation unit using a local GCC or Clang driver.
 pub enum NativeOutput {
     Machine(Binary),
     C(String),
 }
 
-/// Validate once and select a native generator. The optional Linux fast path
+/// Validate once and select a native generator. The optional direct encoder
 /// may decline an unsupported operation, but never suppresses a semantic error.
 pub fn compile_native(
     root: &str,
     source: &str,
     target: Target,
-    prefer_elf: bool,
+    prefer_direct: bool,
     packages: &[String],
     mut load: impl FnMut(&str) -> std::result::Result<String, String>,
     cache: &mut dyn CodeCache,
@@ -162,8 +162,8 @@ pub fn compile_native(
         Target::Application
     };
     let program = check::validate(&module, access, target)?;
-    if prefer_elf {
-        match backend::compile(&program, target, Backend::Native, cache) {
+    if let Some(backend) = Backend::local().filter(|_| prefer_direct) {
+        match backend::compile(&program, target, backend, cache) {
             Ok(bin) => return Ok(NativeOutput::Machine(bin)),
             Err(d) if d.code == "E101" => (),
             Err(d) => return Err(d),
