@@ -435,3 +435,6 @@ mod v06;
 
 #[path = "cli/v09.rs"]
 mod v09;
+
+#[path = "cli/edits.rs"]
+mod edits;

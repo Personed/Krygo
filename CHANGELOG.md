@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Recheck edited modules when only function or test bodies change. Keep checking all declarations, fall back to full discovery after interface edits and preserve JSON diagnostics for unsaved buffers.
+- Borrow tokens from the source and discard intermediate code after validation. Reuse the resolved project root while checking every import path.
+- Build a smaller release compiler with size optimization and link-time optimization. Internal panics abort the release CLI. Ordinary Krygo errors still return diagnostics.
+- Compare [incremental edits, compiler size and cache costs](benchmarks/results/incremental/README.md) against 0.9.0.
+
 ## 0.9.0 · December 19, 2026
 
 [PR #8](https://github.com/Personed/Krygo/pull/8) brings package discovery and workspace tools to Krygo. Run `krygo search championship` to find the scoring library. In a project, use `krygo add scoring` to install it and `krygo tree` to inspect the pinned revision.

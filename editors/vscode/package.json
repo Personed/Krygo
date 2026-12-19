@@ -127,7 +127,7 @@
         "krygo.incrementalChecks": {
           "type": "boolean",
           "default": false,
-          "description": "Reuse successful checks of unchanged module graphs in workspace storage."
+          "description": "Cache successful checks in workspace storage. Newer compilers also reuse unchanged modules after body edits."
         },
         "krygo.diagnostics": {
           "type": "boolean",

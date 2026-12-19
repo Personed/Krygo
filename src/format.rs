@@ -52,17 +52,17 @@ fn spelling(t: &Token, m: Layout) -> String {
     } else if m.angle && t.value == ">=" {
         "> =".into()
     } else {
-        t.value.clone()
+        t.value.to_string()
     }
 }
 fn space(prev: &Token, a: Layout, current: &Token, b: Layout) -> bool {
     let left = if prev.tag == Tag::Symbol {
-        prev.value.as_str()
+        prev.value.as_ref()
     } else {
         ""
     };
     let right = if current.tag == Tag::Symbol {
-        current.value.as_str()
+        current.value.as_ref()
     } else {
         ""
     };
@@ -81,7 +81,7 @@ fn space(prev: &Token, a: Layout, current: &Token, b: Layout) -> bool {
         && (left == ">" && a.angle
             || prev.tag == Tag::Word
                 && !matches!(
-                    prev.value.as_str(),
+                    prev.value.as_ref(),
                     "if" | "while" | "return" | "in" | "match"
                 ))
     {
@@ -107,7 +107,7 @@ pub fn format_source(source: &str) -> Result<String> {
     for (i, t) in tokens.iter().enumerate() {
         let m = marks[i];
         let symbol = if t.tag == Tag::Symbol {
-            t.value.as_str()
+            t.value.as_ref()
         } else {
             ""
         };
@@ -152,7 +152,7 @@ pub fn format_source(source: &str) -> Result<String> {
         writer.put(&spelling(t, m), spaced);
         if matches!(symbol, "(" | "[" | "{") || m.angle && symbol == "<" {
             let next = &tokens[i + 1];
-            let empty = next.tag == Tag::Symbol && matches!(next.value.as_str(), ")" | "]" | "}");
+            let empty = next.tag == Tag::Symbol && matches!(next.value.as_ref(), ")" | "]" | "}");
             let expand = (m.block || m.record) && !empty
                 || next.at.line > t.at.line
                     && (!empty || comments.peek().is_some_and(|(n, _)| *n < next.at.line));

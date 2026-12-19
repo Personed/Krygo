@@ -85,9 +85,15 @@ test('index a package and check unsaved input against its dependency graph', asy
         const rows = await invoke(compiler, ['symbols', '--json', '--stdin', file], tmp, input);
         assert.deepEqual(rows[0], { file, line: 2, column: 4, kind: 'fn', name: 'race', public: false });
         assert.ok(rows.some(s => s.public && s.name === 'double' && s.file.endsWith('lib.kg')));
-        const check = () => invoke(compiler, ['check', '--json', '--stdin', file, '--incremental', 'cache'], tmp, input);
+        const check = (text = input) => invoke(compiler,
+            ['check', '--json', '--stdin', file, '--incremental', 'cache'], tmp, text);
         assert.equal((await check()).ok, true);
         assert.equal((await check()).ok, true);
+        assert.equal((await check(input.replace('double(3)', 'double(8)'))).ok, true);
+        const bad = await check(input.replace('double(3)', 'double(true)'));
+        assert.equal(bad.ok, false);
+        assert.equal(bad.file, file);
+        assert.equal(bad.line, 2);
         fs.writeFileSync(path.join(tmp, 'scoring', 'lib.kg'), 'fn double(n:Int)->Int{return n}');
         assert.equal((await check()).code, 'E082');
     } finally {

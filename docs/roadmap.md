@@ -2,6 +2,10 @@
 
 Krygo's goal is to keep effects visible as programs grow. For a proposed feature, consider how it reads, how failures are diagnosed and what a recording must contain to replay it. Future milestones are proposals without release dates.
 
+## In development
+
+- Reuse unchanged modules' bodies [after local edits](tooling.md#incremental-checks) and reduce the size of the release compiler.
+
 ## Implemented in 0.9.0
 
 - A [Git-hosted registry](projects.md#package-registry) supports discovery and installation. Shared dependencies reconcile compatible stable requirements and expose an offline graph.
@@ -64,7 +68,7 @@ The previous alpha introduced native executables, typed bindings, effect declara
 
 ## Tools and performance
 
-- Explore finer-grained checking after edits and reproducible compiler builds across independent hosts.
+- Explore checking individual changed functions and reproducible compiler builds across independent hosts.
 - Extend direct code generation to more managed values and expand replay coverage beyond the Rust runtime.
 - Add benchmark workloads for services as backend coverage grows.
 

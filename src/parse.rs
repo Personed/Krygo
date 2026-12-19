@@ -10,7 +10,7 @@ pub(crate) const RESERVED: &[&str] = &[
 ];
 
 pub fn module(tokens: Vec<Token>) -> Result<Module> {
-    parse(tokens, None)
+    parse(tokens, None, None)
 }
 
 // Formatting uses the same parse as compilation. Only the formatter allocates
@@ -28,10 +28,14 @@ pub(crate) struct Layout {
 
 pub(crate) fn layout(tokens: &[Token]) -> Result<Vec<Layout>> {
     let mut marks = vec![Layout::default(); tokens.len()];
-    parse(tokens.to_vec(), Some(&mut marks))?;
+    parse(tokens.to_vec(), Some(&mut marks), None)?;
     Ok(marks)
 }
-fn parse(tokens: Vec<Token>, layout: Option<&mut [Layout]>) -> Result<Module> {
+pub(crate) fn parse(
+    tokens: Vec<Token>,
+    layout: Option<&mut [Layout]>,
+    mut bodies: Option<&mut Vec<(usize, usize)>>,
+) -> Result<Module> {
     let mut p = Parser {
         layout,
         tokens,
@@ -83,7 +87,7 @@ fn parse(tokens: Vec<Token>, layout: Option<&mut [Layout]>) -> Result<Module> {
                 p.take(";");
                 vec![]
             } else {
-                p.block()?
+                p.declaration_body(&mut bodies)?
             };
             module.functions.push(Function {
                 foreign: foreign.then(|| name.text.clone()),
@@ -143,9 +147,9 @@ fn parse(tokens: Vec<Token>, layout: Option<&mut [Layout]>) -> Result<Module> {
             module.tests.push((
                 Name {
                     at: t.at,
-                    text: t.value,
+                    text: t.value.into_owned(),
                 },
-                p.block()?,
+                p.declaration_body(&mut bodies)?,
             ));
         } else {
             return Err(p.here().at.error(
@@ -159,26 +163,31 @@ fn parse(tokens: Vec<Token>, layout: Option<&mut [Layout]>) -> Result<Module> {
 
 struct Parser<'a> {
     layout: Option<&'a mut [Layout]>,
-    tokens: Vec<Token>,
+    tokens: Vec<Token<'a>>,
     i: usize,
     depth: usize,
 }
 
-impl Parser<'_> {
+impl<'a> Parser<'a> {
     fn mark(&mut self, f: impl FnOnce(&mut Layout)) {
         if let Some(items) = self.layout.as_mut() {
             f(&mut items[self.i])
         }
     }
-    fn here(&self) -> &Token {
+    fn here(&self) -> &Token<'a> {
         &self.tokens[self.i]
     }
-    fn bump(&mut self) -> Token {
-        let t = self.here().clone();
-        if t.tag != Tag::End {
+    fn bump(&mut self) -> Token<'a> {
+        let token = &mut self.tokens[self.i];
+        if token.tag != Tag::End {
             self.i += 1;
         }
-        t
+        Token {
+            at: token.at,
+            tag: token.tag,
+            offset: token.offset,
+            value: std::mem::take(&mut token.value),
+        }
     }
     fn is(&self, text: &str) -> bool {
         let t = self.here();
@@ -205,13 +214,13 @@ impl Parser<'_> {
     }
     fn name(&mut self) -> Result<Name> {
         let t = self.here();
-        if t.tag != Tag::Word || RESERVED.contains(&t.value.as_str()) {
+        if t.tag != Tag::Word || RESERVED.contains(&t.value.as_ref()) {
             return Err(t.at.error("E012", "expected an identifier"));
         }
         let t = self.bump();
         Ok(Name {
             at: t.at,
-            text: t.value,
+            text: t.value.into_owned(),
         })
     }
     fn fields(&mut self, close: &str) -> Result<Fields> {
@@ -233,6 +242,17 @@ impl Parser<'_> {
         }
         self.depth += 1;
         Ok(())
+    }
+    // Only outer function and test bodies are independent of callers.
+    // Braces in comments, strings, maps and nested blocks are handled by
+    // the regular lexer and parser.
+    fn declaration_body(&mut self, spans: &mut Option<&mut Vec<(usize, usize)>>) -> Result<Block> {
+        let start = self.here().offset;
+        let body = self.block()?;
+        if let Some(spans) = spans {
+            spans.push((start, self.tokens[self.i - 1].offset + 1));
+        }
+        Ok(body)
     }
     fn block(&mut self) -> Result<Block> {
         self.enter()?;
@@ -311,7 +331,7 @@ impl Parser<'_> {
         self.enter()?;
         let mut left = self.atom()?;
         while self.here().tag == Tag::Symbol {
-            let priority = match self.here().value.as_str() {
+            let priority = match self.here().value.as_ref() {
                 "||" => 1,
                 "&&" => 2,
                 "==" | "!=" => 3,
@@ -328,7 +348,7 @@ impl Parser<'_> {
                 self.mark(|m| m.index = true)
             }
             let op = self.bump();
-            let kind = match op.value.as_str() {
+            let kind = match op.value.as_ref() {
                 "." => {
                     let field = self.name()?;
                     if self.take("(") {
@@ -345,7 +365,11 @@ impl Parser<'_> {
                     Kind::Index(Box::new(left), Box::new(index))
                 }
                 "?" => Kind::Try(Box::new(left)),
-                _ => Kind::Binary(Box::new(left), op.value, Box::new(self.expr(priority + 1)?)),
+                _ => Kind::Binary(
+                    Box::new(left),
+                    op.value.into_owned(),
+                    Box::new(self.expr(priority + 1)?),
+                ),
             };
             left = Expr::new(op.at, kind)?;
         }
@@ -354,7 +378,8 @@ impl Parser<'_> {
     }
     fn atom(&mut self) -> Result<Expr> {
         let at = self.here().at;
-        let kind = match self.here().tag.clone() {
+        let tag = self.here().tag;
+        let kind = match tag {
             Tag::Integer => Kind::Int(
                 self.bump()
                     .value
@@ -372,7 +397,7 @@ impl Parser<'_> {
                 }
                 Kind::Float(v)
             }
-            Tag::Text => Kind::Text(self.bump().value),
+            Tag::Text => Kind::Text(self.bump().value.into_owned()),
             _ if self.take("true") => Kind::Bool(true),
             _ if self.take("false") => Kind::Bool(false),
             _ if self.take("(") => {
@@ -390,7 +415,7 @@ impl Parser<'_> {
                     self.bump();
                     Kind::Int(i64::MIN)
                 } else {
-                    Kind::Unary(op, Box::new(self.expr(7)?))
+                    Kind::Unary(op.into_owned(), Box::new(self.expr(7)?))
                 }
             }
             _ if self.take("[") => {
@@ -503,7 +528,7 @@ impl Parser<'_> {
             if t.tag != Tag::Symbol {
                 return false;
             }
-            match t.value.as_str() {
+            match t.value.as_ref() {
                 "<" => depth += 1,
                 ">" => {
                     depth -= 1;
@@ -600,7 +625,7 @@ impl Parser<'_> {
                 let tok = self.bump();
                 Name {
                     at: tok.at,
-                    text: tok.value,
+                    text: tok.value.into_owned(),
                 }
             } else {
                 self.path()?

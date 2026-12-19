@@ -28,7 +28,7 @@ pub fn definition_at(
     while start >= 2 && tokens[start - 1].value == "::" && tokens[start - 2].tag == Tag::Word {
         start -= 2;
     }
-    let previous = start.checked_sub(1).map(|i| tokens[i].value.as_str());
+    let previous = start.checked_sub(1).map(|i| tokens[i].value.as_ref());
     if previous == Some(".") || !crate::is_identifier(&tokens[index].value) {
         return Ok(None);
     }
@@ -54,7 +54,7 @@ pub fn definition_at(
     let parts: Vec<_> = tokens[start..=index]
         .iter()
         .step_by(2)
-        .map(|t| t.value.as_str())
+        .map(|t| t.value.as_ref())
         .collect();
     let prefix = parts[0];
     if start == index {

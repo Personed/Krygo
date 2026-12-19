@@ -13,6 +13,8 @@ sha2 = "0.10.9"
 sha2 = "0.10.9"
 
 [profile.release]
-lto = "thin"
-codegen-units = 4
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
 strip = true

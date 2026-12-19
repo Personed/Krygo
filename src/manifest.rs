@@ -142,21 +142,40 @@ impl Manifest {
 
 pub struct Project {
     pub entry: PathBuf,
-    root: PathBuf,
+    root: Boundary,
     manifest: Option<Manifest>,
     libraries: packages::Libraries,
 }
-pub(super) fn within(root: &Path, path: &Path) -> Result<()> {
-    let base = if root.as_os_str().is_empty() {
-        Path::new(".")
-    } else {
-        root
-    };
-    let real = path.canonicalize().map_err(|e| path_error(path, e))?;
-    if !real.starts_with(base.canonicalize().map_err(|e| path_error(base, e))?) {
-        return Err(format!("{}: path leaves the project", path.display()));
+// A command resolves many children of the same root. Resolve the root
+// lazily (a standalone stdin buffer may have no directory yet), but always
+// canonicalize each target, including on warm cache hits.
+pub(super) struct Boundary {
+    root: PathBuf,
+    base: std::cell::OnceCell<io::Result<PathBuf>>,
+}
+impl Boundary {
+    pub(super) fn new(root: &Path) -> Self {
+        Self {
+            root: if root.as_os_str().is_empty() {
+                ".".into()
+            } else {
+                root.into()
+            },
+            base: std::cell::OnceCell::new(),
+        }
     }
-    Ok(())
+    pub(super) fn check(&self, path: &Path) -> Result<()> {
+        let real = path.canonicalize().map_err(|e| path_error(path, e))?;
+        let base = self
+            .base
+            .get_or_init(|| self.root.canonicalize())
+            .as_ref()
+            .map_err(|e| format!("{}: {e}", self.root.display()))?;
+        if !real.starts_with(base) {
+            return Err(format!("{}: path leaves the project", path.display()));
+        }
+        Ok(())
+    }
 }
 impl Project {
     pub fn open(input: &Path) -> Result<Self> {
@@ -166,12 +185,13 @@ impl Project {
         } else {
             input.parent().unwrap_or(Path::new(""))
         };
+        let boundary = Boundary::new(root);
         let manifest = Manifest::load(root)?;
         let entry = if directory {
             let file = manifest.as_ref().map_or("main.kg", |m| m.entry.as_str());
             let path = root.join(file);
             if manifest.is_some() {
-                within(root, &path)?
+                boundary.check(&path)?
             }
             path
         } else {
@@ -184,7 +204,7 @@ impl Project {
         Ok(Self {
             libraries,
             entry,
-            root: root.into(),
+            root: boundary,
             manifest,
         })
     }
@@ -229,7 +249,7 @@ impl Project {
         };
         path.extend(parts);
         path.set_extension("kg");
-        within(&self.root, &path)?;
+        self.root.check(&path)?;
         Ok(path)
     }
 }
@@ -291,7 +311,7 @@ pub fn change(name: &str, dir: Option<&str>) -> Result<()> {
         }
         if !packages::valid(dir) {
             let lib = Path::new(dir).join("lib.kg");
-            within(Path::new("."), &lib)?;
+            Boundary::new(Path::new(".")).check(&lib)?;
             if !lib.is_file() {
                 return Err("expected a local library with lib.kg".into());
             }

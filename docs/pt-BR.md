@@ -4,6 +4,12 @@ A Krygo compila arquivos `.kg` para executáveis nativos e WebAssembly. O compil
 
 Baixe a [versão estável mais recente](https://github.com/Personed/Krygo/releases/latest) para **Linux x86-64**, **Windows x86-64** ou **macOS ARM64**. Confira o ZIP com o `SHA256SUMS` da release, extraia o pacote e siga o `INSTALL.txt`. O `SHA256SUMS` dentro do ZIP permite conferir o executável. O destino padrão usa `rustc` e o linker para compilar programas.
 
+## Verificação incremental após a 0.9.0
+
+Execute `krygo check --incremental target/checks` antes e depois de editar uma função. Se só mudarem os corpos de funções ou testes, o Krygo verifica os módulos editados e reaproveita os demais. Ele relê os arquivos e confere as declarações. Uma mudança fora desses corpos, até em um comentário, exige verificação completa. Erros preservam o último resultado válido. O modo `--stdin` também aceita edições ainda não salvas no VS Code.
+
+Em um projeto com 49 módulos, a verificação após editar uma função em uma dependência indireta levou **56,8% menos tempo no Linux**, **46,1% menos no Windows** e **36,8% menos no macOS** em relação à 0.9.0. O compilador ficou de 28,9% a 42,2% menor. Veja as [amostras, o custo do cache e o tempo para compilar o próprio Krygo](../benchmarks/results/incremental/README.md).
+
 ## Pacotes e ferramentas da 0.9.0
 
 O [catálogo Git](projects.md#package-registry) permite buscar bibliotecas pelo nome ou pela descrição. Em um projeto novo, experimente os comandos abaixo. Para consultar o catálogo da versão 0.9.0, acrescente `--rev v0.9.0` a `search` e `add`.
@@ -19,7 +25,7 @@ krygo symbols --json
 
 A biblioteca de exemplo exporta `scoring::score([1, 2, 1])`, que devolve 68. Use o backend padrão Rust nesse exemplo, pois ele executa tarefas em paralelo. Em redes com certificados próprios, defina `GIT_SSL_CAINFO` com o caminho absoluto do arquivo de certificados. Salve `krygo.toml` e `krygo.lock` no Git. Duas dependências da mesma origem e subpasta com faixas `^1.2.4` e `~1.2.0` compartilham uma revisão em `~1.2.4`. Um conflito interrompe a operação antes da alteração dos arquivos. Depois de restaurar o cache, o projeto pode ser verificado sem consultar a rede.
 
-A [verificação incremental](tooling.md#incremental-checks) reutiliza o último resultado válido se o código e os módulos importados permanecerem idênticos. Alterar uma dependência exige uma nova verificação completa. No VS Code, ative `krygo.incrementalChecks` para usar esse cache. A busca de símbolos inclui arquivos abertos e projetos com manifesto. O comando **Krygo: Show Package Dependencies** exibe o grafo de dependências da pasta atual.
+A [verificação incremental](tooling.md#incremental-checks) reutiliza o último resultado válido se o código e os módulos importados permanecerem idênticos. Na versão 0.9.0, alterar uma dependência exige uma nova verificação completa. No VS Code, ative `krygo.incrementalChecks` para usar esse cache. A busca de símbolos inclui arquivos abertos e projetos com manifesto. O comando **Krygo: Show Package Dependencies** exibe o grafo de dependências da pasta atual.
 
 No projeto com 24 pacotes, a verificação incremental sem alterações levou **91,5% menos tempo no Linux**, **63,4% menos no Windows** e **55,9% menos no macOS** em relação à verificação completa da 0.8.0. Veja os [tempos após uma edição, tamanhos de executáveis e amostras brutas](../benchmarks/results/v0.9/README.md).
 

@@ -58,6 +58,7 @@ impl<'a> Resolver<'a> {
             .iter()
             .map(|(n, p)| (n.clone(), (p.source.clone(), false)))
             .collect();
+        let boundary = manifest::Boundary::new(root);
         let mut fetched = BTreeMap::new();
         for _ in 0..32 {
             let mut graph = Self {
@@ -96,13 +97,13 @@ impl<'a> Resolver<'a> {
                     let git = request.local.is_none();
                     let path = if let Some(local) = &request.local {
                         let entry = local.join("lib.kg");
-                        manifest::within(root, &entry)?;
+                        boundary.check(&entry)?;
                         if !entry.is_file() {
                             return Err(format!("invalid library {name}"));
                         }
                         let file = local.join("krygo.toml");
                         if file.exists() {
-                            manifest::within(root, &file)?;
+                            boundary.check(&file)?;
                         }
                         local.clone()
                     } else {

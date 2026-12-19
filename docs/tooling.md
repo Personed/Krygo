@@ -32,7 +32,13 @@ krygo check examples/vertice --incremental target/checks --json
 krygo check examples/vertice --incremental target/checks --json
 ```
 
-Use a trusted local directory. The first successful check stores source digests and logical import names. A repeat with the same compiler inputs, root, package names and source bytes can skip parsing and type checking. Each invocation validates project metadata and installed Git snapshots and resolves the imported files again. A changed root, including `--stdin`, or a changed dependency triggers a full check. Failures are never cached. Cache status goes to stderr so JSON output stays usable. Enabling the cache adds work on the first run and after edits.
+Use a trusted local directory. After success the cache stores logical names, source and declaration digests, and compact byte ranges for the outer bodies of functions and tests. It keeps no source text. Each invocation validates project metadata and installed Git snapshots, resolves each imported path and checks its contents. The active buffer from `--stdin` takes the place of the entry file.
+
+- **Unchanged.** Matching inputs skip parsing and type checking. The CLI reports `incremental check: reused`.
+- **Body edits.** Krygo parses edited modules. If the bytes outside their bodies still match, it rebuilds the declaration and visibility tables from every module and checks only the changed modules' bodies. For example, `incremental check: checked 1, reused 48` counts modules. Krygo's signatures, generic constraints and effects are explicit. A changed body must still satisfy its declaration.
+- **Full check.** The first check and edits to imports, signatures, effects, visibility, types or any text outside the bodies require a full traversal. Missing or damaged cache entries also trigger a fresh check. The CLI reports `incremental check: checked` on success.
+
+Status goes to stderr. Diagnostics on stdout keep the same JSON format and source positions. A failed check leaves the last successful entry intact. The extra metadata costs disk space and work on a cold cache. Omit `--incremental` to check without reading or writing a cache. The released 0.9.0 CLI only reuses unchanged projects.
 
 ## Project symbols
 
