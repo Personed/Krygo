@@ -219,3 +219,25 @@ impl Expr {
         matches!(&self.kind,Kind::Match(_,arms) if arms.iter().all(|arm|matches!(arm.body,ArmBody::Block(_,true))))
     }
 }
+
+// A single assignment of the form x = x +/- constant has no observable
+// effects besides the checked update. Leave all other branches intact.
+pub(crate) fn adjustment(block: &Block) -> Option<(&str, i64)> {
+    let [Stmt::Set(dst, value)] = block.as_slice() else {
+        return None;
+    };
+    let Kind::Binary(left, op, right) = &value.kind else {
+        return None;
+    };
+    let (Kind::Var(src), Kind::Int(n)) = (&left.kind, &right.kind) else {
+        return None;
+    };
+    if src != dst {
+        return None;
+    }
+    match op.as_str() {
+        "+" => Some((dst, *n)),
+        "-" => Some((dst, n.checked_neg()?)),
+        _ => None,
+    }
+}

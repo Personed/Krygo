@@ -4,6 +4,12 @@ A Krygo compila arquivos `.kg` para executáveis nativos e WebAssembly. O compil
 
 Baixe a [versão estável mais recente](https://github.com/Personed/Krygo/releases/latest) para **Linux x86-64**, **Windows x86-64** ou **macOS ARM64**. Confira o ZIP com o `SHA256SUMS` da release, extraia o pacote e siga o `INSTALL.txt`. O `SHA256SUMS` dentro do ZIP permite conferir o executável. O destino padrão usa `rustc` e o linker para compilar programas.
 
+## Execução nativa após a 0.8.0
+
+Em relação ao merge da [PR #6](https://github.com/Personed/Krygo/pull/6), o tempo de execução caiu **23,1% no Windows x86-64**, **29,1% no macOS ARM64** e **30,9% no Linux x86-64**. Os percentuais usam a média geométrica das razões entre as medianas de quatro programas no GitHub Actions. Cada versão gerou código nativo diretamente e executou cada programa 20 vezes após o aquecimento.
+
+No Windows, a simulação de corrida passou de 24,318 para 14,913 ms. No macOS, a contagem de primos passou de 75,663 para 46,405 ms. No Windows, essa contagem ainda terminou antes com C11. Veja os [relatórios, as amostras e os comandos de reprodução](../benchmarks/results/native-runtime/README.md).
+
 ## Novidades da versão 0.8.0
 
 O compilador pronto gera executáveis escalares para Linux, Windows e macOS sem chamar `rustc`, um compilador C, um montador ou um linker. Para experimentar uma versão ainda em desenvolvimento, compile o código da branch correspondente. O Cargo usa `sha2` para a assinatura local do Mach-O.

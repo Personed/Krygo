@@ -185,6 +185,22 @@ fn native_traps_checked_integer_errors_without_a_signal() {
         assert_eq!(result.status.code(), Some(1), "{expr}");
         failed(result, "integer overflow or division by zero");
     }
+    // Reassignment invalidates the positive-counter proof, even when only
+    // one path writes the dangerous divisor. Chosen additions stay checked.
+    for body in [
+        "var d=1 d=d+2 if n>0 { d=0 } return 9%d",
+        "var d=1 d=d+2 if n>0 { d=-1 } return -9223372036854775808/d",
+        "var d=1 d=d+n return 5/(d-2)",
+        "var d=9223372036854775807 if n>0 { d=d+1 } else { d=d-1 } return d",
+        "var d=9223372036854775807 while d>n { d=d+2 } return 1%d",
+    ] {
+        let p = Project::new(&format!(
+            "fn checked(n:Int)->Int{{{body}}} fn main() uses Console{{print(checked(1))}}"
+        ));
+        let result = p.run(&["run", "--target", "native"], "");
+        assert_eq!(result.status.code(), Some(1), "{body}");
+        failed(result, "integer overflow or division by zero");
+    }
     let p = Project::new("test \"fail\"{assert(false)}");
     failed(
         p.run(&["test", "--target", "native"], ""),

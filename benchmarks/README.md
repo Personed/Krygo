@@ -51,17 +51,17 @@ These are end-to-end CLI measurements. They do not estimate steady-state JVM thr
 
 ## Compare two C11 builds
 
-[Krygo 0.8.0 native and C11 results](results/v0.8/README.md) · [Builds, strings and GC](results/text-gc/README.md) · [Collection updates](results/collections/README.md) · [Results against 0.7.1](results/c11-builds/README.md) · [Earlier comparison with 0.7.0](results/c11/README.md) · [Comparison script](compare_host.py) · [Mixed UTF-8 workload](host/utf8.kg)
+[Native execution after #6](results/native-runtime/README.md) · [Krygo 0.8.0 native and C11 results](results/v0.8/README.md) · [Builds, strings and GC](results/text-gc/README.md) · [Collection updates](results/collections/README.md) · [Results against 0.7.1](results/c11-builds/README.md) · [Earlier comparison with 0.7.0](results/c11/README.md) · [Comparison script](compare_host.py) · [Mixed UTF-8 workload](host/utf8.kg)
 
 Use Git, Python 3.12, Cargo, stable Rust and a C compiler in a clean checkout. Choose GCC on Linux, Apple Clang on macOS or MinGW-w64 GCC on Windows. The Linux x86-64 diagnostics require a GNU-compatible linker with `--wrap`. Use `python` in place of `python3` on Windows.
 
 ```sh
 cargo fetch --locked
-git worktree add --detach ../krygo-071 8242478fa9b6394a9df9ea594d12e352fb3185bf
-python3 -X utf8 benchmarks/compare_host.py --baseline ../krygo-071 --build-samples 12 --samples 60
+git worktree add --detach ../krygo-080 2431e67637dbda441871bdc6407976b414a823af
+python3 -X utf8 benchmarks/compare_host.py --baseline ../krygo-080 --build-samples 12 --samples 60
 ```
 
-The example uses the merged base of 0.8 after #5 and #4. Choose another commit to change the baseline. The runner builds both compilers offline in release mode. Fetch the baseline's locked dependencies too if necessary.
+The example uses the merge of [#6](https://github.com/Personed/Krygo/pull/6) as the baseline. Choose another commit to change the baseline. The runner builds both compilers offline in release mode. Fetch the baseline's locked dependencies too if necessary.
 
 Each compiler builds ten programs with `--target host`. The four cases above are joined by six additional workloads. The [reference tests](test_compare_host.py) independently calculate the collection, text and telemetry checksums.
 
@@ -74,7 +74,7 @@ Each compiler builds ten programs with `--target host`. The four cases above are
 | [inspect](host/inspect.kg) | Append 4,096 laps and pass the list into a function to read the most recent lap after each append | `368503818` |
 | [gc](host/gc.kg) | Replace 250,000 telemetry records in a 128-entry window. Keep a snapshot every 4,096 updates and read sector times from both windows | `62040586285` |
 
-The runner also compares `--target native` on `race`, `fib`, `primes` and [calls](calls/main.kg). The last case invokes a checked scoring helper 6,000,000 times and must print `54000021000000`. On the 0.8 base, Windows and macOS used C11 for native scalar builds. The candidate uses direct machine code there. Linux x86-64 uses direct ELF on both sides. Consider build cost, file size and execution separately.
+The runner also compares `--target native` on `race`, `fib`, `primes` and [calls](calls/main.kg). The last case invokes a checked scoring helper 6,000,000 times and must print `54000021000000`. Both revisions in the example generate native machine code directly on Windows x86-64, macOS ARM64 and Linux x86-64. Revisions before #6 used C11 for native builds on Windows and macOS. Consider build cost, file size and execution separately.
 
 The C11 cases include allocation, garbage collection and process startup. Lists grow incrementally. Driver IDs repeat, so most map writes replace an existing score. Random insertion into a large ordered map can still require moving a suffix of the table.
 

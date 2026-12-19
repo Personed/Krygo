@@ -205,28 +205,6 @@ fn integer_literal(n: i64) -> String {
     format!("(int64_t)UINT64_C({})", n as u64)
 }
 
-// A single assignment of the form x = x +/- constant has no observable
-// effects besides the checked update. Leave all other branches intact.
-fn adjustment(block: &Block) -> Option<(&str, i64)> {
-    let [Stmt::Set(dst, value)] = block.as_slice() else {
-        return None;
-    };
-    let Kind::Binary(left, op, right) = &value.kind else {
-        return None;
-    };
-    let (Kind::Var(src), Kind::Int(n)) = (&left.kind, &right.kind) else {
-        return None;
-    };
-    if src != dst {
-        return None;
-    }
-    match op.as_str() {
-        "+" => Some((dst, *n)),
-        "-" => Some((dst, n.checked_neg()?)),
-        _ => None,
-    }
-}
-
 // A function boundary uses the declared signature. Generic parameters
 // stay tagged even when a call supplies a scalar.
 struct Abi {

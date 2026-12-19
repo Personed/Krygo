@@ -6,6 +6,7 @@ mod elf;
 pub(crate) mod host;
 mod lower;
 mod macho;
+mod native;
 mod opt;
 mod wasm;
 mod x86;
@@ -66,7 +67,9 @@ enum Step {
     Call(Option<Slot>, usize, Vec<Slot>),
     Return(Option<Slot>),
     If(Slot, Block, Block),
-    Loop(Block, Slot, Block),
+    // Evaluate each test in order and stop at the first false result.
+    Loop(Vec<(Block, Slot)>, Block),
+    Select(Slot, Slot, Slot, Slot),
     Check(Slot),
     Text(usize, usize),
     Number(Slot),
