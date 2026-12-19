@@ -1,6 +1,8 @@
 #![forbid(unsafe_code)]
 
+mod direct;
 mod format_cli;
+mod incremental;
 mod manifest;
 mod packages;
 use krygo::{compile_package, Target};
@@ -30,14 +32,18 @@ Krygo — a native programming language with checked effects
   krygo replay PATH LOG             Replay without file or network effects
   krygo test [PATH]                 Run pure tests across all imports
   krygo build [PATH] [--tls] [-o FILE]  Build an optimized native program
+  krygo build --target object FILE [--header FILE] [-o FILE]
   krygo --version                   Show the compiler version
 
+Build, run and test accept --target rust (default), native or wasm
+and --incremental DIR. Use --link FILE.o with native on Linux x86-64.
 PATH is a file or project directory, defaulting to the current directory.
 Run options are --record LOG, --allow-read DIR, --allow-write DIR and
 --allow-net ORIGIN or --allow-listen IP:PORT (both repeatable).
 Pass --tls-cert CHAIN.pem --tls-key KEY.pem to run a TLS server.
 File and network access are disabled by default.
-Compiling an executable requires rustc on PATH. Traces contain full payloads.";
+The default backend needs rustc. Direct targets support a scalar subset.
+Traces contain full payloads.";
 
 const STARTER: &str = r#"fn greet(name: String) -> String {
     return "Hello, {name}!"
@@ -76,7 +82,13 @@ impl Scratch {
         created.map_err(|e| path_error(&dir, e))?;
         Ok(Self(dir))
     }
-    fn build(&self, code: &str, release: bool, tls: bool) -> Result<PathBuf> {
+    fn build(
+        &self,
+        code: &str,
+        release: bool,
+        tls: bool,
+        incremental: Option<PathBuf>,
+    ) -> Result<PathBuf> {
         let source = self.0.join("app.rs");
         let bin = self.0.join(format!("app{EXE_SUFFIX}"));
         fs::write(&source, code).map_err(|e| path_error(&source, e))?;
@@ -88,6 +100,11 @@ impl Scratch {
         cmd.arg("--edition=2021")
             .arg("-C")
             .arg("overflow-checks=yes");
+        if let Some(dir) = incremental {
+            let mut arg = OsString::from("incremental=");
+            arg.push(dir);
+            cmd.arg("-C").arg(arg).arg("--crate-name").arg("krygo_app");
+        }
         if release {
             cmd.arg("-O").arg("-C").arg("strip=symbols");
         }
@@ -256,6 +273,7 @@ fn run(args: Vec<OsString>) -> Result<u8> {
         }
         _ => {}
     }
+    let mut opts = direct::Options::default();
     let mut cursor = None;
     let mut runtime_args: Vec<&std::ffi::OsStr> = Vec::new();
     let mut output = None;
@@ -300,6 +318,23 @@ fn run(args: Vec<OsString>) -> Result<u8> {
                     let value = iter.next().ok_or_else(bad_args)?;
                     runtime_args.extend([arg.as_os_str(), value.as_os_str()]);
                 }
+                ("build" | "run" | "test", "--target") if opts.target.is_none() => {
+                    opts.target = Some(
+                        iter.next()
+                            .and_then(|s| s.to_str())
+                            .ok_or_else(bad_args)?
+                            .to_owned(),
+                    );
+                }
+                ("build" | "run" | "test", "--incremental") if opts.incremental.is_none() => {
+                    opts.incremental = Some(PathBuf::from(iter.next().ok_or_else(bad_args)?));
+                }
+                ("build" | "run", "--link") => opts
+                    .link
+                    .push(PathBuf::from(iter.next().ok_or_else(bad_args)?)),
+                ("build", "--header") if opts.header.is_none() => {
+                    opts.header = Some(PathBuf::from(iter.next().ok_or_else(bad_args)?))
+                }
                 ("build", "--tls") if !tls => tls = true,
                 ("run", flag @ ("--tls-cert" | "--tls-key")) => {
                     let slot = if flag == "--tls-cert" {
@@ -329,10 +364,12 @@ fn run(args: Vec<OsString>) -> Result<u8> {
     if cert != key {
         return Err("provide both --tls-cert and --tls-key".into());
     }
+    let backend = opts.backend(cmd, tls || cert, !runtime_args.is_empty())?;
     let project = manifest::Project::open(input.unwrap_or(Path::new("")))?;
     let file = &project.entry;
     let target = match cmd {
         "check" => Target::Check,
+        "build" if matches!(opts.target.as_deref(), Some("object" | "wasm")) => Target::Check,
         "test" => Target::Tests,
         _ => Target::Application,
     };
@@ -370,7 +407,13 @@ fn run(args: Vec<OsString>) -> Result<u8> {
         }
         return Ok(0);
     }
-    let code = compile_package(root, &src, target, &packages, load);
+    let mut cache = incremental::Cache::open(opts.incremental.as_deref())?;
+    let code = if let Some(backend) = backend {
+        krygo::compile_binary(root, &src, target, backend, &packages, load, &mut cache)
+            .map(direct::Output::Direct)
+    } else {
+        compile_package(root, &src, target, &packages, load).map(direct::Output::Rust)
+    };
     let code = match code {
         Ok(code) => code,
         Err(d) => {
@@ -387,6 +430,13 @@ fn run(args: Vec<OsString>) -> Result<u8> {
             return Err(d.render(&path.to_string_lossy(), text));
         }
     };
+    let code = match code {
+        direct::Output::Rust(code) => code,
+        direct::Output::Direct(binary) => {
+            cache.finish()?;
+            return opts.finish(cmd, file, output, binary);
+        }
+    };
     if target == Target::Check {
         if json {
             println!("{{\"ok\":true}}")
@@ -396,7 +446,7 @@ fn run(args: Vec<OsString>) -> Result<u8> {
         return Ok(0);
     }
     let temp = Scratch::create()?;
-    let binary = temp.build(&code, cmd == "build", tls || cert)?;
+    let binary = temp.build(&code, cmd == "build", tls || cert, cache.rust_dir())?;
     if cmd == "build" {
         let dest = match output {
             Some(p) => p,

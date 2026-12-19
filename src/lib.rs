@@ -1,8 +1,10 @@
-//! Krygo's front end and native bootstrap backend.
+//! Krygo's front end, Rust bootstrap backend and direct binary encoders.
 //! Compiling a source string does not touch disk, spawn a process or run the program.
 #![forbid(unsafe_code)]
 
 mod ast;
+mod backend;
+pub use backend::{Backend, Binary, CodeCache};
 mod check;
 mod definition;
 pub use definition::definition_at;
@@ -107,6 +109,30 @@ pub fn compile_package(
     let program = check::validate(&module, access, target)?;
     match target {
         Target::Check => Ok(String::new()),
-        _ => Ok(emit::rust(&program, target)),
+        _ => {
+            if let Some(f) = program.functions.iter().find(|f| f.foreign.is_some()) {
+                return Err(f.at.error(
+                    "E100",
+                    "C functions require --target object or --target native with --link",
+                ));
+            }
+            Ok(emit::rust(&program, target))
+        }
     }
+}
+
+/// Check a complete project and emit a binary directly from the typed IR.
+/// Application mode requires a main function. Check mode emits library exports.
+pub fn compile_binary(
+    root: &str,
+    source: &str,
+    target: Target,
+    backend: Backend,
+    packages: &[String],
+    mut load: impl FnMut(&str) -> std::result::Result<String, String>,
+    cache: &mut dyn CodeCache,
+) -> Result<Binary> {
+    let (module, access) = project::collect(root, source, packages, &mut load)?;
+    let program = check::validate(&module, access, target)?;
+    backend::compile(&program, target, backend, cache)
 }

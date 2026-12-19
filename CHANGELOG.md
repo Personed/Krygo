@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.6.0 · December 19, 2026
+
+- Generate [native code and WebAssembly](docs/backends.md) directly from checked scalar programs. Run tests on either target and choose the backend in VS Code.
+- Link C objects or archives explicitly with `--link`. Export public integer functions with `--target object` and emit C headers with `--header`.
+- Reuse generated function bodies with `--incremental DIR`. The Rust target can also use incremental compilation.
+- Compare checked workloads across three Krygo targets, Rust, Go, C++ and Python using the [benchmark runner](benchmarks/README.md).
+
+### Compatibility
+
+The default backend and trace format are unchanged. `extern` is now a keyword. Rename existing identifiers with that spelling. The direct encoders cover a scalar subset and report `E101` for unsupported constructs. `E100` covers foreign declaration and linkage restrictions. The initial native and object formats target Linux x86-64.
+
 ## 0.5.0 · December 19, 2026
 
 - [Task batches](docs/concurrency.md) support clock access, file reads and outbound requests. Results and per-item replay logs follow input order. `try_map` skips later groups after a failure.

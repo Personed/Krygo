@@ -2,6 +2,13 @@
 
 Krygo's goal is to keep effects visible as programs grow. For a proposed feature, consider how it reads, how failures are diagnosed and what a recording must contain to replay it. Future milestones are proposals without release dates.
 
+## Implemented in 0.6.0
+
+- [Direct targets](backends.md) emit Linux x86-64 executables, ELF objects and WebAssembly for scalar programs.
+- The C ABI supports integer functions in both directions, generated headers and a checked `Foreign` effect.
+- Incremental builds can reuse function code while validating the full project. VS Code can select the backend.
+- [Benchmarks](../benchmarks/README.md) check output and report build time, execution time, peak resident memory and artifact size on Linux.
+
 ## Implemented in 0.5.0
 
 - [Task batches](concurrency.md#batches-with-effects) support controlled I/O, failure boundaries and replay in input order.
@@ -36,8 +43,8 @@ The previous alpha introduced native executables, typed bindings, effect declara
 
 - Explore a hosted package registry and reconciliation of compatible version requirements.
 - Explore incremental checking, indexed workspaces and reproducible compiler builds.
-- Measure compilation time, executable size, peak memory and runtime on portable benchmarks.
-- Explore a native backend behind the typed IR, a C calling convention and WebAssembly.
+- Extend direct targets to more types, platforms and replayable operations.
+- Add benchmark workloads for collections and services as backend coverage grows.
 
 ## Research
 

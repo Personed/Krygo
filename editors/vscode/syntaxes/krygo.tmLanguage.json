@@ -27,7 +27,7 @@
     },
     {
       "name": "storage.type.krygo",
-      "match": "\\b(fn|struct|enum|test|var|let|pub|uses|import|as)\\b"
+      "match": "\\b(fn|struct|enum|test|var|let|pub|extern|uses|import|as)\\b"
     },
     {
       "name": "keyword.control.krygo",
@@ -35,7 +35,7 @@
     },
     {
       "name": "storage.modifier.effect.krygo",
-      "match": "\\b(Console|Clock|FileRead|FileWrite|Network|Listen)\\b"
+      "match": "\\b(Console|Clock|FileRead|FileWrite|Network|Listen|Foreign)\\b"
     },
     {
       "name": "constant.language.krygo",

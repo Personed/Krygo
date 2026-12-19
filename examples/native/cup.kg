@@ -1,0 +1,22 @@
+// Three podiums, shared by native Krygo, WebAssembly and a C caller.
+fn points(position: Int) -> Int {
+    if position == 1 {
+        return 25
+    }
+    if position == 2 {
+        return 18
+    }
+    if position == 3 {
+        return 15
+    }
+    return 0
+}
+
+pub fn cup_total(first: Int, second: Int, third: Int) -> Int {
+    return points(first) + points(second) + points(third)
+}
+
+test "three rounds" {
+    assert_eq(cup_total(1, 2, 1), 68)
+    assert_eq(cup_total(3, 1, 4), 40)
+}

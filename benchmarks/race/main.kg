@@ -1,0 +1,21 @@
+fn simulate(rounds: Int) -> Int {
+    var pace = 7
+    var total = 0
+    for i in 0..rounds {
+        pace = (pace * 37 + i) % 1000003
+        if pace < 250000 {
+            total = total + 3
+        } else {
+            if pace < 500000 {
+                total = total + 2
+            } else {
+                total = total + 1
+            }
+        }
+    }
+    return total
+}
+
+fn main() uses Console {
+    print(simulate(2000000))
+}

@@ -1,5 +1,5 @@
 //! Checked, backend-independent intermediate representation. Type parameters
-//! survive this phase and can be instantiated by a native or future backend.
+//! survive this phase and can be instantiated by the Rust backend. Direct targets check their accepted subset after validation.
 use crate::Pos;
 use std::fmt;
 
@@ -115,6 +115,7 @@ pub enum Effect {
     FileWrite,
     Network,
     Listen,
+    Foreign,
 }
 impl Effect {
     pub fn name(self) -> &'static str {
@@ -125,10 +126,14 @@ impl Effect {
             Self::FileWrite => "FileWrite",
             Self::Network => "Network",
             Self::Listen => "Listen",
+            Self::Foreign => "Foreign",
         }
     }
 }
 pub struct Function {
+    pub at: Pos,
+    pub exported: bool,
+    pub foreign: Option<String>,
     pub sig: Signature,
     pub body: Block,
 }

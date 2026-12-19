@@ -46,6 +46,8 @@ pub enum Definition {
 }
 
 pub struct Function {
+    pub exported: bool,
+    pub foreign: Option<String>,
     pub name: Name,
     pub generics: Vec<Generic>,
     pub params: Fields,

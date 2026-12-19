@@ -1,0 +1,6 @@
+import cup as league
+
+fn main() uses Console {
+    let score = league::cup_total(1, 2, 1)
+    print("Vértice · {score} points")
+}

@@ -35,7 +35,9 @@ def stage():
         "Extract the archive. On Linux and macOS, run chmod +x krygo.\n"
         "Add the extracted directory to PATH and run krygo --version.\n"
         "Use krygo new demo, then krygo check demo to check your setup.\n\n"
-        "Install stable Rust and a native linker to build, run or test programs.\n"
+        "The default backend needs stable Rust and a native linker.\n"
+        "Use --target wasm for scalar programs (run and test require Node.js).\n"
+        "Use --target native for direct Linux x86-64 ELF generation.\n"
         "Optional HTTPS builds require Cargo, Rust 1.85+ and a C toolchain.\n"
         "Remote packages require Git. Outbound HTTP uses curl.\n"
         f"Read the guide at https://github.com/Personed/Krygo/blob/{commit}/README.md\n",

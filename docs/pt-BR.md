@@ -1,10 +1,47 @@
 # Primeiros passos com Krygo
 
-A Krygo compila arquivos `.kg` para executáveis nativos. O compilador verifica tipos e efeitos, constrói uma representação intermediária tipada e a traduz para Rust. A CLI usa o `rustc` para gerar o executável. Você precisa de Rust 1.80 ou mais recente, Cargo e um linker nativo para compilar.
+A Krygo compila arquivos `.kg` para executáveis nativos e WebAssembly. O compilador verifica tipos e efeitos antes de gerar código. Para construir o próprio compilador a partir dos fontes, use Rust 1.80 ou superior, Cargo e um linker.
 
-## Novidades da versão 0.5.0
+Baixe o compilador no [GitHub Actions](https://github.com/Personed/Krygo/actions/workflows/ci.yml). Abra uma execução bem-sucedida de **Compiler** e escolha o artefato do seu sistema e arquitetura. Extraia o ZIP e siga o `INSTALL.txt`. No Linux e no macOS, execute `chmod +x krygo`. O arquivo `SHA256SUMS` permite conferir o executável. O destino padrão usa `rustc` e o linker para compilar programas.
 
-Baixe o compilador no [GitHub Actions](https://github.com/Personed/Krygo/actions/workflows/ci.yml). Abra uma execução bem-sucedida de **Compiler** e escolha o artefato do seu sistema e arquitetura. Extraia o ZIP e siga o `INSTALL.txt`. No Linux e no macOS, execute `chmod +x krygo`. O arquivo `SHA256SUMS` permite conferir o executável. Para compilar os programas, mantenha o `rustc` e o linker instalados.
+## Novidades da versão 0.6.0
+
+Com o compilador já instalado, você pode gerar executáveis Linux x86-64 e módulos WebAssembly sem o `rustc`. Os novos destinos aceitam `Int`, `Bool`, funções, recursão, módulos, testes, laços e impressão simples. Para coleções, arquivos, rede e replay, continue usando o destino padrão `rust`.
+
+### Testar no Windows, Linux ou macOS
+
+A partir da raiz do repositório, use o Node.js para executar o placar em WebAssembly.
+
+```sh
+krygo build examples/native/cup.kg --target wasm
+node examples/native/host.mjs cup.wasm
+krygo test examples/native/main.kg --target wasm
+```
+
+O primeiro resultado é `68`. A função pública `cup_total` recebe três colocações e devolve os pontos do campeonato. Você também pode importar esse módulo em um navegador. No VS Code, a configuração `krygo.target` permite escolher `rust`, `wasm` ou `native`.
+
+### Gerar código de máquina no Linux x86-64
+
+```sh
+krygo run examples/native/main.kg --target native
+krygo build examples/native/main.kg --target native --incremental .krygo/code -o temporada
+krygo build examples/native/main.kg --target native --incremental .krygo/code -o temporada2
+```
+
+O segundo build reaproveita o código das funções inalteradas. Escolha uma pasta de cache privada e confiável. O compilador verifica todos os tipos e efeitos mesmo quando há código em cache.
+
+### Usar uma biblioteca C
+
+```sh
+cc -c examples/native/award.c -o award.o
+krygo run examples/native/foreign.kg --target native --link award.o
+```
+
+A declaração `extern "C"` exige o efeito `Foreign`. O exemplo calcula 6.800 créditos. Código C pode acessar os recursos do processo, então use somente bibliotecas confiáveis. Para chamar Krygo a partir de C, gere o objeto e o cabeçalho com `krygo build examples/native/cup.kg --target object --header cup.h`.
+
+Consulte o [guia dos destinos](backends.md) e a [metodologia dos benchmarks](../benchmarks/README.md). Cada execução de CI inclui as medições no artefato `krygo-benchmarks-linux-x64`.
+
+## Recursos da versão 0.5.0
 
 - **Tarefas paralelas** podem consultar o relógio, ler arquivos e fazer requisições nas origens autorizadas. `task::batch` mantém a ordem de entrada. `task::try_map` espera o grupo atual e cancela os grupos seguintes ao encontrar um erro.
 - **HTTPS** usa TLS 1.3. Compile com `krygo build examples/server.kg --tls -o servidor`. Inicie com `./servidor --allow-listen 127.0.0.1:8080 --tls-cert cadeia.pem --tls-key chave.pem`. Essa opção requer Rust 1.85 ou superior, Cargo e ferramentas de compilação C. Mantenha as chaves privadas fora das pastas que o programa pode ler.

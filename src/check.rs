@@ -79,13 +79,16 @@ pub(crate) fn validate(
             cx.bind(name, ty, false)?;
         }
         let (body, returns) = cx.body(&f.body)?;
-        if sig.result != Ty::Unit && !returns {
+        if f.foreign.is_none() && sig.result != Ty::Unit && !returns {
             return Err(f.name.at.error(
                 "E031",
                 format!("{} must return {} on every path", sig.name, sig.result),
             ));
         }
         functions.push(Function {
+            at: f.name.at,
+            exported: f.exported && f.name.at.file == 0,
+            foreign: f.foreign.clone(),
             sig: sig.clone(),
             body,
         });

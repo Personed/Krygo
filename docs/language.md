@@ -1,6 +1,8 @@
 # The Krygo language
 
-Each UTF-8 `.kg` file defines one module. Top-level items include imports, functions, records, enums and tests. They can refer to later declarations. See [collections, generics and matching](collections.md), [projects](projects.md) and the [standard library](stdlib.md).
+Each UTF-8 `.kg` file defines one module. Top-level items include imports, functions, [C declarations](backends.md#calling-c-and-exporting-krygo), records, enums and tests. They can refer to later declarations. See [collections, generics and matching](collections.md), [projects](projects.md) and the [standard library](stdlib.md).
+
+`extern "C" fn award(n: Int) -> Int uses Foreign` declares a symbol supplied by linked code. Every caller must propagate `Foreign`. This effect is only available for direct object generation or a native build with an explicit `--link` input. Foreign code runs with the privileges of its host process.
 
 ## Values
 

@@ -280,16 +280,27 @@ impl Symbols {
                     "FileWrite" => Effect::FileWrite,
                     "Network" => Effect::Network,
                     "Listen" => Effect::Listen,
+                    "Foreign" => Effect::Foreign,
                     _ => {
                         return Err(e.at.error(
                             "E023",
                             format!(
-                                "unknown effect '{}', expected Console, Clock, FileRead, FileWrite, Network or Listen",
+                                "unknown effect '{}', expected Console, Clock, FileRead, FileWrite, Network, Listen or Foreign",
                                 e.text
                             ),
                         ))
                     }
                 });
+            }
+            if f.foreign.is_some()
+                && (effects != [Effect::Foreign]
+                    || !generics.is_empty()
+                    || params.len() > 6
+                    || params.iter().any(|(_, t)| *t != Ty::Int)
+                    || !matches!(result, Ty::Int | Ty::Unit)
+                    || f.name.text == "main")
+            {
+                return Err(f.name.at.error("E100", "extern \"C\" requires uses Foreign, zero to six Int parameters, an Int or Unit result and no type parameters or main"));
             }
             if f.name.text == "main" {
                 entry = true;

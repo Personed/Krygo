@@ -160,7 +160,7 @@ function activate(context) {
                 const symbols = [];
                 for (let i = 0; i < doc.lineCount; i++) {
                     const line = doc.lineAt(i);
-                    const m = line.text.match(/^\s*(?:pub\s+)?(fn|enum|struct|test)\s+(\w+|"[^"]+")/);
+                    const m = line.text.match(/^\s*(?:pub\s+)?(?:extern\s+"C"\s+)?(fn|enum|struct|test)\s+(\w+|"[^"]+")/);
                     if (m) symbols.push(new vscode.DocumentSymbol(m[2], m[1], kinds[m[1]], line.range, line.range));
                 }
                 return symbols;
@@ -174,7 +174,10 @@ function activate(context) {
             if (action === 'check') return schedule(doc, true);
             if (doc.isDirty && !await doc.save()) return;
             const folder = vscode.workspace.getWorkspaceFolder(doc.uri);
-            const execution = new vscode.ProcessExecution(binary(doc), [action, doc.fileName],
+            const target = cfg(doc).get('target', 'rust');
+            const args = [action, doc.fileName];
+            if (target === 'native' || target === 'wasm') args.push('--target', target);
+            const execution = new vscode.ProcessExecution(binary(doc), args,
                 { cwd: path.dirname(doc.fileName) });
             const task = new vscode.Task({ type: 'krygo', action, file: doc.fileName },
                 folder || vscode.TaskScope.Workspace, action, 'Krygo', execution);

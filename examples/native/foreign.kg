@@ -1,0 +1,9 @@
+import cup as league
+
+extern "C" fn award(points: Int, multiplier: Int) -> Int uses Foreign
+
+fn main() uses Console, Foreign {
+    let score = league::cup_total(1, 2, 1)
+    let credits = award(score, 100)
+    print("C awarded {credits} credits")
+}

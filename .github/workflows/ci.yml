@@ -29,6 +29,11 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Cross-check direct code generation, WebAssembly and Linux C linking
+        run: python tests/direct.py
       - name: Exercise Git remotes and the native HTTP server on loopback
         run: |
           python tests/git_packages.py
@@ -75,6 +80,35 @@ jobs:
             target/distribution/krygo*
             target/distribution/SHA256SUMS
             target/distribution/INSTALL.txt
+          if-no-files-found: error
+
+  benchmarks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+          cache: false
+      - name: Compare checked workloads on one runner
+        run: |
+          cargo build --locked --release
+          target/release/krygo fmt --check benchmarks
+          python benchmarks/run.py
+          cat target/benchmarks/summary.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: krygo-benchmarks-linux-x64
+          path: target/benchmarks/
           if-no-files-found: error
 
   vscode:

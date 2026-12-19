@@ -1,0 +1,147 @@
+use super::*;
+
+#[test]
+fn incremental_reuses_functions_relinks_and_recovers_from_damage() {
+    for target in ["native", "object", "wasm"] {
+        let p = Project::new("import scores fn main() uses Console {print(scores::total(8))}");
+        p.write("scores.kg", "pub fn total(n:Int)->Int{return n+1}");
+        let build = |dest: &str, hits: usize, misses: usize| {
+            let r = p.run(
+                &[
+                    "build",
+                    "--target",
+                    target,
+                    "--incremental",
+                    "cache",
+                    "-o",
+                    dest,
+                ],
+                "",
+            );
+            let stats = String::from_utf8_lossy(&r.stderr);
+            assert!(
+                stats.contains(&format!("{hits} reused, {misses} compiled")),
+                "{stats}"
+            );
+            success(r);
+            fs::read(p.0.join(dest)).unwrap()
+        };
+        let a = build("first", 0, 2);
+        assert_eq!(a, build("second", 2, 0));
+        p.write("scores.kg", "pub fn total(n:Int)->Int{return n*5-1}");
+        let changed = build("third", 1, 1);
+        assert_ne!(a, changed);
+        p.ok(&["build", "--target", target, "-o", "clean"]);
+        assert_eq!(changed, fs::read(p.0.join("clean")).unwrap());
+        let dir = fs::read_dir(p.0.join("cache"))
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap()
+            .path();
+        for entry in fs::read_dir(dir).unwrap() {
+            fs::write(entry.unwrap().path(), b"truncated").unwrap();
+        }
+        assert_eq!(changed, build("restored", 0, 2));
+        p.write(
+            "scores.kg",
+            "pub fn total(n:Int)->Int uses Clock{return now_ms()}",
+        );
+        failed(
+            p.run(
+                &[
+                    "build",
+                    "--target",
+                    target,
+                    "--incremental",
+                    "cache",
+                    "-o",
+                    "invalid",
+                ],
+                "",
+            ),
+            "E040",
+        );
+        assert!(!p.0.join("invalid").exists());
+    }
+}
+
+#[test]
+fn direct_compilation_needs_no_toolchain_and_protects_existing_paths() {
+    let p = Project::new(include_str!("../../examples/hello.kg"));
+    for (target, name) in [
+        ("wasm", "main.wasm"),
+        ("native", "main.elf"),
+        ("object", "main.o"),
+    ] {
+        success(
+            Command::new(env!("CARGO_BIN_EXE_krygo"))
+                .args(["build", "--target", target])
+                .current_dir(&p.0)
+                .env("PATH", "")
+                .env("RUSTC", "no-rustc")
+                .env("CC", "no-cc")
+                .output()
+                .unwrap(),
+        );
+        let before = fs::read(p.0.join(name)).unwrap();
+        assert!(!p.run(&["build", "--target", target], "").status.success());
+        assert_eq!(fs::read(p.0.join(name)).unwrap(), before);
+    }
+    p.write("keep.h", "original");
+    failed(
+        p.run(
+            &[
+                "build", "--target", "object", "--header", "keep.h", "-o", "fresh.o",
+            ],
+            "",
+        ),
+        "separate header",
+    );
+    assert_eq!(fs::read_to_string(p.0.join("keep.h")).unwrap(), "original");
+    assert!(!p.0.join("fresh.o").exists());
+    for args in [
+        vec!["build", "--target", "unknown"],
+        vec!["build", "--target", "native", "--tls"],
+        vec!["build", "--target", "wasm", "--link", "x.a"],
+        vec!["run", "--target", "wasm", "--record", "x.ktr"],
+        vec!["run", "--target", "object"],
+        vec!["build", "--target", "wasm", "--header", "keep.h"],
+        vec!["build", "--tls", "--incremental", "cache"],
+    ] {
+        assert!(!p.run(&args, "").status.success(), "{args:?}");
+    }
+}
+
+#[test]
+fn rust_incremental_checks_source_changes() {
+    let p = Project::new("fn main() uses Console{print(42)}");
+    assert_eq!(p.ok(&["run", "--incremental", "cache"]), "42\n");
+    p.write("main.kg", "fn main() uses Console{print(57)}");
+    assert_eq!(p.ok(&["run", "--incremental", "cache"]), "57\n");
+}
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[test]
+fn native_traps_checked_integer_errors_without_a_signal() {
+    for expr in [
+        "9223372036854775807+1",
+        "-9223372036854775808-1",
+        "-(-9223372036854775808)",
+        "9223372036854775807*2",
+        "4/0",
+        "7%0",
+        "-9223372036854775808 / -1",
+        "-9223372036854775808 % -1",
+    ] {
+        let p = Project::new(&format!("fn main() uses Console{{print({expr})}}"));
+        let result = p.run(&["run", "--target", "native"], "");
+        assert_eq!(result.status.code(), Some(1), "{expr}");
+        failed(result, "integer overflow or division by zero");
+    }
+    let p = Project::new("test \"fail\"{assert(false)}");
+    failed(
+        p.run(&["test", "--target", "native"], ""),
+        "assertion failed",
+    );
+}

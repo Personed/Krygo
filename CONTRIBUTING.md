@@ -12,6 +12,7 @@ cargo run --locked -- fmt --check examples
 cargo run --locked -- test examples/tasks.kg
 cargo run --locked -- test examples/batch.kg
 cargo run --locked -- test examples/vertice/api.kg
+python3 tests/direct.py
 python3 tests/git_packages.py
 python3 tests/server.py
 python3 tests/batch.py
@@ -25,6 +26,8 @@ cargo run --locked -- test examples/vertice
 ```
 
 The compiler has no third-party crate dependencies. The optional TLS application has its own manifest template and lock under `support/tls`. Cache those crates before running the HTTPS test offline.
+
+The direct tests use Node.js and, on Linux x86-64, `cc` and `ar`. Run `python3 benchmarks/run.py` on Linux with Go and G++ installed to reproduce the [comparison suite](benchmarks/README.md).
 
 ## Compiler map
 
@@ -48,11 +51,16 @@ The compiler has no third-party crate dependencies. The optional TLS application
 | [calls.rs](src/check/calls.rs) | Infer generics and validate constructors, built-ins and calls |
 | [patterns.rs](src/check/patterns.rs) | Check coverage, scope and arm results |
 | [ir.rs](src/ir.rs) | Represent checked modules independently of Rust |
+| [lower.rs](src/backend/lower.rs) | Map checked scalar expressions to slots, calls and structured control flow |
+| [x86.rs](src/backend/x86.rs) and [elf.rs](src/backend/elf.rs) | Encode x86-64 routines, relocations, executables and object files |
+| [wasm.rs](src/backend/wasm.rs) | Write Wasm sections and instructions directly |
+| [incremental.rs](src/incremental.rs) | Check and persist function code for an explicit cache directory |
+| [direct.rs](src/direct.rs) | Select targets, link C inputs and run direct programs |
 | [emit.rs](src/emit.rs) | Lower the typed program to Rust source |
 | [runtime.rs](src/runtime.rs) | Implement checked operations and the trace protocol in generated programs |
 | [main.rs](src/main.rs) | Drive the CLI, backend, temporary directory and executable installation |
 
-The public `krygo::compile` function takes source text and a `Target`. For multiple modules, use `compile_project` with a root name, source, target and a logical-path loader. Use `compile_package` to supply local package aliases. Check mode returns an empty string after validation and skips the emitter. Application and test modes return Rust source. The CLI is responsible for invoking `rustc`.
+The public `krygo::compile` function takes source text and a `Target`. For multiple modules, use `compile_project` with a root name, source, target and a logical-path loader. Use `compile_package` to supply local package aliases. Check mode returns an empty string after validation and skips the emitter. Application and test modes return Rust source. Use `compile_binary` with a `Backend` and a `CodeCache` implementation (or `&mut ()` to disable caching) to generate direct targets. The CLI owns external processes and file I/O.
 
 Add a positive case and a diagnostic case in [compiler tests](tests/compiler.rs), [0.2 diagnostics](tests/v02.rs) or [0.3 diagnostics](tests/v03.rs) for syntax or type-system changes. Cover observable behavior in [CLI tests](tests/cli.rs). The runtime is embedded as text, so format it separately. Keep all source strings escaped at the backend boundary. For changes to the runtime protocol, test recording, successful replay, an intentional mismatch and truncated input.
 

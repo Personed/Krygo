@@ -26,7 +26,27 @@ test "names keep their accents" {
 
 This is [a complete program](examples/session.kg). The greeting has no external effects. The compiler checks that every caller of an effectful function declares the effects it uses, including indirect calls.
 
-## New in 0.5.0
+## New in 0.6.0
+
+Krygo now emits **Linux x86-64 machine code** and **WebAssembly** directly for integer and boolean programs. A downloaded compiler can build either format without a local Rust installation. Try the same [three-round scoring function](examples/native/cup.kg) in a Krygo executable, a JavaScript host and a C application.
+
+```sh
+krygo build examples/native/cup.kg --target wasm
+node examples/native/host.mjs cup.wasm
+```
+
+On Linux x86-64, compile and run directly.
+
+```sh
+krygo run examples/native/main.kg --target native
+krygo test examples/native/main.kg --target native
+```
+
+The example prints `Vértice · 68 points`. The [backend guide](docs/backends.md) covers WebAssembly exports, `extern "C"`, generated headers and incremental builds. Choose `krygo.target` in VS Code to run the same scalar programs from the editor. The [benchmark suite](benchmarks/README.md) compares all three Krygo backends with Rust, Go, Python and C++ on two checked workloads.
+
+**Scope.** The direct targets cover `Int`, `Bool`, control flow, calls, modules, tests and simple console output. Use the default Rust backend for the complete runtime, including collections, record/replay, networking and the [Vértice application](examples/vertice/README.md).
+
+## Parallel tasks and replay
 
 Read files or call APIs in parallel and replay the batch offline. A single failure can stop later batches. The package manager follows [transitive dependencies](docs/projects.md#transitive-dependencies), the [HTTP server](docs/server.md#https) can use TLS 1.3, and **F12** in [VS Code](editors/vscode/README.md) follows imports to their declarations.
 
@@ -112,7 +132,7 @@ krygo run examples/hello.kg
 krygo test examples/collections.kg
 ```
 
-To try it without installing, use `cargo run --locked -- run examples/hello.kg`. Keep `rustc` on your path for native compilation.
+To try it without installing, use `cargo run --locked -- run examples/hello.kg`. Keep `rustc` on your path for the default backend.
 
 ### Run the Vértice championship
 
@@ -164,6 +184,9 @@ Run the resulting program with `./main` on Linux or macOS, or `.\main.exe` on Wi
 | `krygo replay FILE LOG` | Replays inputs and checks outputs in order |
 | `krygo test [FILE]` | Runs the project's pure tests, stopping on the first failure |
 | `krygo build [FILE] [--tls] [-o PATH]` | Creates an optimized executable at a new path |
+| `--target rust`, `--target native`, `--target wasm` | Select a backend for build, run or test |
+| `krygo build FILE --target object --header FILE.h` | Emit a Linux x86-64 object and C declarations |
+| `--incremental DIR` | Reuse code in a trusted local directory |
 
 `FILE` can also be a project directory. The default is the current directory, using the manifest entry or `main.kg`. Build defaults to the file stem in your working directory. Choose a fresh output name to keep an older build.
 
@@ -180,9 +203,9 @@ Run the resulting program with `./main` on Linux or macOS, or `.\main.exe` on Wi
 | [HTTP](examples/http.kg) | Origin grants, response handling and offline replay |
 | [Vértice](examples/vertice/profile.kg) | Multi-file programs, persistent profiles, migration and recovery |
 
-The bootstrap compiler has its own lexer, parser, type checker and effect checker. It produces a [typed intermediate representation](src/ir.rs). A separate [emitter](src/emit.rs) lowers it to Rust. The CLI invokes `rustc` for native code generation. The [runtime](src/runtime.rs) is embedded in the generated program.
+The bootstrap compiler has its own lexer, parser, type checker and effect checker. It produces a [typed intermediate representation](src/ir.rs). The [Rust emitter](src/emit.rs) embeds the [runtime](src/runtime.rs) and invokes `rustc` through the CLI. The [direct backends](src/backend) lower checked scalar functions to slots and structured instructions, then encode them as ELF or Wasm.
 
-**0.5.0** supports a single source per dependency name. A hosted registry, automatic reconciliation of version ranges and a source-level debugger remain on the [roadmap](docs/roadmap.md). Syntax and trace formats can change before 1.0.
+**0.6.0** supports a single source per dependency name. A hosted registry, automatic reconciliation of version ranges and a source-level debugger remain on the [roadmap](docs/roadmap.md). Syntax and trace formats can change before 1.0.
 
 ## Contributing
 

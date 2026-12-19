@@ -6,7 +6,7 @@ use crate::{
 
 pub(crate) const RESERVED: &[&str] = &[
     "fn", "uses", "let", "var", "if", "else", "while", "for", "in", "return", "true", "false",
-    "struct", "test", "enum", "match", "import", "pub",
+    "struct", "test", "enum", "match", "import", "pub", "extern",
 ];
 
 pub fn module(tokens: Vec<Token>) -> Result<Module> {
@@ -53,7 +53,15 @@ fn parse(tokens: Vec<Token>, layout: Option<&mut [Layout]>) -> Result<Module> {
             continue;
         }
         let exported = p.take("pub");
-        if p.take("fn") {
+        let foreign = p.take("extern");
+        if foreign {
+            if p.here().tag != Tag::Text || p.here().value != "C" {
+                return Err(p.here().at.error("E100", "expected extern \"C\" fn"));
+            }
+            p.bump();
+            p.expect("fn")?;
+        }
+        if foreign || p.take("fn") {
             let name = p.name()?;
             if exported {
                 module.exports.push(name.clone());
@@ -71,8 +79,15 @@ fn parse(tokens: Vec<Token>, layout: Option<&mut [Layout]>) -> Result<Module> {
                     }
                 }
             }
-            let body = p.block()?;
+            let body = if foreign {
+                p.take(";");
+                vec![]
+            } else {
+                p.block()?
+            };
             module.functions.push(Function {
+                foreign: foreign.then(|| name.text.clone()),
+                exported,
                 generics,
                 name,
                 params,
