@@ -2,7 +2,7 @@
 
 [PR #10](https://github.com/Personed/Krygo/pull/10) · [Baseline v0.9.1](https://github.com/Personed/Krygo/releases/tag/v0.9.1) · [Candidate 4d85861](https://github.com/Personed/Krygo/commit/4d858615ee1c5010b9be44ef375a11300bdb6c58) · [GitHub Actions run](https://github.com/Personed/Krygo/actions/runs/50545917875)
 
-This archive captures the first implementation. [PR #10](https://github.com/Personed/Krygo/pull/10) also reports the follow-up that borrows function arguments and measures the Vértice terminal separately.
+This archive captures the first implementation. [PR #10](https://github.com/Personed/Krygo/pull/10) reports the follow-up that borrows function arguments and measures the Vértice terminal separately. The final ARM64 encoder keeps the 0.9.1 loop layout after the timings below and a [second run](https://github.com/Personed/Krygo/actions/runs/50546792269) showed longer execution times for native `calls` and `primes` on macOS.
 
 All ten programs built in less time with the default Rust backend on every runner. The median reduction was **19.9% on Linux, 15.9% on Windows and 16.3% on macOS**. The largest execution gains came from replacing single elements in a list. Numeric workloads changed much less, and some took longer.
 

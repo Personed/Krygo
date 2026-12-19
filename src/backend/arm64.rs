@@ -69,16 +69,13 @@ impl Code {
             _ => unreachable!(),
         }
     }
-    fn conditions(&mut self, s: Slot) -> (u32, u32) {
-        if let Some(cond) = self.flags.take() {
+    fn zero(&mut self, s: Slot) -> (usize, u32) {
+        let (fail, pass) = if let Some(cond) = self.flags.take() {
             (0x54000000 | (cond ^ 1), 0x54000000 | cond)
         } else {
             let r = self.operand(0, s);
             (0xb4000000 | r, 0xb5000000 | r)
-        }
-    }
-    fn zero(&mut self, s: Slot) -> (usize, u32) {
-        let (fail, pass) = self.conditions(s);
+        };
         if !self.near {
             self.emit(pass | 0x40); // skip the long branch
         }
@@ -278,29 +275,15 @@ impl Code {
                     }
                 }
                 Step::Loop(tests, body) => {
-                    // Rotate the back edge without speculating any operand
-                    // of a short-circuit condition, including the first test.
-                    let entry = self.skip();
                     let top = self.pos();
-                    self.block(body);
-                    self.here(entry);
-                    let ((last, condition), prefix) = tests.split_last().expect("loop test");
-                    let mut exits = Vec::with_capacity(prefix.len());
-                    for (test, s) in prefix {
+                    let mut exits = Vec::with_capacity(tests.len());
+                    for (test, s) in tests {
                         self.block(test);
                         exits.push(self.zero(*s));
                     }
-                    self.block(last);
-                    let (fail, pass) = self.conditions(*condition);
-                    if self.near {
-                        // Imm19 is a signed displacement in four-byte units.
-                        let offset = top.wrapping_sub(self.pos()) as u32;
-                        self.emit(pass | ((offset << 3) & 0x00ff_ffe0));
-                    } else {
-                        self.emit(fail | 0x40);
-                        let back = self.skip();
-                        self.branch(back, top, false);
-                    }
+                    self.block(body);
+                    let back = self.skip();
+                    self.branch(back, top, false);
                     for exit in exits {
                         self.patch_zero(exit);
                     }
@@ -486,7 +469,7 @@ pub(super) fn encode(unit: &Unit, cache: &mut dyn CodeCache) -> Result<Vec<u8>> 
         if f.slots > 1 << 21 {
             return Err(too_large());
         }
-        let part = fragment("arm64v4", f, unit.functions.len(), cache, || {
+        let part = fragment("arm64v3", f, unit.functions.len(), cache, || {
             Code::function(f)
         });
         let base = c.pos();

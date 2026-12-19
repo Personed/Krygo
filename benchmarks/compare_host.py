@@ -1,5 +1,6 @@
 """Compare two release compilers against identical inputs on the same host."""
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -125,6 +126,9 @@ def compare(work, compilers, case, answer, samples, build_samples, target="host"
         order.reverse()
     for label, cmd in builds.items():
         rows[label]["bytes"] = cmd[-1].stat().st_size
+        # Outside the timed region, identify programs whose generated images
+        # are identical even when process startup and scheduling differ.
+        rows[label]["sha256"] = hashlib.sha256(cmd[-1].read_bytes()).hexdigest()
         if LINUX_STATS and target == "host":
             rows[label].update(diagnostics(cmd, stdin, answer))
     return dict(workload=case, expected=answer, **rows)
