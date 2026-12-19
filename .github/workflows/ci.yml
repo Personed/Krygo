@@ -111,10 +111,22 @@ jobs:
         with:
           go-version: stable
           cache: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: Install Kotlin/JVM 2.5.0 for the comparison
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl -fsSL --retry 3 https://github.com/JetBrains/kotlin/releases/download/v2.5.0/kotlin-compiler-2.5.0.zip -o kotlin.zip
+          echo "eed3e0c994d7588d27f74e80c5623a97118006d78ed2c5bb756af97903815a27  kotlin.zip" | sha256sum --check
+          unzip -q kotlin.zip
+          echo "$RUNNER_TEMP/kotlinc/bin" >> "$GITHUB_PATH"
       - name: Compare checked workloads on one runner
         run: |
           cargo build --locked --release
           target/release/krygo fmt --check benchmarks
+          python -m unittest discover -s benchmarks
           python benchmarks/run.py
           cat target/benchmarks/summary.md >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
