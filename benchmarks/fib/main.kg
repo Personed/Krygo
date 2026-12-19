@@ -8,3 +8,9 @@ fn fib(n: Int) -> Int {
 fn main() uses Console {
     print(fib(31))
 }
+
+test "base cases and a recursive call" {
+    assert_eq(fib(0), 0)
+    assert_eq(fib(1), 1)
+    assert_eq(fib(10), 55)
+}

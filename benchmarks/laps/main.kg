@@ -1,0 +1,24 @@
+fn qualifying_time(line: String) -> Int {
+    let fields = split(line, ",")
+    let track = fields[0].unwrap_or("")
+    let ms = parse_int(fields[1].unwrap_or("")).unwrap_or(0)
+    if track == "São Paulo" && ms < 90000 {
+        return ms
+    }
+    return 0
+}
+
+fn main() uses Console {
+    let count = parse_int(input()).unwrap_or(0)
+    var total = 0
+    for i in 0..count {
+        total = total + qualifying_time(input())
+    }
+    print(total)
+}
+
+test "only São Paulo laps strictly under 90 seconds qualify" {
+    assert_eq(qualifying_time("São Paulo,89999"), 89999)
+    assert_eq(qualifying_time("São Paulo,90000"), 0)
+    assert_eq(qualifying_time("Spa,80000"), 0)
+}

@@ -2,7 +2,7 @@
 
 **A native language for programs you can replay.**
 
-[Get started](#get-started) · [Language guide](docs/language.md) · [Standard library](docs/stdlib.md) · [Projects](docs/projects.md) · [Vértice](examples/vertice/README.md) · [Replay](docs/replay.md) · [Roadmap](docs/roadmap.md) · [Português](docs/pt-BR.md)
+[Get started](#get-started) · [Language guide](docs/language.md) · [Standard library](docs/stdlib.md) · [Projects](docs/projects.md) · [Vértice](examples/vertice/README.md) · [Replay](docs/replay.md) · [Benchmarks](benchmarks/results/README.md) · [Roadmap](docs/roadmap.md) · [Português](docs/pt-BR.md)
 
 Krygo is an experimental, statically typed programming language. Functions declare access to the console, clock, files and network. Record a run once, change the code, and replay it to find the first event that changed.
 
@@ -57,7 +57,7 @@ node examples/native/host.mjs cup.wasm
 krygo run examples/native/main.kg --target native
 ```
 
-The [backend guide](docs/backends.md) covers compiler selection, WebAssembly exports, `extern "C"`, generated headers and incremental builds. The [benchmark suite](benchmarks/README.md) compares four Krygo configurations with Rust, Go, Python and C++ on two checked workloads.
+The [backend guide](docs/backends.md) covers compiler selection, WebAssembly exports, `extern "C"`, generated headers and incremental builds. The [benchmark suite](benchmarks/README.md) compares Krygo with Kotlin/JVM, Rust, Python, Go and C++ on four checked workloads, including 100,000 UTF-8 lap records. See the [measurements and raw samples](benchmarks/results/README.md) for build time, process time, memory and output size.
 
 ## Parallel tasks and replay
 

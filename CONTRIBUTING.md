@@ -28,7 +28,7 @@ cargo run --locked -- test examples/vertice
 
 The compiler has no third-party crate dependencies. The optional TLS application has its own manifest template and lock under `support/tls`. Cache those crates before running the HTTPS test offline.
 
-The direct tests use Node.js and, on Linux x86-64, `cc` and `ar`. Run `python3 benchmarks/run.py` on Linux with Go and G++ installed to reproduce the [comparison suite](benchmarks/README.md).
+The direct tests use Node.js and, on Linux x86-64, `cc` and `ar`. The [comparison suite](benchmarks/README.md) also needs Linux x86-64, Go, G++, a JDK and `kotlinc`. Run `python3 -m unittest discover -s benchmarks` and `python3 benchmarks/run.py --check-only` to verify the programs. Omit `--check-only` to collect timings and raw samples for review.
 
 ## Compiler map
 

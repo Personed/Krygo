@@ -1,0 +1,31 @@
+fn count_primes(limit: Int) -> Int {
+    if limit < 2 {
+        return 0
+    }
+    var count = 1
+    var n = 3
+    while n <= limit {
+        var d = 3
+        while d * d <= n && n % d != 0 {
+            d = d + 2
+        }
+        if d * d > n {
+            count = count + 1
+        }
+        n = n + 2
+    }
+    return count
+}
+
+fn main() uses Console {
+    print(count_primes(1000000))
+}
+
+test "include the upper bound and reject perfect squares" {
+    assert_eq(count_primes(1), 0)
+    assert_eq(count_primes(2), 1)
+    assert_eq(count_primes(3), 2)
+    assert_eq(count_primes(9), 4)
+    assert_eq(count_primes(49), 15)
+    assert_eq(count_primes(100), 25)
+}
