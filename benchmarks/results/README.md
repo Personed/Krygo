@@ -1,5 +1,7 @@
 # Krygo 0.7.0 benchmark results
 
+See the [C11 comparison against this release](c11/README.md) for the optimized backend, including allocation counts.
+
 [Source at dc966a4](https://github.com/Personed/Krygo/tree/dc966a48db54fa44bf60b7ad5ea0a96fcf33b7de/benchmarks) · [Method and reproduction](../README.md) · [CI run](https://github.com/Personed/Krygo/actions/runs/50502248492)
 
 On 19 December 2026, two Linux x86-64 hosts ran the same four programs in 34 configurations. Each host recorded 306 process times and 90 build times. Every warm-up and measured execution returned the expected answer.

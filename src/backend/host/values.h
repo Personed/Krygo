@@ -186,7 +186,11 @@ static V k_math_sqrt(V x) {
 }
 
 /* Sequences, records and sorted key/value pairs are immutable. */
-static char *bytes(V x) { return (char *)x.obj->data; }
+/* A literal stores its static bytes in tag. Heap strings have a null
+ * tag and own their trailing bytes. Both representations include a NUL. */
+static const char *bytes(V x) {
+    return x.obj->tag ? x.obj->tag : (const char *)x.obj->data;
+}
 static int compare(V a, V b) {
     if (a.kind!=KG_STRING) return (a.i>b.i) - (a.i<b.i);
     size_t n=count(a), m=count(b);
@@ -199,7 +203,8 @@ static bool equal(V a, V b) {
         case KG_UNIT: return true;
         case KG_FLOATVAL: return a.f==b.f;
         case KG_INTVAL: case KG_BOOLEAN: return a.i==b.i;
-        case KG_STRING: return compare(a,b)==0;
+        case KG_STRING:
+            return a.obj==b.obj || (count(a)==count(b) && !memcmp(bytes(a),bytes(b),count(a)));
         default:
             if (a.obj->len!=b.obj->len || !tagged(a,b.obj->tag)) return false;
             for (size_t i=0; i<a.obj->len; i++)
@@ -221,14 +226,22 @@ static size_t lower_bound(V map, V key) {
     }
     return lo*2;
 }
-static V k_get(V v, V key) {
+static const V *lookup(V v, V key) {
     if (v.kind==KG_MAP) {
         size_t at=lower_bound(v,key);
-        if (at==v.obj->len || !equal(child(v,at),key)) return none();
-        return some(child(v,at+1));
+        if (at==v.obj->len || !equal(child(v,at),key)) return NULL;
+        return &v.obj->data[at+1];
     }
-    if (key.i<0 || (uint64_t)key.i>=count(v)) return none();
-    return some(child(v,(size_t)key.i));
+    if (key.i<0 || (uint64_t)key.i>=count(v)) return NULL;
+    return &v.obj->data[(size_t)key.i];
+}
+static V k_get(V v, V key) {
+    const V *p=lookup(v,key);
+    return p ? some(*p) : none();
+}
+static V k_get_or(V v, V key, V fallback) {
+    const V *p=lookup(v,key);
+    return p ? *p : fallback;
 }
 static V k_contains(V v,V x) {
     if (v.kind==KG_MAP) {

@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Emit independent locals and typed comparisons for scalar C11 code. Checked integer operations and short-circuit evaluation are unchanged.
+- Share string literals, avoid temporary containers in text operations and reduce allocation pressure when immediately consuming a lookup or integer parse with `unwrap_or`.
+- [Compare the C11 backend with 0.7.0](benchmarks/results/c11/README.md), including timing, compiler output size and allocation counts.
+
 ## 0.7.0 · December 19, 2026
 
 - Build local PE, Mach-O and ELF executables with [`--target native`](docs/backends.md). The `host` path emits C11 from checked Krygo and invokes a local GCC or Clang driver.

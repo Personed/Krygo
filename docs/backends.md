@@ -36,7 +36,13 @@ Float operations use binary64, including IEEE comparisons. Formatting uses the C
 
 Every expression is evaluated once, in source order. The emitter generates explicit branches for short-circuit evaluation and early returns for `?`. Type parameters use the same runtime value representation after static checking. Values share immutable storage. Collection updates copy the affected container and preserve earlier snapshots.
 
-Krygo's [host runtime](../src/backend/host/values.h) traces live frame slots with an iterative mark-and-sweep collector. It clears expired temporaries, checks the allocation threshold at statement and loop boundaries and reclaims unreachable blocks. Scalar-only functions can omit root registration. The collector starts at 64 KiB and adjusts the next threshold to twice the retained heap plus 64 KiB. Set `KRYGO_MEMORY_STATS=1` for live bytes after final collection, peak allocated object bytes and collection count. These measurements exclude stack frames, transient I/O buffers and system library allocations.
+Krygo's [host runtime](../src/backend/host/values.h) traces live frame slots with an iterative mark-and-sweep collector. It clears expired temporaries, checks the allocation threshold at statement and loop boundaries and reclaims unreachable blocks. Scalar-only functions use named C locals so the C compiler can keep them in registers. Functions with managed values use contiguous slots for the collector. The collector starts at 64 KiB and adjusts the next threshold to twice the retained heap plus 64 KiB. Set `KRYGO_MEMORY_STATS=1` for live bytes after final collection, peak allocated object bytes and collection count. These measurements exclude stack frames, static literals, transient I/O buffers and system library allocations.
+
+The C11 emitter shares identical string literals across the generated program. These immutable strings live in static storage. Runtime strings still carry an explicit byte length, including when they contain a NUL. Short input lines use a stack buffer. Longer lines are assembled before validation so a multibyte character can cross a chunk boundary. Empty delimiters split at Unicode scalar boundaries.
+
+When an indexed lookup or `parse_int` is immediately followed by `unwrap_or`, the host can return the selected value without allocating the intermediate variant. The fallback expression is still evaluated on success. A stored `Option` or `Result` retains its normal representation.
+
+The [paired C11 comparison](../benchmarks/README.md#compare-two-c11-builds) measures allocation calls separately from process timings.
 
 ### A first scalar program
 
