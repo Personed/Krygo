@@ -40,9 +40,9 @@ def stage():
         "Use krygo new demo, then krygo check demo to check your setup.\n\n"
         "The default backend needs stable Rust and a native linker.\n"
         "Use --target wasm for scalar programs (run and test require Node.js).\n"
-        "Use --target native for local programs without rustc. Install GCC or Clang.\n"
-        "On Windows use MinGW-w64 gcc. Set CC to override the compiler path.\n"
-        "Use --target elf for direct Linux x86-64 scalar binaries.\n"
+        "Use --target native for scalar programs without another compiler or linker.\n"
+        "For C11 install GCC or Clang (MinGW-w64 GCC on Windows). Set CC to override.\n"
+        "Cross-build with --target elf (Linux x64), pe (Windows x64) or macho (macOS ARM64).\n"
         "Optional HTTPS builds require Cargo, Rust 1.85+ and a C toolchain.\n"
         "Remote packages require Git. Outbound HTTP uses curl.\n"
         f"Read the guide at https://github.com/Personed/Krygo/blob/{commit}/README.md\n",

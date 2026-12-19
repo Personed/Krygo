@@ -46,8 +46,20 @@ impl Code {
         let mut hot: Vec<_> = (0..f.slots).filter(|&s| reads[s] > 1).collect();
         hot.sort_by_key(|&s| std::cmp::Reverse(reads[s]));
         self.registers.resize(f.slots, None);
+        let mut hot = hot.into_iter();
+        if !opt::calls(&f.body) {
+            // RAX, RCX and RDX are arithmetic scratch. Do not clobber
+            // incoming arguments while assigning the parameter slots.
+            for reg in [10, 11, 7, 6, 8, 9] {
+                if ARGS[..f.params].contains(&reg) {
+                    continue;
+                }
+                let Some(s) = hot.next() else { break };
+                self.registers[s] = Some(reg);
+            }
+        }
         // RBX, R12-R15 survive calls to both Krygo and external C functions.
-        for (slot, reg) in hot.into_iter().zip([3, 12, 13, 14, 15]) {
+        for (slot, reg) in hot.zip([3, 12, 13, 14, 15]) {
             self.registers[slot] = Some(reg);
             self.saved.push((slot, reg));
             self.frame(reg, slot, 0x89);
@@ -315,7 +327,7 @@ pub(super) fn encode(unit: &Unit, backend: Backend, cache: &mut dyn CodeCache) -
             layout.push((0, 0));
             continue;
         }
-        let part = fragment("sysv3", f, unit.functions.len(), cache, || {
+        let part = fragment("sysv4", f, unit.functions.len(), cache, || {
             let c = Code::function(f);
             Fragment {
                 bytes: c.b,

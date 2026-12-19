@@ -224,6 +224,16 @@ fn prune(body: &mut Block, reads: &[u64]) {
     });
 }
 
+// Leaf functions can keep hot slots in volatile registers. Output helpers
+// are calls too. A failed check or arithmetic trap never returns.
+pub(super) fn calls(body: &Block) -> bool {
+    body.iter().any(|op| match op {
+        Step::Call(..) | Step::Text(..) | Step::Number(..) => true,
+        Step::If(_, a, b) | Step::Loop(a, _, b) => calls(a) || calls(b),
+        _ => false,
+    })
+}
+
 // Frequency estimate for register placement. Weights saturate for deep loops.
 pub(super) fn count_reads(body: &Block, reads: &mut [u64], weight: u64) {
     let bump = |scores: &mut [u64], s: Slot, w: u64| scores[s] = scores[s].saturating_add(w);

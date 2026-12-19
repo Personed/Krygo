@@ -135,6 +135,28 @@ def verify_macho(data):
     assert data[cd + hashes:] == expected
 
 
+def arithmetic_vectors():
+    # Keep the operations inside a function so constant folding cannot
+    # answer for the target's multiplication, comparison and division code.
+    cases = [(i, j) for i in (-1073741823, -7, -1, 0, 1, 7, 1073741823)
+             for j in (-1000000001, -3, -1, 1, 3, 1000000001)]
+    cases.extend([(-(1 << 62), 2), ((1 << 62) - 1, -2)])
+    source = """
+fn probe(a:Int,b:Int) uses Console {
+    print(a+b) print(a-b) print(a*b) print(a/b) print(a%b)
+    print(a==b) print(a!=b) print(a<b) print(a<=b) print(a>b) print(a>=b)
+}
+fn main() uses Console {
+"""
+    expected = []
+    for a, b in cases:
+        source += f"probe({a},{b})\n"
+        q = abs(a) // abs(b) * (-1 if (a < 0) != (b < 0) else 1)
+        expected.extend([a+b, a-b, a*b, q, a-q*b, a == b, a != b, a < b,
+                         a <= b, a > b, a >= b])
+    return source + "}", [str(x).lower() for x in expected]
+
+
 def exercise(root):
     def run(*args, direct=True):
         env = os.environ.copy()
@@ -166,8 +188,13 @@ def exercise(root):
         assert run(CLI, "run", SAMPLES / "main.kg", "--target", target) == "Vértice · 68 points\n"
         print(f"{target} matched Rust for recursion, branches, short circuit, UTF-8 and integer limits")
 
+    arithmetic, expected = arithmetic_vectors()
+    (root / "vectors.kg").write_text(arithmetic)
     (root / "tail.kg").write_text(TAIL)
     for target in ([LOCAL, "wasm"] if LOCAL else ["wasm"]):
+        actual = run(CLI, "run", "vectors.kg", "--target", target)
+        assert actual.splitlines() == expected, target
+        print(f"{target} matched {len(expected)} signed arithmetic and comparison results")
         assert run(CLI, "run", "tail.kg", "--target", target) == "83\n0\n10\n1\n11\n2\n12\n20\n"
     if LOCAL:
         # Cross 4 KiB stack pages, the 4096-slot addressing boundary and

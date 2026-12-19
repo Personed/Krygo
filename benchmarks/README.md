@@ -56,11 +56,14 @@ These are end-to-end CLI measurements. They do not estimate steady-state JVM thr
 Use Git, Python 3.12, Cargo, stable Rust and a C compiler in a clean checkout. Choose GCC on Linux, Apple Clang on macOS or MinGW-w64 GCC on Windows. The Linux x86-64 diagnostics require a GNU-compatible linker with `--wrap`. Use `python` in place of `python3` on Windows.
 
 ```sh
-git worktree add --detach ../krygo-071 v0.7.1
+cargo fetch --locked
+git worktree add --detach ../krygo-071 8242478fa9b6394a9df9ea594d12e352fb3185bf
 python3 -X utf8 benchmarks/compare_host.py --baseline ../krygo-071 --build-samples 12 --samples 60
 ```
 
-The runner builds both Krygo compilers in release mode. Each compiler builds the same nine programs with `--target host`. The four cases above are joined by five additional workloads. The [reference tests](test_compare_host.py) independently calculate the collection, text and telemetry checksums.
+The example uses the merged base of 0.8 after #5 and #4. Choose another commit to change the baseline. The runner builds both compilers offline in release mode. Fetch the baseline's locked dependencies too if necessary.
+
+Each compiler builds ten programs with `--target host`. The four cases above are joined by six additional workloads. The [reference tests](test_compare_host.py) independently calculate the collection, text and telemetry checksums.
 
 | Workload | Operations | Required stdout |
 | --- | --- | ---: |
@@ -68,13 +71,16 @@ The runner builds both Krygo compilers in release mode. Each compiler builds the
 | [list](host/list.kg) | Append 4,096 lap times, keep the original session, update each time and sum both versions | `737130486` |
 | [map](host/map.kg) | Apply 16,384 awards to 1,024 drivers, preserve the standings, remove 256 entries and sum the original points and ID-weighted remaining scores | `81995244` |
 | [strings](host/strings.kg) | Assemble and trim 80,000 multilingual race messages. Measure the feed and the new messages in Unicode scalar values and detect the finish flag | `6799862` |
+| [inspect](host/inspect.kg) | Append 4,096 laps and pass the list into a function to read the most recent lap after each append | `368503818` |
 | [gc](host/gc.kg) | Replace 250,000 telemetry records in a 128-entry window. Keep a snapshot every 4,096 updates and read sector times from both windows | `62040586285` |
 
-The new cases include allocation, garbage collection and process startup. Lists grow incrementally. Driver IDs repeat, so most map writes replace an existing score. Random insertion into a large ordered map can still require moving a suffix of the table.
+The runner also compares `--target native` on `race`, `fib`, `primes` and [calls](calls/main.kg). The last case invokes a checked scoring helper 6,000,000 times and must print `54000021000000`. On the 0.8 base, Windows and macOS used C11 for native scalar builds. The candidate uses direct machine code there. Linux x86-64 uses direct ELF on both sides. Consider build cost, file size and execution separately.
 
-The runner discards the first build and the first execution of each program. Both sample counts must be even so that each version goes first equally often. Every build creates a fresh executable without Krygo's incremental cache. Build times include compiler startup, C compilation and linking. The runner measures the resulting executable in bytes. The separate `compiler_bytes` field records the sizes of the two Krygo CLIs.
+The C11 cases include allocation, garbage collection and process startup. Lists grow incrementally. Driver IDs repeat, so most map writes replace an existing score. Random insertion into a large ordered map can still require moving a suffix of the table.
 
-By default, each version gets six builds and 20 process launches per case. The runner writes a report and raw data to `target/host-comparison`. Use `--out` to choose another directory. Linux uses [the timing helper](measure.c). On Windows and macOS the Python timer includes process creation, output capture and exit. Compare versions within one system.
+The runner discards the first build and the first execution of each program. Both sample counts must be even so that each version goes first equally often. Every build creates a fresh executable without Krygo's incremental cache. Build times include compiler startup and any C compilation and linking. The runner measures the resulting executable in bytes. The separate `compiler_bytes` field records the sizes of the two Krygo CLIs.
+
+By default, each version gets six builds and 20 process launches per case. The runner writes the C11 report and samples to `target/host-comparison` and the native report and samples to its `native/` subdirectory. Use `--out` to choose another directory. Linux uses [the timing helper](measure.c). On Windows and macOS the Python timer includes process creation, output capture and exit. Compare versions within one system.
 
 On pull requests, CI compares the proposed merge with its base. Download `krygo-c11-Windows-X64`, `krygo-c11-macOS-ARM64` or the `c11/` directory inside `krygo-benchmarks-linux-x64`.
 

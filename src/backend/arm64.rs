@@ -9,6 +9,8 @@ const ERRNO: u32 = ASSERT - 3;
 #[derive(Default)]
 struct Code {
     part: Fragment,
+    near: bool,
+    guards: Vec<(usize, u32)>,
     registers: Vec<Option<u32>>,
     saved: Vec<(Slot, u32)>,
 }
@@ -42,9 +44,31 @@ impl Code {
     fn call(&mut self, id: u32) {
         self.reference(id, 0x94000000);
     }
-    fn guard(&mut self, ok: u32) {
-        self.emit(0x54000040 | ok); // b.cond +8
-        self.reference(ARITH, 0x14000000);
+    // Conditional branches reach ±1 MiB. Use one local arithmetic
+    // trampoline per ordinary function, keeping the hot path fall-through.
+    // Oversize functions are re-encoded with long branches below.
+    fn guard(&mut self, fail: u32) {
+        if self.near {
+            self.guards.push((self.pos(), fail));
+            self.emit(0);
+        } else {
+            self.emit(0x54000040 | (fail ^ 1));
+            self.reference(ARITH, 0x14000000);
+        }
+    }
+    fn zero(&mut self, s: Slot) -> (usize, u32) {
+        let r = self.operand(0, s);
+        if !self.near {
+            self.emit(0xb5000040 | r);
+        }
+        (self.skip(), r)
+    }
+    fn patch_zero(&mut self, (at, r): (usize, u32)) {
+        if self.near {
+            self.set(at, 0xb4000000 | (((self.pos() - at) as u32) << 3) | r);
+        } else {
+            self.here(at);
+        }
     }
     fn constant(&mut self, rd: u32, value: u64) {
         for half in 0..4 {
@@ -74,9 +98,19 @@ impl Code {
             self.frame(s, rd, true);
         }
     }
+    fn operand(&mut self, scratch: u32, s: Slot) -> u32 {
+        if let Some(r) = self.registers[s] {
+            r
+        } else {
+            self.frame(s, scratch, true);
+            scratch
+        }
+    }
     fn save(&mut self, s: Slot, rs: u32) {
         if let Some(r) = self.registers[s] {
-            self.emit(0xaa0003e0 | (rs << 16) | r);
+            if rs != r {
+                self.emit(0xaa0003e0 | (rs << 16) | r);
+            }
         } else {
             self.frame(s, rs, false);
         }
@@ -95,27 +129,37 @@ impl Code {
         self.emit(0xa8c17bfd); // ldp x29,x30,[sp],16
         self.emit(0xd65f03c0);
     }
-    fn calc(&mut self, op: &str) {
+    fn calc(&mut self, op: &str, d: Slot, l: Slot, r: Slot) {
+        let a = self.operand(0, l);
+        let b = self.operand(1, r);
+        let rd = self.registers[d].unwrap_or(0);
+        let pair = (a << 5) | (b << 16);
         match op {
             "+" | "-" => {
-                self.emit(if op == "+" { 0xab010000 } else { 0xeb010000 });
-                self.guard(7); // vc
+                let ins = if op == "+" { 0xab000000 } else { 0xeb000000 };
+                self.emit(ins | pair | rd);
+                self.guard(6); // vs
             }
             "*" => {
-                self.emit(0x9b417c02); // smulh x2,x0,x1
-                self.emit(0x9b017c00); // mul x0,x0,x1
-                self.emit(0xeb80fc5f); // cmp x2,x0,asr #63
-                self.guard(0);
+                self.emit(0x9b407c02 | pair); // smulh x2,a,b
+                self.emit(0x9b007c00 | pair | rd);
+                self.emit(0xeb80fc5f | (rd << 16)); // cmp x2,rd,asr #63
+                self.guard(1); // ne
             }
             "/" | "%" => {
-                self.emit(0xb5000041); // cbnz x1,+8
-                self.reference(ARITH, 0x14000000);
-                self.emit(0xb100043f); // cmn x1,#1
-                self.emit(0x54000081); // b.ne +16
-                self.emit(0xeb0003ff); // negs xzr,x0 (overflow iff MIN)
-                self.guard(7);
-                self.emit(0x9ac10c02); // sdiv x2,x0,x1
-                self.emit(if op == "/" { 0xaa0203e0 } else { 0x9b018040 }); // x2 or x0-x2*x1
+                self.emit(0xf100001f | (b << 5)); // cmp b,#0
+                self.guard(0);
+                self.emit(0xb100041f | (b << 5)); // cmn b,#1
+                                                  // For b == -1, MIN is the sole value that overflows 0-a.
+                                                  // Otherwise clear V, avoiding a branch on the divisor.
+                self.emit(0xfa4003e0 | (a << 16)); // ccmp xzr,a,#0,eq
+                self.guard(6);
+                if op == "/" {
+                    self.emit(0x9ac00c00 | pair | rd);
+                } else {
+                    self.emit(0x9ac00c02 | pair);
+                    self.emit(0x9b008040 | (b << 16) | (a << 10) | rd); // msub rd,x2,b,a
+                }
             }
             _ => {
                 let cond = match op {
@@ -127,10 +171,11 @@ impl Code {
                     "<=" => 13,
                     _ => unreachable!(),
                 };
-                self.emit(0xeb01001f); // cmp x0,x1
-                self.emit(0x9a9f07e0 | ((cond ^ 1) << 12)); // cset x0,cond
+                self.emit(0xeb00001f | pair);
+                self.emit(0x9a9f07e0 | ((cond ^ 1) << 12) | rd);
             }
         }
+        self.save(d, rd);
     }
     fn text(&mut self, fd: u64, offset: usize, len: usize) {
         self.reference(DATA, 0); // adrp x1, literals; add x1,x1,#lo12
@@ -147,19 +192,15 @@ impl Code {
         for step in body {
             match step {
                 Step::Const(d, n) => {
-                    self.constant(0, *n as u64);
-                    self.save(*d, 0);
+                    let r = self.registers[*d].unwrap_or(0);
+                    self.constant(r, *n as u64);
+                    self.save(*d, r);
                 }
                 Step::Copy(d, s) => {
-                    self.load(0, *s);
-                    self.save(*d, 0);
+                    let r = self.operand(0, *s);
+                    self.save(*d, r);
                 }
-                Step::Calc(d, op, l, r) => {
-                    self.load(0, *l);
-                    self.load(1, *r);
-                    self.calc(op);
-                    self.save(*d, 0);
-                }
+                Step::Calc(d, op, l, r) => self.calc(op, *d, *l, *r),
                 Step::Call(d, id, args) => {
                     for (r, &s) in args.iter().enumerate() {
                         self.load(r as u32, s);
@@ -171,15 +212,13 @@ impl Code {
                 }
                 Step::Return(v) => self.ret(*v),
                 Step::If(s, yes, no) => {
-                    self.load(0, *s);
-                    self.emit(0xb5000040); // cbnz x0,+8
-                    let skip = self.skip();
+                    let skip = self.zero(*s);
                     self.block(yes);
                     if no.is_empty() {
-                        self.here(skip);
+                        self.patch_zero(skip);
                     } else {
                         let end = self.skip();
-                        self.here(skip);
+                        self.patch_zero(skip);
                         self.block(no);
                         self.here(end);
                     }
@@ -187,13 +226,11 @@ impl Code {
                 Step::Loop(test, s, body) => {
                     let top = self.pos();
                     self.block(test);
-                    self.load(0, *s);
-                    self.emit(0xb5000040);
-                    let done = self.skip();
+                    let done = self.zero(*s);
                     self.block(body);
                     let back = self.skip();
                     self.branch(back, top, false);
-                    self.here(done);
+                    self.patch_zero(done);
                 }
                 Step::Check(s) => {
                     self.load(0, *s);
@@ -209,7 +246,18 @@ impl Code {
         }
     }
     fn function(f: &Func) -> Fragment {
-        let mut c = Self::default();
+        let c = Self::assemble(f, true);
+        if c.pos() >= 1 << 20 {
+            Self::assemble(f, false).part
+        } else {
+            c.part
+        }
+    }
+    fn assemble(f: &Func, near: bool) -> Self {
+        let mut c = Self {
+            near,
+            ..Self::default()
+        };
         c.emit(0xa9bf7bfd);
         c.emit(0x910003fd);
         let mut size = f.slots.div_ceil(2) * 16;
@@ -220,10 +268,19 @@ impl Code {
         }
         let mut reads = vec![0; f.slots];
         opt::count_reads(&f.body, &mut reads, 1);
-        let mut hot: Vec<_> = (0..f.slots).filter(|&s| reads[s] > 1).collect();
+        // Leaf functions can use volatile registers without saving them.
+        // Reserve x0..x5 for arguments and scratch, x8 for large frames.
+        let mut hot: Vec<_> = (0..f.slots).filter(|&s| reads[s] != 0).collect();
         hot.sort_by_key(|&s| std::cmp::Reverse(reads[s]));
         c.registers.resize(f.slots, None);
-        for (slot, r) in hot.into_iter().zip(19..=28) {
+        let mut hot = hot.into_iter();
+        if !opt::calls(&f.body) {
+            for r in [6, 7, 9, 10, 11, 12, 13, 14, 15, 16, 17] {
+                let Some(s) = hot.next() else { break };
+                c.registers[s] = Some(r);
+            }
+        }
+        for (slot, r) in hot.take_while(|&s| reads[s] > 1).zip(19..=28) {
             c.frame(slot, r, false);
             c.registers[slot] = Some(r);
             c.saved.push((slot, r));
@@ -235,7 +292,14 @@ impl Code {
         if !matches!(f.body.last(), Some(Step::Return(_))) {
             c.ret(None);
         }
-        c.part
+        if !c.guards.is_empty() {
+            let trap = c.pos();
+            for (at, cond) in std::mem::take(&mut c.guards) {
+                c.set(at, 0x54000000 | (((trap - at) as u32) << 3) | cond);
+            }
+            c.reference(ARITH, 0x14000000);
+        }
+        c
     }
     // x0 = fd, x1 = bytes, x2 = length. Save all three across libSystem.
     fn writer(&mut self) -> usize {
@@ -339,7 +403,7 @@ pub(super) fn encode(unit: &Unit, cache: &mut dyn CodeCache) -> Result<Vec<u8>> 
         if f.slots > 1 << 21 {
             return Err(too_large());
         }
-        let part = fragment("arm64v1", f, unit.functions.len(), cache, || {
+        let part = fragment("arm64v2", f, unit.functions.len(), cache, || {
             Code::function(f)
         });
         let base = c.pos();

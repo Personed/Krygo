@@ -26,9 +26,24 @@ test "names keep their accents" {
 
 This is [a complete program](examples/session.kg). The greeting has no external effects. The compiler checks that every caller of an effectful function declares the effects it uses, including indirect calls.
 
-## C11 development builds
+## Krygo 0.8.0
 
-The [latest nine-program comparison](benchmarks/results/text-gc/README.md) measures C11 compilation, UTF-8 and garbage collection after the collection changes below. On the Linux CI runner, the geometric mean of build times fell **12.0%**. The multilingual race feed ran **3.17× faster** and the telemetry workload **1.27× faster**. In the latter test, allocator calls dropped from 500,335 to 6,809. Peak managed memory including cached blocks rose from 165,568 to 166,624 bytes. The largest build regression was the macOS race feed (+22.2%).
+Build the same [scoring program](examples/native/main.kg) for Linux, Windows and Apple silicon from any of the three systems. A prebuilt Krygo compiler can generate these [scalar programs](docs/backends.md#direct-language-subset) on its own.
+
+```sh
+krygo build examples/native/main.kg --target elf
+krygo build examples/native/main.kg --target pe
+krygo build examples/native/main.kg --target macho
+krygo run examples/native/main.kg --target native
+```
+
+The three builds produce `main.elf`, `main.exe` and `main.macho`. The last command selects the local format and prints `Vértice · 68 points`. For lists, maps, files and other managed values, `native` still uses a C compiler. The full Rust backend remains the default.
+
+The direct encoders inline short helpers in loops and turn final self-calls into loops. The C11 backend can read a collection across a scalar call without forcing a copy on the next update. [Compare builds and execution](benchmarks/README.md#compare-two-c11-builds) with the base of the 0.8 changes.
+
+### C11 improvements since 0.7.1
+
+The [nine-program comparison](benchmarks/results/text-gc/README.md) measures C11 compilation, UTF-8 and garbage collection after the collection changes below. On the Linux CI runner, the geometric mean of build times fell **12.0%**. The multilingual race feed ran **3.17× faster** and the telemetry workload **1.27× faster**. In the latter test, allocator calls dropped from 500,335 to 6,809. Peak managed memory including cached blocks rose from 165,568 to 166,624 bytes. The largest build regression was the macOS race feed (+22.2%).
 
 The preceding collection changes let the compiler reuse storage when a program updates its own lists, arrays and ordered maps. In [paired collection benchmarks](benchmarks/results/collections/README.md) on Linux, Windows and macOS, the 4,096-lap list ran **6.71–31.84× faster** and the score table ran **4.72–19.69× faster**. The score table took **4.1–17.7% longer to compile**. These measurements compare development commits after 0.7.1.
 
@@ -57,8 +72,8 @@ The C11 runtime supports UTF-8 strings, floats, arrays, lists, ordered maps, rec
 
 ### Choosing a target
 
-- `native` chooses the system executable format. On Linux x86-64, scalar programs still use the built-in ELF encoder. `host` always uses the C toolchain.
-- `elf`, `object` and `wasm` use direct encoders for a [scalar subset](docs/backends.md#direct-language-subset). The optimizer folds checked constants, prunes unreachable branches and keeps frequently read x86-64 values in registers.
+- `native` chooses the system executable format. Eligible programs use direct ELF on Linux x86-64, PE on Windows x86-64 and Mach-O on macOS ARM64. `host` always uses the C toolchain.
+- `elf`, `pe`, `macho`, `object` and `wasm` use direct encoders for a [scalar subset](docs/backends.md#direct-language-subset). The optimizer folds checked constants, prunes unreachable branches and keeps frequently read x86-64 and ARM64 values in registers.
 - `rust` remains the default for the full runtime, including record/replay, clocks, tasks, HTTP and TLS.
 
 Try [the same scoring function](examples/native/cup.kg) in WebAssembly or run it directly.
@@ -147,11 +162,12 @@ Try [the collection example](examples/collections.kg) for records, ordered maps,
 
 ## Get started
 
-Download [Krygo 0.7.1](https://github.com/Personed/Krygo/releases/tag/v0.7.1) for **Linux x86-64**, **Windows x86-64** or **macOS ARM64**. Check the ZIP against the release's `SHA256SUMS`, extract it and follow `INSTALL.txt`. Each ZIP also includes a checksum for its executable. Install the [VS Code extension](editors/vscode/README.md) from the accompanying VSIX.
+Download the [latest published release](https://github.com/Personed/Krygo/releases/latest) for **Linux x86-64**, **Windows x86-64** or **macOS ARM64**. Check the ZIP against the release's `SHA256SUMS`, extract it and follow `INSTALL.txt`. Each ZIP also includes a checksum for its executable. Install the [VS Code extension](editors/vscode/README.md) from the accompanying VSIX.
 
-To build the compiler from source, install Rust 1.80 or later, Cargo and a native linker. The compiler itself has no third-party crate dependencies. [TLS builds](docs/server.md#https) additionally use Cargo, Rust 1.85+, a C toolchain and pinned rustls dependencies. The HTTP client uses system `curl`. Remote packages require Git. From the repository root, run
+To build the compiler from source, install Rust 1.80 or later, Cargo and a native linker. Cargo fetches the locked `sha2` dependency for the Mach-O ad hoc signature. For a pre-release feature, build the matching checkout. [TLS builds](docs/server.md#https) additionally use Cargo, Rust 1.85+, a C toolchain and pinned rustls dependencies. The HTTP client uses system `curl`. Remote packages require Git. From the repository root, run
 
 ```sh
+cargo fetch --locked
 cargo install --path . --locked --offline
 krygo run examples/hello.kg
 krygo test examples/collections.kg

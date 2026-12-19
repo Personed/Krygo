@@ -67,6 +67,44 @@ fn incremental_reuses_functions_relinks_and_recovers_from_damage() {
 }
 
 #[test]
+fn changed_inline_helper_invalidates_cached_loop_but_not_its_caller() {
+    for target in ["elf", "pe", "macho", "wasm", "object"] {
+        let p = Project::new("");
+        let build = |op: &str, file: &str, expected: &str| {
+            p.write(
+                "main.kg",
+                &format!(
+                    "fn step(x:Int)->Int{{return x{op}2}}
+            fn repeat(n:Int)->Int{{var x=1 for i in 0..n {{x=step(x)}} return x}}
+            fn main() uses Console {{print(repeat(6))}}"
+                ),
+            );
+            let r = p.run(
+                &[
+                    "build",
+                    "--target",
+                    target,
+                    "--incremental",
+                    "cache",
+                    "-o",
+                    file,
+                ],
+                "",
+            );
+            let stats = String::from_utf8_lossy(&r.stderr);
+            assert!(stats.contains(expected), "{target}: {stats}");
+            success(r);
+        };
+        build("+", "old", "0 reused, 3 compiled");
+        build("*", "new", "1 reused, 2 compiled");
+        p.ok(&["build", "--target", target, "-o", "clean"]);
+        let read = |name: &str| fs::read(p.0.join(name)).unwrap();
+        assert_ne!(read("old"), read("new"));
+        assert_eq!(read("new"), read("clean"));
+    }
+}
+
+#[test]
 fn direct_compilation_needs_no_toolchain_and_protects_existing_paths() {
     let p = Project::new(include_str!("../../examples/hello.kg"));
     for (target, name) in [
