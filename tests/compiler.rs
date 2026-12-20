@@ -254,3 +254,29 @@ fn last_element_scalar_replacement_requires_a_non_escaping_binding() {
     assert!(code.contains("&mut v_saved, |v_i|"));
     assert!(!code.contains("fn spawn_task"));
 }
+
+#[test]
+fn pointwise_fusion_rejects_cross_index_reads_and_observable_mutations() {
+    let app = include_str!("../benchmarks/host/list.kg");
+    let fused = |s: &str| {
+        compile(s, Target::Application)
+            .unwrap()
+            .contains("folded.and_then")
+    };
+    assert!(fused(app));
+    assert!(!fused(&app.replace(
+        "laps[i].unwrap_or(0) + 5",
+        "laps[i-1].unwrap_or(0) + 5"
+    )));
+    assert!(!fused(
+        &app.replace("print(total)", "print(total) print(len(original))")
+    ));
+    assert!(!fused(&app.replace(
+        "print(total)",
+        "print(total) print(laps[1].unwrap_or(0))"
+    )));
+    assert!(!fused(&app.replace("set(laps, i,", "set(laps, 0,")));
+    assert!(!fused(
+        &app.replace("let adjusted =", "print(i) let adjusted =")
+    ));
+}

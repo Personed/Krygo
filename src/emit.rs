@@ -1,6 +1,7 @@
 //! Rust bootstrap backend. Only checked IR crosses this boundary.
 use crate::{ir::*, Target};
 use std::fmt::Write;
+mod fusion;
 mod lists;
 
 fn ty(t: &Ty) -> String {
@@ -450,7 +451,13 @@ fn selected_adjustment<'a>(
 
 fn block(stmts: &Block) -> String {
     let mut out = String::from("{\n");
-    for (index, stmt) in stmts.iter().enumerate() {
+    let mut iter = stmts.iter().enumerate();
+    while let Some((index, stmt)) = iter.next() {
+        if let Some(code) = fusion::reduce(stmts, index) {
+            writeln!(out, "{code}").unwrap();
+            iter.nth(2); // the other three statements in the fused pair
+            continue;
+        }
         match stmt {
             Stmt::Let(n, mutable, v) => {
                 if !mutable {

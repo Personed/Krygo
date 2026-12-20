@@ -202,3 +202,67 @@ fn borrowed_access_preserves_snapshots_and_text_ownership() {
     );
     assert_eq!(success(built(&p)), "eager\n");
 }
+
+#[test]
+fn fused_list_reductions_keep_the_original_error_order() {
+    // A failure in the second update takes precedence over the earlier
+    // iteration's failed reduction. With a valid update, report the fold.
+    let src = r#"fn main() uses Console {
+        var items=[1,9223372036854775807]
+        let old=items
+        for i in 0..len(items) {
+            let next=items[i].unwrap_or(0)+1
+            items=set(items,i,next).unwrap_or(items)
+        }
+        var count=9223372036854775807
+        for j in 0..len(items) {
+            count=count+old[j].unwrap_or(3)+items[j].unwrap_or(0)
+        }
+        print(count)
+    }"#;
+    let f = |source: &str, line: usize| {
+        let col = source.lines().nth(line - 1).unwrap().find('+').unwrap() + 1;
+        failed(
+            built(&Project::new(source)),
+            &format!("{line}:{col} integer overflow"),
+        );
+    };
+    f(src, 5);
+    f(&src.replace("[1,9223372036854775807]", "[1,2]"), 10);
+}
+
+#[test]
+fn only_fuse_independent_updates_and_dead_snapshots() {
+    let p = Project::new(
+        r#"
+        fn points(input:List<Int>)->Int {
+            var values=input
+            let before=values
+            for i in 0..len(values) {
+                let next=values[i].unwrap_or(0)+i
+                values=set(values,i,next*3).unwrap_or(values)
+            }
+            var total=5
+            for j in 0..len(values) {
+                total=total-before[j].unwrap_or(7)+values[j].unwrap_or(1)
+            }
+            return total
+        }
+        fn main() uses Console {
+            print(points([]))
+            print(points([2,4,8]))
+            var xs=[1,2,3]
+            let old=xs
+            for i in 0..len(xs) {
+                xs=set(xs,i,xs[i-1].unwrap_or(1)+2).unwrap_or(xs)
+            }
+            var acc=0
+            for i in 0..len(xs) {acc=acc+old[i].unwrap_or(1)+xs[i].unwrap_or(1)}
+            print(acc)
+            print(old[1].unwrap_or(0))
+            print(xs[2].unwrap_or(0))
+        }
+    "#,
+    );
+    assert_eq!(success(built(&p)), "5\n42\n21\n2\n7\n");
+}

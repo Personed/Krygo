@@ -2,7 +2,7 @@
 //! every use before rewriting any of them. The empty state is still None.
 use crate::ir::*;
 
-fn binding(e: &Expr, name: &str) -> bool {
+pub(super) fn binding(e: &Expr, name: &str) -> bool {
     matches!(&e.kind, Kind::Var(n) if n == name)
 }
 
