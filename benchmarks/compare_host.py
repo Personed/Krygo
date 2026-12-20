@@ -22,6 +22,7 @@ HOST_CASES = {
     "strings": "6799862", "gc": "62040586285", "inspect": "368503818",
 }
 WORKLOADS = {**CASES, **HOST_CASES}
+RUST_CASES = {**WORKLOADS, "vertice": vertice.TRANSCRIPT}
 NATIVE_CASES = {name: CASES[name] for name in ("race", "fib", "primes")}
 NATIVE_CASES["calls"] = "54000021000000"
 EXT = ".exe" if os.name == "nt" else ""
@@ -157,7 +158,7 @@ def table(data):
     target = data.get("target", "host")
     title = {"native": "Native executable comparison", "host": "C11 backend comparison",
              "rust": "Default Rust backend comparison"}[target]
-    if data["rows"] and data["rows"][0]["workload"] == "vertice":
+    if len(data["rows"]) == 1 and data["rows"][0]["workload"] == "vertice":
         title = "Vértice championship with Rust · 180 seasons and 720 races"
     if "list_length" in data:
         title += f" · {data['list_length']:,} entries"
@@ -225,7 +226,7 @@ def main():
                         help="also compare the default Rust backend on the ten C11 inputs")
     parser.add_argument("--with-vertice", action="store_true",
                         help="time the Vértice terminal separately with the default Rust backend")
-    parser.add_argument("--rust-cases", nargs="+", choices=WORKLOADS,
+    parser.add_argument("--rust-cases", nargs="+", choices=RUST_CASES,
                         help="only time selected Rust cases, writing directly to --out")
     parser.add_argument("--large-lists", action="store_true",
                         help="separate Rust comparison of inspect and list on 2,097,152 entries")
@@ -263,7 +264,7 @@ def main():
             data["list_length"] = length
             suites = [("rust", list_answers(length), args.out)]
         if args.rust_cases:
-            suites = [("rust", {name: WORKLOADS[name] for name in args.rust_cases}, args.out)]
+            suites = [("rust", {name: RUST_CASES[name] for name in args.rust_cases}, args.out)]
         if args.with_rust:
             suites.append(("rust", WORKLOADS, args.out / "rust"))
         if args.with_vertice:

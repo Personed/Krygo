@@ -3,6 +3,7 @@ use crate::{ir::*, Target};
 use std::fmt::Write;
 mod fusion;
 mod lists;
+mod ranges;
 
 fn ty(t: &Ty) -> String {
     match t {
@@ -273,7 +274,10 @@ fn expr(e: &Expr) -> String {
                 };
                 let rhs = match &arm.body {
                     ArmBody::Value(v) => expr(v),
-                    ArmBody::Block(b, _) => block(b),
+                    ArmBody::Block(b, _) => match &arm.pattern {
+                        Pattern::Variant(_, owned) => scoped_block(b, &[], owned),
+                        _ => block(b),
+                    },
                 };
                 writeln!(s, "{pat} => {rhs},").unwrap();
             }
@@ -458,7 +462,11 @@ fn selected_adjustment<'a>(
     (name == other).then(|| (name, format!("if {} {{ {a} }} else {{ {b} }}", expr(cond))))
 }
 
-fn block(stmts: &Block) -> String {
+fn block(stmts: &[Stmt]) -> String {
+    scoped_block(stmts, &[], &[])
+}
+
+fn scoped_block(stmts: &[Stmt], functions: &[Function], owned: &[String]) -> String {
     let mut out = String::from("{\n");
     let mut iter = stmts.iter().enumerate();
     while let Some((index, stmt)) = iter.next() {
@@ -469,8 +477,13 @@ fn block(stmts: &Block) -> String {
         }
         match stmt {
             Stmt::Let(n, mutable, v) => {
+                let rest = &stmts[index + 1..];
+                if let Some(code) = fusion::stream(stmts, index, functions) {
+                    writeln!(out, "{code}").unwrap();
+                    iter.nth(3); // snapshot, update, accumulator and reduction
+                    continue;
+                }
                 if !mutable {
-                    let rest = &stmts[index + 1..];
                     if let Some(code) = fusion::trimmed_join(n, v, rest) {
                         writeln!(out, "return {code};").unwrap();
                         break;
@@ -489,6 +502,14 @@ fn block(stmts: &Block) -> String {
                 writeln!(out, "let {prefix}v_{n}: {} = {};", ty(&v.ty), expr(v))
             }
             Stmt::Set(n, v) => {
+                // Match subjects are evaluated by value. Only the direct
+                // arm owns its bindings, never an inner loop or branch.
+                if let Kind::Var(src) = &v.kind {
+                    if owned.contains(src) && fusion::dead_after(&stmts[index + 1..], src, src) {
+                        writeln!(out, "v_{n} = v_{src};").unwrap();
+                        continue;
+                    }
+                }
                 let code = lists::move_record(stmts, index, n, v)
                     .unwrap_or_else(|| assignment(n, v));
                 writeln!(out, "{code}")
@@ -524,6 +545,11 @@ fn block(stmts: &Block) -> String {
             Stmt::For(n, first, last, body) => {
                 if let Some(code) = index.checked_sub(1)
                     .and_then(|i| fusion::dense(&stmts[i], stmt))
+                {
+                    writeln!(out, "{code}").unwrap();
+                    continue;
+                }
+                if let Some(code) = last.as_ref().and_then(|end| ranges::guarded(n, first, end, body))
                 {
                     writeln!(out, "{code}").unwrap();
                     continue;
@@ -669,13 +695,13 @@ pub(crate) fn rust(mut program: Program, target: Target, mut out: String) -> Str
             }
         }
         write!(params, ") -> {}", ty(&s.result)).unwrap();
-        let body = block(&f.body);
+        let body = scoped_block(&f.body, &program.functions, &[]);
         let name = &s.name;
         let mut entry = format!("function_{name}");
         if expand_recursion(f) {
             // Bind recursive references locally. The last helper calls the
-            // ordinary entry point again and caps the expansion at 31 bodies.
-            for level in 1..=4 {
+            // ordinary entry point again and caps the expansion at 63 bodies.
+            for level in 1..=5 {
                 let next = format!("inline_{level}_{name}");
                 writeln!(
                     out,

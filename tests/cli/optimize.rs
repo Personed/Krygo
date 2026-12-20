@@ -399,3 +399,97 @@ fn borrowed_columns_and_trimmed_joins_keep_empty_fields_and_unicode_edges() {
     );
     assert_eq!(success(built(&p)), "");
 }
+
+#[test]
+fn guarded_loops_match_the_host_for_both_paths_and_preserve_the_last_item() {
+    let p = Project::new(
+        r#"
+        fn limit(n:Int)->Int uses Console {print(n) return n}
+        fn simulate(n:Int, seed:Int)->Int uses Console {
+            var state=seed
+            var total=0
+            for i in 0..limit(n) {
+                state=(state*17+i)%101
+                if state<24 {total=total+1} else {total=total+2}
+            }
+            return state+total
+        }
+        fn series(n:Int, start:Int)->Int {
+            var items:List<Int>=[]
+            var total=start
+            for j in 0..n {
+                items=push(items,3+j*55%13+j*7%7+j*2%11)
+                total=total+items[len(items)-1].unwrap_or(2)
+            }
+            return total+items[len(items)-1].unwrap_or(0)
+        }
+        fn main() uses Console {
+            for n in -1..83 {
+                print(simulate(n,100))
+                print(simulate(n,-5))
+                print(simulate(n,101))
+                print(series(n,-20))
+                print(series(n,9223372036854770000))
+            }
+        }
+    "#,
+    );
+    assert_eq!(success(built(&p)), p.ok(&["run", "--target", "host"]));
+}
+
+#[test]
+fn failed_range_proofs_do_not_hide_or_reorder_overflows() {
+    let producer = r#"fn make(n:Int)->List<Int> {
+        var data:List<Int>=[]
+        for i in 0..n {data=push(data,i*9223372036854775807%3)}
+        return data
+    }
+    fn main() uses Console {
+        var data=make(3)
+        let saved=data
+        for i in 0..len(data) {
+            let item=data[i].unwrap_or(0)+1/0
+            data=set(data,i,item).unwrap_or(data)
+        }
+        var total=0
+        for i in 0..len(data) {total=total+saved[i].unwrap_or(0)+data[i].unwrap_or(0)}
+        print(total)
+    }"#;
+    let recurrence = "fn main(){\nvar x=9223372036854775807\nfor i in 0..4 {x=(x*17+i)%101}}";
+    let sum = "fn main(){var l:List<Int>=[]\nvar n=9223372036854775807\nfor i in 0..2 {l=push(l,i+1) n=n+l[len(l)-1].unwrap_or(0)}}";
+    for (src, op) in [(producer, "*"), (recurrence, "*"), (sum, "+l")] {
+        let col = src.lines().nth(2).unwrap().find(op).unwrap() + 1;
+        failed(
+            built(&Project::new(src)),
+            &format!("3:{col} integer overflow"),
+        );
+    }
+}
+
+#[test]
+fn owned_match_payloads_leave_snapshots_and_later_reads_intact() {
+    let p = Project::new(
+        r#"
+        fn main() {
+            let saved:Option<List<Int>>=Some([1,2])
+            var out:List<Int>=[]
+            match saved {
+                Some(v) => {out=v assert_eq(out,[1,2])}
+                None => {}
+            }
+            out=push(out,3)
+            match saved {
+                Some(v) => {
+                    assert_eq(v,[1,2])
+                    for i in 0..2 {out=v}
+                    out=v
+                    assert_eq(v,[1,2])
+                }
+                None => {}
+            }
+            assert_eq(out,[1,2])
+        }
+    "#,
+    );
+    success(built(&p));
+}

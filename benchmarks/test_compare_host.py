@@ -9,6 +9,10 @@ import compare_host as host
 
 
 class HostComparison(unittest.TestCase):
+    def test_focused_rust_cases_include_the_same_championship(self):
+        self.assertEqual(host.RUST_CASES, {**host.WORKLOADS, "vertice": host.vertice.TRANSCRIPT})
+        self.assertNotIn("vertice", host.WORKLOADS)
+
     def test_championship_matches_fixed_180_seasons(self):
         data = host.vertice.championship()
         self.assertEqual(data.count(b"race "), 720)

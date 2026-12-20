@@ -125,14 +125,28 @@ fn independent(e: &Expr, a: &str, b: &str) -> bool {
 
 // Reject unknown uses conservatively, including inner blocks. An outer
 // variable could still be read by its parent or at the next loop iteration.
-fn dead_after(rest: &[Stmt], list: &str, saved: &str) -> bool {
+pub(super) fn dead_after(rest: &[Stmt], list: &str, saved: &str) -> bool {
     rest.iter().all(|s| match s {
         Stmt::Return(e) | Stmt::Eval(e) => independent(e, list, saved),
         _ => false,
     })
 }
 
-pub(super) fn reduce(stmts: &Block, index: usize) -> Option<String> {
+// Only replace the list binding when the immediately following pair of
+// loops consumes that same list and neither snapshot is needed again.
+pub(super) fn stream(stmts: &[Stmt], index: usize, functions: &[Function]) -> Option<String> {
+    let [Stmt::Let(name, true, init), Stmt::Let(_, false, copy), ..] = &stmts[index..] else {
+        return None;
+    };
+    if !binding(copy, name) || !matches!(&init.ty, Ty::List(t) if **t == Ty::Int) {
+        return None;
+    }
+    let iter = super::ranges::producer(functions, init)?;
+    let code = reduce(stmts, index + 1)?;
+    Some(format!("let v_{name} = {iter};\n{code}"))
+}
+
+pub(super) fn reduce(stmts: &[Stmt], index: usize) -> Option<String> {
     let [Stmt::Let(saved, false, copy), Stmt::For(i, lo, Some(hi), body), Stmt::Let(acc, true, init), Stmt::For(j, a, Some(b), fold), rest @ ..] =
         &stmts[index..]
     else {
@@ -176,7 +190,7 @@ pub(super) fn reduce(stmts: &Block, index: usize) -> Option<String> {
     Some(format!(
         "let mut v_{acc} = {{
             let mut folded: Result<i64,(usize,usize)> = Ok({initial});
-            for (offset, &original) in v_{list}.iter().enumerate() {{
+            for (offset, original) in v_{list}.into_iter().enumerate() {{
                 let updated = {{let v_{i}=offset as i64; {update}}};
                 folded=folded.and_then(|v_{acc}| {{let v_{j}=offset as i64; Ok({combine})}});
             }}
