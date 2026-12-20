@@ -44,14 +44,19 @@ fn map_updates_read_the_original_before_insertion() {
 
 #[test]
 fn checked_operations_keep_the_original_diagnostic_in_optimized_builds() {
-    for (src,line,operator) in [
-        ("fn main(){\nvar a={1:9223372036854775807}\na=put(a,1,a[1].unwrap_or(0)+1)\n}",3,'+'),
-        ("fn main(){\nvar a={1:42}\na=put(a,1,a[1].unwrap_or(0)/0)\n}",3,'/'),
-        ("fn twice(n:Int)->Int {\nif n<=0 { return 1152921504606846976 }\nreturn twice(n-1)+twice(n-1)\n}\nfn main(){let x=twice(6)}",3,'+'),
-    ] {
-        let column=src.lines().nth(line-1).unwrap().find(operator).unwrap()+1;
-        let p=Project::new(src);
-        failed(built(&p), &format!("{line}:{column} integer overflow or division by zero"));
+    let cases = [
+        ("fn main(){\nvar a={1:9223372036854775807}\na=put(a,1,a[1].unwrap_or(0)+1)\n}", '+'),
+        ("fn main(){\nvar a={1:42}\na=put(a,1,a[1].unwrap_or(0)/0)\n}", '/'),
+        ("fn twice(n:Int)->Int {\nif n<=0 { return 1152921504606846976 }\nreturn twice(n-1)+twice(n-1)\n}\nfn main(){let x=twice(6)}", '+'),
+        ("fn main(){var n=9223372036854775807\nif false {n=n-1} else {\nif true {n=n+1} else {n=n-2} }}", '+'),
+    ];
+    for (src, operator) in cases {
+        let column = src.lines().nth(2).unwrap().find(operator).unwrap() + 1;
+        let p = Project::new(src);
+        failed(
+            built(&p),
+            &format!("3:{column} integer overflow or division by zero"),
+        );
     }
 }
 
@@ -96,4 +101,30 @@ fn recursive_helpers_keep_argument_order_and_base_cases() {
     let result = success(built(&p));
     assert_eq!(result, p.ok(&["run", "--target", "host"]));
     assert_eq!(result, p.ok(&["run", "--target", "native"]));
+}
+
+#[test]
+fn conditional_increments_keep_short_circuiting_and_check_only_the_selected_operand() {
+    let p = Project::new(
+        r#"
+        fn probe(x:Int)->Bool uses Console { print(x) return x<1 }
+        fn main() uses Console {
+            var total = 9223372036854775807
+            for i in 0..3 {
+                if probe(i) {total=total-2}
+                else {if probe(0-i) {total=total+1} else {total=total+99}}
+            }
+            print(total)
+            var a=4
+            var b=8
+            if probe(0) {a=a+1} else {b=b-1}
+            assert_eq(a,5)
+            assert_eq(b,8)
+        }
+    "#,
+    );
+    assert_eq!(
+        success(built(&p)),
+        "0\n1\n-1\n2\n-2\n9223372036854775807\n0\n"
+    );
 }

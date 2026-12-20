@@ -382,7 +382,7 @@ fn assignment(name: &str, v: &Expr) -> String {
                         let at = args[2].at;
                         return format!(
                             "{{let key={}; let fallback={}; let rhs={}; let slot=v_{name}.entry(key).or_insert(fallback); *slot=integer((*slot).checked_{}(rhs), {}, {});}}",
-                            expr(&args[1]),expr(default),expr(rhs),checked_op(op),at.line,at.column
+                            expr(&args[1]), expr(default), expr(rhs), checked_op(op), at.line, at.column
                         );
                     }
                     return format!(
@@ -400,6 +400,32 @@ fn assignment(name: &str, v: &Expr) -> String {
     }
     format!("v_{name} = {};", expr(v))
 }
+// Select the increment and its original diagnostic site together. A
+// nested condition must run only when its own parent branch is taken.
+fn selected_adjustment<'a>(
+    cond: &Expr,
+    yes: &'a Block,
+    no: &'a Block,
+    depth: u8,
+) -> Option<(&'a str, String)> {
+    fn arm(stmts: &Block, depth: u8) -> Option<(&str, String)> {
+        match stmts.as_slice() {
+            [Stmt::Set(_, value)] => {
+                let (name, delta) = adjustment(stmts)?;
+                Some((
+                    name,
+                    format!("({delta}i64,{},{})", value.at.line, value.at.column),
+                ))
+            }
+            [Stmt::If(cond, yes, no)] if depth > 0 => selected_adjustment(cond, yes, no, depth - 1),
+            _ => None,
+        }
+    }
+    let (name, a) = arm(yes, depth)?;
+    let (other, b) = arm(no, depth)?;
+    (name == other).then(|| (name, format!("if {} {{ {a} }} else {{ {b} }}", expr(cond))))
+}
+
 fn block(stmts: &Block) -> String {
     let mut out = String::from("{\n");
     for stmt in stmts {
@@ -414,12 +440,19 @@ fn block(stmts: &Block) -> String {
             Stmt::Return(Expr {
                 kind: Kind::Var(name),
                 ..
-            }) if stmts.iter().any(|s| matches!(s,Stmt::Let(n,..) if n==name)) => {
+            }) if stmts.iter().any(|s| matches!(s, Stmt::Let(n, ..) if n == name)) => {
                 writeln!(out, "return v_{name};")
             }
             Stmt::Return(v) => writeln!(out, "return {};", expr(v)),
             Stmt::If(cond, a, b) => {
-                writeln!(out, "if {} {} else {}", expr(cond), block(a), block(b))
+                if let Some((name, choice)) = selected_adjustment(cond, a, b, 3) {
+                    writeln!(
+                        out,
+                        "{{let (delta,line,col)={choice}; v_{name}=integer(v_{name}.checked_add(delta),line,col);}}"
+                    )
+                } else {
+                    writeln!(out, "if {} {} else {}", expr(cond), block(a), block(b))
+                }
             }
             Stmt::While(cond, b) => writeln!(out, "while {} {}", expr(cond), block(b)),
             Stmt::For(n, first, last, body) => {

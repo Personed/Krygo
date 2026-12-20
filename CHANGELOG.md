@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.0.0 · December 20, 2026
+
+[PR #11](https://github.com/Personed/Krygo/pull/11) improves build times and generated programs while keeping the source, project and trace formats from 0.9.2. Follow the [upgrade guide](docs/compatibility.md) to rebuild and replay an existing application.
+
+- The Rust backend inlines up to three levels of small branching recursive functions. Arithmetic still checks for overflow at the original source position. Conditional increments select the value and its diagnostic site together.
+- Ordered maps use one search when an integer update reads the same key. Keys are snapshotted for iteration. The compiler avoids unnecessary copies of local return values, strings and fallback values.
+- Plain optimized Rust builds use level 2 optimization and abort on internal Rust panics. Language errors still produce diagnostics. Programs share recording code and can omit nested worker trace handling when they do not import tasks.
+- The compiler builds with eight code generation units and full link-time optimization. CI checks recordings across versions on Linux, Windows and macOS. [Reproduce the paired comparisons](benchmarks/README.md#compare-two-c11-builds).
+
 ## 0.9.2 · December 20, 2026
 
 [PR #10](https://github.com/Personed/Krygo/pull/10) reduces build time and avoids copying collections in generated programs. Existing projects get the changes on their next build.

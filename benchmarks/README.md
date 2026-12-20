@@ -57,12 +57,20 @@ Use Git, Python 3.12, Cargo, stable Rust and a C compiler in a clean checkout. C
 
 ```sh
 cargo fetch --locked
-git worktree add --detach ../krygo-091 v0.9.1
-cargo fetch --locked --manifest-path ../krygo-091/Cargo.toml
-python3 -X utf8 benchmarks/compare_host.py --with-rust --with-vertice --baseline ../krygo-091
+git worktree add --detach ../krygo-092 v0.9.2
+cargo fetch --locked --manifest-path ../krygo-092/Cargo.toml
+python3 -X utf8 benchmarks/compare_host.py --with-rust --with-vertice --baseline ../krygo-092
 ```
 
-The example uses [0.9.1](https://github.com/Personed/Krygo/releases/tag/v0.9.1) as the baseline. Choose another commit to change the baseline. The runner builds both compilers offline in release mode. For longer runs, append `--build-samples 12 --samples 60`.
+The example uses [0.9.2](https://github.com/Personed/Krygo/releases/tag/v0.9.2) as the baseline. Choose another commit to change the baseline. The runner builds both compilers offline in release mode. For longer runs, append `--build-samples 12 --samples 60`.
+
+For a standalone rerun of selected Rust programs, use `--rust-cases`. The command below writes one report and its raw samples directly under the output directory. Each compiler still runs the same source tests before timing. The sources and expected answers are identical to the full comparison.
+
+```sh
+python3 -X utf8 benchmarks/compare_host.py --baseline ../krygo-092 --rust-cases fib map --samples 60 --out target/focused
+```
+
+On pull requests a second Linux runner repeats these cases against the PR base. Both Linux runners also check them against the exact 0.9.1 commit from before the slowdown. The CPU model is captured in each report. Download `krygo-regressions-linux-x64` and the `reference/` folder of `krygo-benchmarks-linux-x64` for the additional samples.
 
 Each compiler builds ten programs with `--target host`. The four cases above are joined by six additional workloads. The [reference tests](test_compare_host.py) independently calculate the collection, text and telemetry checksums.
 
@@ -95,7 +103,7 @@ The Linux diagnostics also request `KRYGO_GC_STATS=1`. The `reserved_peak` value
 
 ## Package and editor benchmarks
 
-The paired runner also writes `tools/summary.md` and `tools/samples.json`. Use `--skip-tools` for backend-only comparisons. The [fixture](compare_tools.py) creates 24 local packages and 49 reachable modules with 2,329 declarations. With 0.9.0 or 0.9.1 as the baseline both compilers run `info`, `tree`, `symbols` and `check`. The first run of each command is discarded. Paired runs alternate order. Times include process launch and output capture. The fixture digest and the sizes of both cold caches are recorded.
+The paired runner also writes `tools/summary.md` and `tools/samples.json`. Use `--skip-tools` for backend-only comparisons. The [fixture](compare_tools.py) creates 24 local packages and 49 reachable modules with 2,329 declarations. With 0.9.0 or a newer version as the baseline both compilers run `info`, `tree`, `symbols` and `check`. The first run of each command is discarded. Paired runs alternate order. Times include process launch and output capture. The fixture digest and the sizes of both cold caches are recorded.
 
 Each compiler gets a separate cache. The runner times a full check without caching, a cold cache and a warm check with no changes. It alternates identical edits for both compilers, changing the first or last transitive module, the unsaved entry buffer, two leaves at once or a public function name. It checks the expected module counts and requires an invalid transitive edit to fail before timing begins. Network latency and editor UI work are outside the measurement.
 
