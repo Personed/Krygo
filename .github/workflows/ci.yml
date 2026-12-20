@@ -146,6 +146,47 @@ jobs:
           path: target/host-comparison/
           if-no-files-found: error
 
+  list-performance:
+    if: github.event_name == 'pull_request'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: target/base
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Prepare the same offline toolchain for both revisions
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup override set stable
+          cargo fetch --locked
+          cargo fetch --locked --manifest-path target/base/Cargo.toml
+      - name: Repeat list timings and separate process startup from large inputs
+        shell: bash
+        run: |
+          python -X utf8 benchmarks/compare_host.py --baseline target/base --rust-cases inspect list --samples 120 --out target/focused/original
+          python -X utf8 benchmarks/compare_host.py --baseline target/base --large-lists --samples 40 --out target/focused/large
+          cat target/focused/{original,large}/summary.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Compare clean compiler builds in alternating order
+        shell: bash
+        run: python -X utf8 benchmarks/results/incremental/rebuild.py target/base . > target/focused/rebuild.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: krygo-lists-${{ runner.os }}-${{ runner.arch }}
+          path: target/focused/
+          if-no-files-found: error
+
   benchmarks:
     runs-on: ubuntu-latest
     timeout-minutes: 20

@@ -1,6 +1,7 @@
 //! Rust bootstrap backend. Only checked IR crosses this boundary.
 use crate::{ir::*, Target};
 use std::fmt::Write;
+mod lists;
 
 fn ty(t: &Ty) -> String {
     match t {
@@ -89,16 +90,32 @@ fn place(e: &Expr) -> String {
 fn borrow(e: &Expr) -> String {
     match &e.kind {
         Kind::Text(text) => format!("{text:?}"),
+        Kind::Op(Op::UnwrapOr, args)
+            if e.ty == Ty::Text && matches!(args[1].kind, Kind::Text(_) | Kind::Var(_)) =>
+        {
+            if let Kind::Op(Op::Get, get) = &args[0].kind {
+                if get[0].ty.item().is_some() {
+                    return format!(
+                        "sequence_ref(&({}),{}).map(String::as_str).unwrap_or({})",
+                        place(&get[0]),
+                        expr(&get[1]),
+                        borrow(&args[1])
+                    );
+                }
+            }
+            format!("&*({})", expr(e))
+        }
+        _ if e.ty == Ty::Text => format!("&*({})", place(e)),
         _ => format!("&({})", place(e)),
     }
 }
 
-// Parameters are immutable. Pass concrete records and collections by
+// Parameters are immutable. Pass concrete text, records and collections by
 // reference, but clone at value uses (returning or saving an input).
 // Generic functions retain their value ABI even when instantiated with
 // a collection. The checker records all inferred type arguments on calls.
 fn shared_parameter(t: &Ty, generic: bool) -> &'static str {
-    if !generic && matches!(t, Ty::List(_) | Ty::Map(..) | Ty::Named(..)) {
+    if !generic && matches!(t, Ty::Text | Ty::List(_) | Ty::Map(..) | Ty::Named(..)) {
         "&"
     } else {
         ""
@@ -118,6 +135,7 @@ fn expr(e: &Expr) -> String {
         Kind::Float(n) => format!("({n:?}f64)"),
         Kind::Bool(b) => b.to_string(),
         Kind::Text(s) => format!("String::from({s:?})"),
+        Kind::Var(_) if e.ty == Ty::Text => format!("({}).to_owned()", place(e)),
         Kind::Var(_) | Kind::Field(..) => format!("({}).clone()", place(e)),
         Kind::Join(parts) => format!(
             "format!({:?}, {})",
@@ -186,6 +204,9 @@ fn expr(e: &Expr) -> String {
             } else {
                 format!("({op}({r}))")
             }
+        }
+        Kind::Binary(left, op, right) if e.ty == Ty::Bool && left.ty == Ty::Text => {
+            format!("(({}) {op} ({}))", borrow(left), borrow(right))
         }
         Kind::Binary(left, op, right) => {
             let l = expr(left);
@@ -297,6 +318,7 @@ fn builtin(op: Op, args: &[Expr], loc: &str) -> String {
         Get if matches!(args[0].ty, Ty::Map(..)) => {
             format!("({}).get(&({})).cloned()", host(), arg(1))
         }
+        Get if lists::last(args) => format!("({}).last().cloned()", host()),
         Get => format!("sequence_get(&({}),{})", host(), arg(1)),
         Set => format!("sequence_set({},{},{})", arg(0), arg(1), arg(2)),
         Push => format!("{{let mut xs={}; xs.push({}); xs}}", arg(0), arg(1)),
@@ -331,7 +353,7 @@ fn builtin(op: Op, args: &[Expr], loc: &str) -> String {
         UnwrapOr => format!("({}).unwrap_or({})", arg(0), arg(1)),
         ParseInt => format!(
             "({}).parse::<i64>().map_err(|_| String::from(\"invalid integer\"))",
-            host()
+            borrow(&args[0])
         ),
         Trim => format!("({}).trim().to_owned()", host()),
         Split if matches!(&args[0].kind, Kind::Op(Op::Trim, _)) => {
@@ -428,9 +450,15 @@ fn selected_adjustment<'a>(
 
 fn block(stmts: &Block) -> String {
     let mut out = String::from("{\n");
-    for stmt in stmts {
+    for (index, stmt) in stmts.iter().enumerate() {
         match stmt {
             Stmt::Let(n, mutable, v) => {
+                if !mutable {
+                    if let Some(read) = lists::record_ref(v, &stmts[index + 1..]) {
+                        writeln!(out, "let v_{n}: &{} = {read};", ty(&v.ty)).unwrap();
+                        continue;
+                    }
+                }
                 let prefix = if *mutable { "mut " } else { "" };
                 writeln!(out, "let {prefix}v_{n}: {} = {};", ty(&v.ty), expr(v))
             }
@@ -456,6 +484,14 @@ fn block(stmts: &Block) -> String {
             }
             Stmt::While(cond, b) => writeln!(out, "while {} {}", expr(cond), block(b)),
             Stmt::For(n, first, last, body) => {
+                if let (Some(end), Some((dst, item))) = (last, lists::append(body)) {
+                    writeln!(
+                        out,
+                        "append_range({}, {}, &mut v_{dst}, |v_{n}| {});",
+                        expr(first), expr(end), expr(item)
+                    ).unwrap();
+                    continue;
+                }
                 let iter = match last {
                     Some(end) => format!("({})..({})", expr(first), expr(end)),
                     None if matches!(first.ty, Ty::Map(..)) => {
@@ -474,32 +510,35 @@ fn block(stmts: &Block) -> String {
     out
 }
 
-// Only imported standard modules can introduce calls to these implementations.
-// Always keep the startup checks for runtime arguments and TLS configuration,
-// and the Task type, which can occur in signatures without a task import.
-pub(crate) fn runtime_sources(access: &crate::project::Access) -> Vec<&'static str> {
-    let mut sources = vec![
-        include_str!("runtime.rs"),
-        include_str!("runtime/stdlib.rs"),
-        include_str!("runtime/tasks.rs"),
-        include_str!("runtime/transport.rs"),
-        if access.imports_standard("task") {
-            "const TASK_TRACES: bool = true;"
-        } else {
-            "const TASK_TRACES: bool = false;"
-        },
-    ];
+// Resolve imports across the full project. Startup and replay validation
+// still apply to programs that cannot use any of the corresponding grants.
+pub(crate) fn runtime_sources(access: &crate::project::Access) -> String {
+    let mut out = source!("runtime.rs");
+    out.push_str(&source!("stdlib.rs"));
+    out.push_str(&source!("transport.rs"));
+    if access.imports_standard("task") {
+        out.push_str("const TASK_TRACES: bool = true;\n");
+        out.push_str(&source!("tasks.rs"));
+    } else {
+        // Task<T> can occur in a signature, but constructing a task requires
+        // the task module. No scheduling or worker state is reachable.
+        out.push_str("const TASK_TRACES: bool = false;\n");
+        out.push_str("#[derive(Clone, Debug, PartialEq)] struct Data_Task<T>(std::marker::PhantomData<T>);\n");
+    }
     if access.imports_standard("json") {
-        sources.push(include_str!("runtime/json.rs"));
+        out.push_str(&source!("json.rs"));
     }
     if access.imports_standard("fs") {
-        sources.push(include_str!("runtime/files.rs"));
+        out.push_str(&source!("files.rs"));
     }
     if access.imports_standard("http") {
-        sources.push(include_str!("runtime/http.rs"));
-        sources.push(include_str!("runtime/server.rs"));
+        out.push_str("const NETWORK_GRANTS: bool = true;\n");
+        out.push_str(&source!("http.rs"));
+        out.push_str(&source!("server.rs"));
+    } else {
+        out.push_str("const NETWORK_GRANTS: bool = false;\n");
     }
-    sources
+    out
 }
 
 // Inline a few levels of small branching recursive functions. This
@@ -542,8 +581,8 @@ fn expand_recursion(f: &Function) -> bool {
         && count(&f.body, &f.sig.name, &mut 20) == Some(2)
 }
 
-pub(crate) fn rust(program: &Program, target: Target, sources: Vec<&str>) -> String {
-    let mut out = sources.join("\n");
+pub(crate) fn rust(mut program: Program, target: Target, mut out: String) -> String {
+    lists::optimize(&mut program);
     out.push('\n');
     for data in &program.types {
         writeln!(out, "#[derive(Clone, Debug, PartialEq)]").unwrap();
@@ -575,7 +614,11 @@ pub(crate) fn rust(program: &Program, target: Target, sources: Vec<&str>) -> Str
         let mut params = format!("{}(rt: &Runtime", parameters(&s.generics, true));
         for (name, t) in &s.params {
             let prefix = shared_parameter(t, !s.generics.is_empty());
-            write!(params, ", v_{name}: {prefix}{}", ty(t)).unwrap();
+            if *t == Ty::Text && prefix == "&" {
+                write!(params, ", v_{name}: &str").unwrap();
+            } else {
+                write!(params, ", v_{name}: {prefix}{}", ty(t)).unwrap();
+            }
         }
         write!(params, ") -> {}", ty(&s.result)).unwrap();
         let body = block(&f.body);
@@ -583,8 +626,8 @@ pub(crate) fn rust(program: &Program, target: Target, sources: Vec<&str>) -> Str
         let mut entry = format!("function_{name}");
         if expand_recursion(f) {
             // Bind recursive references locally. The last helper calls the
-            // ordinary entry point again and caps the expansion at 15 bodies.
-            for level in 1..=3 {
+            // ordinary entry point again and caps the expansion at 31 bodies.
+            for level in 1..=4 {
                 let next = format!("inline_{level}_{name}");
                 writeln!(
                     out,

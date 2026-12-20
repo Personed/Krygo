@@ -91,7 +91,22 @@ def timed_run(work, binary, case, label, answer, stdin):
     return elapsed, None
 
 
-def compare(work, compilers, case, answer, samples, build_samples, target="host"):
+def list_source(case, length):
+    """Scale only the entry-point argument, keeping the original tests."""
+    source = (HOST / f"{case}.kg").read_text(encoding="utf-8")
+    if case not in ("list", "inspect") or source.count("record(4096)") != 1:
+        raise ValueError("Unexpected list workload")
+    return source.replace("record(4096)", f"record({length})")
+
+
+def list_answers(length):
+    # Compute the reference totals independently, outside the timed region.
+    total = sum(60000 + i * 7919 % 60001 for i in range(length))
+    penalties = sum(5 * (i % 13) for i in range(length))
+    return {"inspect": str(total), "list": str(2 * total + penalties)}
+
+
+def compare(work, compilers, case, answer, samples, build_samples, target="host", length=None):
     stdin = work / "input"
     if case == "vertice":
         src = ROOT / "examples/vertice/main.kg"
@@ -99,6 +114,9 @@ def compare(work, compilers, case, answer, samples, build_samples, target="host"
     else:
         src = HOST / f"{case}.kg" if case in HOST_CASES else HERE / case / "main.kg"
         stdin.write_bytes(lap_data() if case == "laps" else b"")
+    if length is not None:
+        src = work / f"{case}.kg"
+        src.write_text(list_source(case, length), encoding="utf-8")
     builds, rows = {}, {}
     for label, cli in compilers.items():
         check([cli, "test", src, "--target", target])
@@ -141,6 +159,8 @@ def table(data):
              "rust": "Default Rust backend comparison"}[target]
     if data["rows"] and data["rows"][0]["workload"] == "vertice":
         title = "Vértice championship with Rust · 180 seasons and 720 races"
+    if "list_length" in data:
+        title += f" · {data['list_length']:,} entries"
     lines = [f"# {title}", "",
              f"Baseline `{data['baseline']}`",
              "", f"Candidate `{env['revision']}`", "",
@@ -207,12 +227,16 @@ def main():
                         help="time the Vértice terminal separately with the default Rust backend")
     parser.add_argument("--rust-cases", nargs="+", choices=WORKLOADS,
                         help="only time selected Rust cases, writing directly to --out")
+    parser.add_argument("--large-lists", action="store_true",
+                        help="separate Rust comparison of inspect and list on 2,097,152 entries")
     parser.add_argument("--samples", type=int, default=20)
     parser.add_argument("--build-samples", type=int, default=6)
     parser.add_argument("--out", type=Path, default=ROOT / "target/host-comparison")
     args = parser.parse_args()
     if any(n < 2 or n % 2 for n in [args.samples, args.build_samples]):
         parser.error("use a positive even number of samples to balance execution order")
+    if args.large_lists and (args.with_rust or args.with_vertice or args.rust_cases):
+        parser.error("--large-lists selects a standalone Rust comparison")
     if args.rust_cases and (args.with_rust or args.with_vertice):
         parser.error("--rust-cases selects a standalone Rust comparison")
     if args.baseline.resolve() == ROOT:
@@ -234,6 +258,10 @@ def main():
         if LINUX_STATS:
             check(["cc", "-O2", "-Wall", "-Werror", HERE / "measure.c", "-o", work / "measure"])
         suites = [("host", WORKLOADS, args.out), ("native", NATIVE_CASES, args.out / "native")]
+        length = 2 ** 21 if args.large_lists else None
+        if length:
+            data["list_length"] = length
+            suites = [("rust", list_answers(length), args.out)]
         if args.rust_cases:
             suites = [("rust", {name: WORKLOADS[name] for name in args.rust_cases}, args.out)]
         if args.with_rust:
@@ -245,14 +273,14 @@ def main():
             for case, answer in cases.items():
                 print(f"Checking {target} {case}", flush=True)
                 suite["rows"].append(compare(work, dict(before=before, after=after),
-                                             case, answer, args.samples, args.build_samples, target))
+                                             case, answer, args.samples, args.build_samples, target, length))
             dest.mkdir(parents=True, exist_ok=True)
             report = table(suite)
             print(report)
             (dest / "summary.md").write_text(report, encoding="utf-8")
             (dest / "samples.json").write_text(json.dumps(suite, indent=2) + "\n", encoding="utf-8")
 
-        if not (args.skip_tools or args.rust_cases):
+        if not (args.skip_tools or args.rust_cases or args.large_lists):
             print("Checking package and editor commands", flush=True)
             tools = compare_tools.compare(work, dict(before=before, after=after), data)
             dest = args.out / "tools"

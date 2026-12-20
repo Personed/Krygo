@@ -220,3 +220,37 @@ fn worker_trace_support_follows_transitive_task_imports() {
     }).unwrap();
     assert!(other.contains("const TASK_TRACES: bool = true;"));
 }
+
+#[test]
+fn last_element_scalar_replacement_requires_a_non_escaping_binding() {
+    let code = compile(
+        r#"
+        fn last(xs:List<Int>)->Int {return xs[len(xs)-1].unwrap_or(1)}
+        fn use_tail(n:Int)->Int {
+            var data:List<Int>=[]
+            for i in 0..n {data=push(data,last(data)+i)}
+            return last(data)
+        }
+        fn escape()->List<Int> {
+            var saved:List<Int>=[]
+            for i in 0..8 {saved=push(saved,i+1)}
+            return saved
+        }
+        fn main() {
+            var old:List<Int>=[]
+            old=push(old,4)
+            let snap=old
+            old=push(old,5)
+            assert_eq(last(snap),4)
+            assert_eq(last(old),5)
+        }
+        "#,
+        Target::Application,
+    )
+    .unwrap();
+    assert!(code.contains("let mut v_data: Option::<i64>"));
+    assert!(code.contains("let mut v_saved: Vec::<i64>"));
+    assert!(code.contains("let mut v_old: Vec::<i64>"));
+    assert!(code.contains("&mut v_saved, |v_i|"));
+    assert!(!code.contains("fn spawn_task"));
+}

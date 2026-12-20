@@ -75,6 +75,15 @@ class HostComparison(unittest.TestCase):
             total += window[i * 17 % 128][1][i % 3] + prior[1][2] + prior[0]
         self.assertEqual(str(total), host.WORKLOADS["gc"])
 
+    def test_scaled_list_cases_keep_the_original_programs(self):
+        for case, answer in host.list_answers(4096).items():
+            self.assertEqual(answer, host.WORKLOADS[case])
+            original = (host.HOST / f"{case}.kg").read_text(encoding="utf-8")
+            self.assertEqual(host.list_source(case, 4096), original)
+            scaled = host.list_source(case, 2**21)
+            self.assertEqual(scaled.replace("record(2097152)", "record(4096)"), original)
+        self.assertEqual(host.list_answers(0), {"list": "0", "inspect": "0"})
+
     def test_collection_checksums(self):
         laps = [60000 + (i * 7919) % 60001 for i in range(4096)]
         total = 2 * sum(laps) + 5 * sum(i % 13 for i in range(len(laps)))

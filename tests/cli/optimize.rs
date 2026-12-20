@@ -128,3 +128,77 @@ fn conditional_increments_keep_short_circuiting_and_check_only_the_selected_oper
         "0\n1\n-1\n2\n-2\n9223372036854775807\n0\n"
     );
 }
+
+#[test]
+fn last_element_keeps_empty_state_branches_and_snapshots() {
+    let p = Project::new(
+        r#"
+        fn tail(xs:List<Int>)->Int { return xs[len(xs)-1].unwrap_or(17) }
+        fn step(n:Int)->Int {
+            var xs:List<Int>=[]
+            var acc=tail(xs)
+            for i in 0..n {
+                if i % 2 == 0 {xs=push(xs,tail(xs)+i)}
+                acc=acc+xs[len(xs)-1].unwrap_or(33)
+            }
+            return acc
+        }
+        fn main() uses Console {
+            assert_eq(step(0),17)
+            assert_eq(step(4),89)
+            var xs:List<Int>=[]
+            for i in 0..8193 {xs=push(xs,i*2)}
+            let old=xs
+            xs=push(xs,tail(xs)+1)
+            assert_eq(len(xs),8194)
+            assert_eq(tail(old),16384)
+            assert_eq(tail(xs),16385)
+            for i in 2..0 {xs=push(xs,123)}
+            for i in -3..2 {xs=push(xs,i)}
+            assert_eq(len(xs),8199)
+            assert_eq(xs[8194],Some(0-3))
+            print(tail(xs))
+        }"#,
+    );
+    assert_eq!(success(built(&p)), "1\n");
+}
+
+#[test]
+fn range_append_does_not_preallocate_an_entire_untrusted_range() {
+    let p = Project::new(
+        "fn main(){\nvar xs:List<Int>=[]\nfor i in 0..9223372036854775807 {xs=push(xs,1/i)}\n}",
+    );
+    failed(built(&p), "integer overflow or division by zero");
+}
+
+#[test]
+fn borrowed_access_preserves_snapshots_and_text_ownership() {
+    let p = Project::new(
+        r#"
+        import std::text
+        import std::task
+        struct Entry { items: List<Int> }
+        fn echo(s:String)->String {return s}
+        fn parts(s:String, delimiter:String)->List<String> {return split(s,delimiter)}
+        fn mark(s:String)->String uses Console {print(s) return s}
+        fn main() uses Console {
+            var xs=[Entry(items:[12])]
+            var fallback=Entry(items:[22])
+            let first=xs[0].unwrap_or(fallback)
+            let absent=xs[4].unwrap_or(fallback)
+            xs=set(xs,0,fallback).unwrap_or(xs)
+            fallback=Entry(items:[33])
+            assert_eq(first.items,[12])
+            assert_eq(absent.items,[22])
+            let names=parts("Rio|東京","|")
+            let saved=echo(names[1].unwrap_or(mark("eager")))
+            assert_eq(saved,"東京")
+            assert_eq(echo(parts("ab,c",",")[0].unwrap_or("")),"ab")
+            assert_eq(text::upper(names[0-1].unwrap_or("ok")),"OK")
+            let job=task::spawn(echo(saved))
+            assert_eq(task::join(job),"東京")
+            assert_eq(task::map(names,echo),names)
+        }"#,
+    );
+    assert_eq!(success(built(&p)), "eager\n");
+}

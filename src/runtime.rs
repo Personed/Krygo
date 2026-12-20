@@ -154,8 +154,30 @@ fn decode(s: &str) -> Option<String> {
 }
 
 impl Runtime {
+    // An argument-free process and a pure worker both start without grants.
+    fn live() -> Self {
+        Self {
+            trace: RefCell::new(Trace::Live),
+            index: Cell::new(0),
+            read_root: None,
+            write_root: None,
+            origins: vec![],
+            listeners: vec![],
+            transport: Transport::Off,
+            recording: None,
+        }
+    }
+
     fn start() -> Self {
-        let args: Vec<_> = std::env::args_os().skip(1).collect();
+        let args = std::env::args_os().skip(1);
+        if args.len() == 0 && !cfg!(feature = "krygo_tls") {
+            return Self::live();
+        }
+        Self::configured(args.collect())
+    }
+
+    #[cold]
+    fn configured(args: Vec<std::ffi::OsString>) -> Self {
         if args.len() % 2 != 0 {
             fail("expected flag and value pairs")
         }
@@ -181,14 +203,18 @@ impl Runtime {
                         .to_str()
                         .and_then(|s| s.parse().ok())
                         .unwrap_or_else(|| fail("expected --allow-listen IP:PORT"));
-                    listeners.push(addr);
+                    if NETWORK_GRANTS {
+                        listeners.push(addr);
+                    }
                 }
                 "--allow-net" => {
                     let s = pair[1].to_str().unwrap_or("");
                     if http_origin(s) != Some(s) {
                         fail("expected --allow-net http[s]://host[:port]")
                     }
-                    origins.push(s.to_owned());
+                    if NETWORK_GRANTS {
+                        origins.push(s.to_owned());
+                    }
                 }
                 _ => fail(format_args!("unknown or duplicate option {flag}")),
             }
@@ -252,6 +278,7 @@ impl Runtime {
 
     // Share the encoder across all closure types. A program without a
     // task import can neither produce nor consume nested worker frames.
+    #[cold]
     #[inline(never)]
     fn record_value(trace: &mut Trace, kind: &str, value: &str) {
         match trace {
@@ -265,6 +292,7 @@ impl Runtime {
 
     // All event producers share one replay parser, independent of the
     // closure used for a live read.
+    #[cold]
     #[inline(never)]
     fn replay_value(trace: &mut Trace, id: usize, kind: &str) -> String {
         match trace {
@@ -401,8 +429,23 @@ impl Runtime {
     }
 }
 
+// Keep the extent of each speculative allocation bounded even when a range
+// crosses the entire integer domain or its first item raises a diagnostic.
+#[inline]
+fn append_range(mut first: i64, end: i64, items: &mut Vec<i64>, mut value: impl FnMut(i64) -> i64) {
+    while first < end {
+        let stop = first.saturating_add(8192).min(end);
+        items.extend((first..stop).map(&mut value));
+        first = stop;
+    }
+}
+
+fn sequence_ref<T>(items: &[T], index: i64) -> Option<&T> {
+    items.get(usize::try_from(index).ok()?)
+}
+
 fn sequence_get<T: Clone>(items: &[T], index: i64) -> Option<T> {
-    items.get(usize::try_from(index).ok()?).cloned()
+    sequence_ref(items, index).cloned()
 }
 
 fn sequence_set<T, C: AsMut<[T]>>(mut items: C, index: i64, value: T) -> Option<C> {
