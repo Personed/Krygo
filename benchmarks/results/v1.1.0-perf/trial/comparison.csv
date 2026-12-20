@@ -1,0 +1,596 @@
+system,suite,workload,metric,unit,samples_per_version,v1.0.2_median,v1.1.0_median,change_pct,v1.0.2_mad,v1.1.0_mad,better_pairs,source
+linux,rebuild,compiler,build,ms,4,12061.5954135,7910.0038705,-34.4199,4.4807755,51.8563785,4,linux/rebuild.json
+linux,rebuild,compiler,size,bytes,4,1163312,1692576,45.4963,0,0,,linux/rebuild.json
+linux,rust,race,build,ms,6,285.4723335,284.0982635,-0.4813,1.3204115,2.5191875,3,linux/rust/samples.json
+linux,rust,race,process,ms,20,4.6453865,4.6567085,0.2437,0.025212,0.021001,11,linux/rust/samples.json
+linux,rust,race,size,bytes,1,363584,363584,0.0000,0,0,,linux/rust/samples.json
+linux,rust,race,peak_rss,KiB,20,2188,2220,1.4625,12,32,,linux/rust/samples.json
+linux,rust,fib,build,ms,6,293.584153,294.2636205,0.2314,1.7679845,2.742137,4,linux/rust/samples.json
+linux,rust,fib,process,ms,20,2.0593965,2.070252,0.5271,0.018452,0.0177255,7,linux/rust/samples.json
+linux,rust,fib,size,bytes,1,365904,365904,0.0000,0,0,,linux/rust/samples.json
+linux,rust,fib,peak_rss,KiB,20,2180,2192,0.5505,54,62,,linux/rust/samples.json
+linux,rust,primes,build,ms,6,290.263277,291.5455725,0.4418,3.887817,0.805202,3,linux/rust/samples.json
+linux,rust,primes,process,ms,20,39.871427,39.8532805,-0.0455,0.03369,0.0469335,16,linux/rust/samples.json
+linux,rust,primes,size,bytes,1,363816,363816,0.0000,0,0,,linux/rust/samples.json
+linux,rust,primes,peak_rss,KiB,20,2250,2240,-0.4444,18,36,,linux/rust/samples.json
+linux,rust,laps,build,ms,6,312.0916995,313.2687845,0.3772,2.9805885,2.284893,3,linux/rust/samples.json
+linux,rust,laps,process,ms,20,8.1026995,8.105339,0.0326,0.033284,0.030024,11,linux/rust/samples.json
+linux,rust,laps,size,bytes,1,368216,368216,0.0000,0,0,,linux/rust/samples.json
+linux,rust,laps,peak_rss,KiB,20,2230,2192,-1.7040,34,18,,linux/rust/samples.json
+linux,rust,utf8,build,ms,6,286.084719,288.268903,0.7635,2.3402545,1.47958,3,linux/rust/samples.json
+linux,rust,utf8,process,ms,20,11.8285725,11.8419725,0.1133,0.2312705,0.2649005,9,linux/rust/samples.json
+linux,rust,utf8,size,bytes,1,381992,381992,0.0000,0,0,,linux/rust/samples.json
+linux,rust,utf8,peak_rss,KiB,20,2116,2072,-2.0794,48,22,,linux/rust/samples.json
+linux,rust,list,build,ms,6,285.5667595,282.875347,-0.9425,1.4692255,1.1259745,3,linux/rust/samples.json
+linux,rust,list,process,ms,20,0.743091,0.7424295,-0.0890,0.0138755,0.007491,10,linux/rust/samples.json
+linux,rust,list,size,bytes,1,363672,363672,0.0000,0,0,,linux/rust/samples.json
+linux,rust,list,peak_rss,KiB,20,2224,2200,-1.0791,36,14,,linux/rust/samples.json
+linux,rust,map,build,ms,6,340.9590165,338.0586395,-0.8507,5.0297065,1.069916,4,linux/rust/samples.json
+linux,rust,map,process,ms,20,0.918629,0.9134865,-0.5598,0.0097635,0.0057185,11,linux/rust/samples.json
+linux,rust,map,size,bytes,1,380832,380832,0.0000,0,0,,linux/rust/samples.json
+linux,rust,map,peak_rss,KiB,20,2200,2210,0.4545,12,14,,linux/rust/samples.json
+linux,rust,strings,build,ms,6,311.274263,310.0285865,-0.4002,0.900653,0.4199795,4,linux/rust/samples.json
+linux,rust,strings,process,ms,20,6.5294475,6.5667115,0.5707,0.0330645,0.046759,6,linux/rust/samples.json
+linux,rust,strings,size,bytes,1,369952,369952,0.0000,0,0,,linux/rust/samples.json
+linux,rust,strings,peak_rss,KiB,20,2192,2204,0.5474,22,24,,linux/rust/samples.json
+linux,rust,gc,build,ms,6,297.5740475,294.5929595,-1.0018,0.722084,2.805189,5,linux/rust/samples.json
+linux,rust,gc,process,ms,20,4.0358475,4.02425,-0.2874,0.013084,0.0141255,11,linux/rust/samples.json
+linux,rust,gc,size,bytes,1,365304,365304,0.0000,0,0,,linux/rust/samples.json
+linux,rust,gc,peak_rss,KiB,20,2188,2188,0.0000,0,4,,linux/rust/samples.json
+linux,rust,inspect,build,ms,6,286.3608465,287.4138935,0.3677,2.1389315,1.380938,1,linux/rust/samples.json
+linux,rust,inspect,process,ms,20,0.738445,0.7294765,-1.2145,0.007856,0.005358,13,linux/rust/samples.json
+linux,rust,inspect,size,bytes,1,363528,363528,0.0000,0,0,,linux/rust/samples.json
+linux,rust,inspect,peak_rss,KiB,20,2208,2216,0.3623,28,34,,linux/rust/samples.json
+linux,repeat,race,build,ms,8,328.7536315,327.9129405,-0.2557,1.065803,0.3959785,6,linux/repeat/samples.json
+linux,repeat,race,process,ms,40,5.13498,5.143816,0.1721,0.026158,0.0208135,15,linux/repeat/samples.json
+linux,repeat,race,size,bytes,1,363584,363584,0.0000,0,0,,linux/repeat/samples.json
+linux,repeat,race,peak_rss,KiB,40,2222,2190,-1.4401,34,18,,linux/repeat/samples.json
+linux,repeat,primes,build,ms,8,335.442399,334.0720785,-0.4085,1.547058,0.610665,6,linux/repeat/samples.json
+linux,repeat,primes,process,ms,40,45.215892,45.18512,-0.0681,0.0477575,0.0341625,22,linux/repeat/samples.json
+linux,repeat,primes,size,bytes,1,363816,363816,0.0000,0,0,,linux/repeat/samples.json
+linux,repeat,primes,peak_rss,KiB,40,2216,2216,0.0000,36,34,,linux/repeat/samples.json
+linux,repeat,gc,build,ms,8,344.9302735,346.19109,0.3655,2.23296,0.8085565,4,linux/repeat/samples.json
+linux,repeat,gc,process,ms,40,4.8588065,4.817475,-0.8507,0.054971,0.093398,25,linux/repeat/samples.json
+linux,repeat,gc,size,bytes,1,365304,365304,0.0000,0,0,,linux/repeat/samples.json
+linux,repeat,gc,peak_rss,KiB,40,2188,2188,0.0000,2,4,,linux/repeat/samples.json
+linux,repeat,list,build,ms,8,332.2156935,333.705123,0.4483,0.7826165,0.791977,3,linux/repeat/samples.json
+linux,repeat,list,process,ms,40,0.831831,0.8299775,-0.2228,0.0134945,0.011451,23,linux/repeat/samples.json
+linux,repeat,list,size,bytes,1,363672,363672,0.0000,0,0,,linux/repeat/samples.json
+linux,repeat,list,peak_rss,KiB,40,2210,2212,0.0905,34,36,,linux/repeat/samples.json
+linux,repeat,inspect,build,ms,8,337.252434,337.4339875,0.0538,0.6565515,0.3418795,4,linux/repeat/samples.json
+linux,repeat,inspect,process,ms,40,0.833564,0.829877,-0.4423,0.0095725,0.0097385,21,linux/repeat/samples.json
+linux,repeat,inspect,size,bytes,1,363512,363512,0.0000,0,0,,linux/repeat/samples.json
+linux,repeat,inspect,peak_rss,KiB,40,2228,2210,-0.8079,40,26,,linux/repeat/samples.json
+linux,repeat,fib,build,ms,8,340.2874545,339.4962775,-0.2325,1.3538165,0.9159835,2,linux/repeat/samples.json
+linux,repeat,fib,process,ms,40,2.69651,2.693359,-0.1169,0.0225375,0.018384,19,linux/repeat/samples.json
+linux,repeat,fib,size,bytes,1,365904,365904,0.0000,0,0,,linux/repeat/samples.json
+linux,repeat,fib,peak_rss,KiB,40,2182,2146,-1.6499,56,54,,linux/repeat/samples.json
+linux,repeat,map,build,ms,8,397.71814,398.060413,0.0861,1.96591,2.128652,5,linux/repeat/samples.json
+linux,repeat,map,process,ms,40,1.042632,1.0513535,0.8365,0.008651,0.0105645,16,linux/repeat/samples.json
+linux,repeat,map,size,bytes,1,380832,380832,0.0000,0,0,,linux/repeat/samples.json
+linux,repeat,map,peak_rss,KiB,40,2200,2200,0.0000,2,2,,linux/repeat/samples.json
+linux,repeat,strings,build,ms,8,364.572264,364.801474,0.0629,0.848426,1.430314,2,linux/repeat/samples.json
+linux,repeat,strings,process,ms,40,8.2116235,8.4412025,2.7958,0.042399,0.0412875,1,linux/repeat/samples.json
+linux,repeat,strings,size,bytes,1,369952,369952,0.0000,0,0,,linux/repeat/samples.json
+linux,repeat,strings,peak_rss,KiB,40,2212,2192,-0.9042,32,16,,linux/repeat/samples.json
+linux,repeat,utf8,build,ms,8,334.6158695,334.3447145,-0.0810,1.787341,1.0752475,4,linux/repeat/samples.json
+linux,repeat,utf8,process,ms,40,15.3624225,15.357358,-0.0330,0.0857655,0.0871235,21,linux/repeat/samples.json
+linux,repeat,utf8,size,bytes,1,381992,381992,0.0000,0,0,,linux/repeat/samples.json
+linux,repeat,utf8,peak_rss,KiB,40,2200,2164,-1.6364,40,66,,linux/repeat/samples.json
+linux,repeat,laps,build,ms,8,367.882733,366.9221295,-0.2611,0.438449,0.842313,4,linux/repeat/samples.json
+linux,repeat,laps,process,ms,40,12.1985145,12.197738,-0.0064,0.0448595,0.035912,20,linux/repeat/samples.json
+linux,repeat,laps,size,bytes,1,368216,368216,0.0000,0,0,,linux/repeat/samples.json
+linux,repeat,laps,peak_rss,KiB,40,2214,2228,0.6323,32,34,,linux/repeat/samples.json
+linux,host,race,build,ms,6,50.9077425,51.0504635,0.2804,0.3219905,0.2209915,3,linux/host/samples.json
+linux,host,race,process,ms,20,10.7905835,10.808951,0.1702,0.0116675,0.014642,7,linux/host/samples.json
+linux,host,race,size,bytes,1,14464,14464,0.0000,0,0,,linux/host/samples.json
+linux,host,race,peak_rss,KiB,20,1544,1544,0.0000,0,0,,linux/host/samples.json
+linux,host,fib,build,ms,6,46.9446825,46.482801,-0.9839,0.6083275,0.141108,5,linux/host/samples.json
+linux,host,fib,process,ms,20,6.6524905,6.6467415,-0.0864,0.0215265,0.016254,12,linux/host/samples.json
+linux,host,fib,size,bytes,1,14464,14464,0.0000,0,0,,linux/host/samples.json
+linux,host,fib,peak_rss,KiB,20,1544,1544,0.0000,0,0,,linux/host/samples.json
+linux,host,primes,build,ms,6,54.065114,53.986412,-0.1456,0.155594,0.4461335,3,linux/host/samples.json
+linux,host,primes,process,ms,20,58.6705845,58.649193,-0.0365,0.0534485,0.0546095,11,linux/host/samples.json
+linux,host,primes,size,bytes,1,14464,14464,0.0000,0,0,,linux/host/samples.json
+linux,host,primes,peak_rss,KiB,20,1544,1544,0.0000,0,0,,linux/host/samples.json
+linux,host,laps,build,ms,6,160.821546,152.855405,-4.9534,7.781989,0.9756735,5,linux/host/samples.json
+linux,host,laps,process,ms,20,10.251821,10.269672,0.1741,0.043579,0.0536285,10,linux/host/samples.json
+linux,host,laps,size,bytes,1,18816,18816,0.0000,0,0,,linux/host/samples.json
+linux,host,laps,peak_rss,KiB,20,1676,1676,0.0000,0,0,,linux/host/samples.json
+linux,host,utf8,build,ms,6,201.6965785,201.7638575,0.0334,1.6509895,1.433619,3,linux/host/samples.json
+linux,host,utf8,process,ms,20,20.0304735,19.9513775,-0.3949,0.131764,0.0998325,14,linux/host/samples.json
+linux,host,utf8,size,bytes,1,35584,35584,0.0000,0,0,,linux/host/samples.json
+linux,host,utf8,peak_rss,KiB,20,1692,1692,0.0000,0,0,,linux/host/samples.json
+linux,host,list,build,ms,6,111.296592,111.2918795,-0.0042,0.2930975,0.105245,2,linux/host/samples.json
+linux,host,list,process,ms,20,0.847269,0.845827,-0.1702,0.0071205,0.0091585,8,linux/host/samples.json
+linux,host,list,size,bytes,1,18568,18568,0.0000,0,0,,linux/host/samples.json
+linux,host,list,peak_rss,KiB,20,1804,1804,0.0000,0,0,,linux/host/samples.json
+linux,host,map,build,ms,6,141.879403,142.329547,0.3173,0.351448,0.2337095,1,linux/host/samples.json
+linux,host,map,process,ms,20,1.420279,1.411586,-0.6121,0.013785,0.0151475,13,linux/host/samples.json
+linux,host,map,size,bytes,1,18568,18568,0.0000,0,0,,linux/host/samples.json
+linux,host,map,peak_rss,KiB,20,1676,1676,0.0000,0,0,,linux/host/samples.json
+linux,host,strings,build,ms,6,164.5165095,164.559859,0.0263,0.667098,0.365639,2,linux/host/samples.json
+linux,host,strings,process,ms,20,13.9188325,13.932202,0.0961,0.0813005,0.079542,11,linux/host/samples.json
+linux,host,strings,size,bytes,1,19456,19456,0.0000,0,0,,linux/host/samples.json
+linux,host,strings,peak_rss,KiB,20,1676,1676,0.0000,0,0,,linux/host/samples.json
+linux,host,gc,build,ms,6,127.814951,126.877329,-0.7336,1.5235865,0.7791685,4,linux/host/samples.json
+linux,host,gc,process,ms,20,22.930419,22.907781,-0.0987,0.0755465,0.093398,11,linux/host/samples.json
+linux,host,gc,size,bytes,1,18568,18568,0.0000,0,0,,linux/host/samples.json
+linux,host,gc,peak_rss,KiB,20,1804,1804,0.0000,0,0,,linux/host/samples.json
+linux,host,inspect,build,ms,6,93.31056,93.169992,-0.1506,0.4734325,0.3501715,3,linux/host/samples.json
+linux,host,inspect,process,ms,20,0.7407865,0.7390945,-0.2284,0.011447,0.008002,6,linux/host/samples.json
+linux,host,inspect,size,bytes,1,14472,14472,0.0000,0,0,,linux/host/samples.json
+linux,host,inspect,peak_rss,KiB,20,1800,1800,0.0000,0,0,,linux/host/samples.json
+linux,native,race,build,ms,6,0.9371265,0.9649675,2.9709,0.0155785,0.0137005,1,linux/native/samples.json
+linux,native,race,process,ms,20,8.5898785,8.590655,0.0090,0.0128945,0.0154675,9,linux/native/samples.json
+linux,native,race,size,bytes,1,726,726,0.0000,0,0,,linux/native/samples.json
+linux,native,race,peak_rss,KiB,20,388,388,0.0000,0,0,,linux/native/samples.json
+linux,native,fib,build,ms,6,0.924463,0.930216,0.6223,0.0084875,0.0156875,3,linux/native/samples.json
+linux,native,fib,process,ms,20,6.37604,6.3787245,0.0421,0.012173,0.0113865,7,linux/native/samples.json
+linux,native,fib,size,bytes,1,553,553,0.0000,0,0,,linux/native/samples.json
+linux,native,fib,peak_rss,KiB,20,388,388,0.0000,0,0,,linux/native/samples.json
+linux,native,primes,build,ms,6,0.966655,0.9821075,1.5986,0.0179515,0.0155825,2,linux/native/samples.json
+linux,native,primes,process,ms,20,58.241275,58.2571585,0.0273,0.0162735,0.0256935,7,linux/native/samples.json
+linux,native,primes,size,bytes,1,673,673,0.0000,0,0,,linux/native/samples.json
+linux,native,primes,peak_rss,KiB,20,388,388,0.0000,0,0,,linux/native/samples.json
+linux,native,calls,build,ms,6,0.927336,0.9658835,4.1568,0.0137605,0.0182715,1,linux/native/samples.json
+linux,native,calls,process,ms,20,4.8037155,4.8032945,-0.0088,0.011833,0.0074955,10,linux/native/samples.json
+linux,native,calls,size,bytes,1,625,625,0.0000,0,0,,linux/native/samples.json
+linux,native,calls,peak_rss,KiB,20,388,388,0.0000,0,0,,linux/native/samples.json
+linux,vertice,vertice,build,ms,6,726.9066385,724.7333945,-0.2990,6.579445,3.077844,3,linux/vertice/samples.json
+linux,vertice,vertice,process,ms,20,72.6509565,65.149137,-10.3258,8.1818265,1.6965105,13,linux/vertice/samples.json
+linux,vertice,vertice,size,bytes,1,463768,463768,0.0000,0,0,,linux/vertice/samples.json
+linux,vertice,vertice,peak_rss,KiB,20,2608,2604,-0.1534,36,28,,linux/vertice/samples.json
+linux,tools,info,process,ms,20,1.1243575,1.130682,0.5625,0.0094185,0.0131695,9,linux/tools/samples.json
+linux,tools,check,process,ms,20,7.6364175,7.0753805,-7.3469,0.035908,0.0361735,20,linux/tools/samples.json
+linux,tools,cold,process,ms,20,7.978747,7.7822275,-2.4630,0.062427,0.049633,17,linux/tools/samples.json
+linux,tools,unchanged,process,ms,20,1.6461965,1.5218185,-7.5555,0.0202545,0.0126885,20,linux/tools/samples.json
+linux,tools,edited,process,ms,20,5.058302,2.001696,-60.4275,0.061195,0.027996,19,linux/tools/samples.json
+linux,tools,last,process,ms,20,5.06356,2.049311,-59.5283,0.051937,0.0303195,20,linux/tools/samples.json
+linux,tools,buffer,process,ms,20,5.108701,2.260447,-55.7530,0.0742345,0.032758,19,linux/tools/samples.json
+linux,tools,multiple,process,ms,20,5.211718,2.044549,-60.7702,0.064515,0.043644,20,linux/tools/samples.json
+linux,tools,interface,process,ms,20,8.458154,7.8818195,-6.8140,0.169319,0.19328,19,linux/tools/samples.json
+linux,tools,symbols,process,ms,20,7.52279,7.1588735,-4.8375,0.138599,0.0974685,16,linux/tools/samples.json
+linux,tools,tree,process,ms,20,0.9662395,0.988357,2.2890,0.0237905,0.025733,3,linux/tools/samples.json
+linux,tools,cache,size,bytes,1,9083,22930,152.4496,0,0,,linux/tools/samples.json
+linux,original,inspect,build,ms,6,337.6526205,338.703373,0.3112,0.455255,0.6179305,2,linux/original/samples.json
+linux,original,inspect,process,ms,120,0.8365145,0.837852,0.1599,0.01325,0.0107105,59,linux/original/samples.json
+linux,original,inspect,size,bytes,1,363512,363512,0.0000,0,0,,linux/original/samples.json
+linux,original,inspect,peak_rss,KiB,120,2228,2224,-0.1795,40,36,,linux/original/samples.json
+linux,original,list,build,ms,6,331.9650335,332.603867,0.1924,0.1587015,0.518283,3,linux/original/samples.json
+linux,original,list,process,ms,120,0.850337,0.8521555,0.2139,0.00799,0.0080455,56,linux/original/samples.json
+linux,original,list,size,bytes,1,363672,363672,0.0000,0,0,,linux/original/samples.json
+linux,original,list,peak_rss,KiB,120,2212,2212,0.0000,28,30,,linux/original/samples.json
+linux,large,inspect,build,ms,6,336.6920015,336.828863,0.0406,1.117243,1.4604855,3,linux/large/samples.json
+linux,large,inspect,process,ms,40,1.860971,1.865129,0.2234,0.010139,0.0107755,19,linux/large/samples.json
+linux,large,inspect,size,bytes,1,363512,363512,0.0000,0,0,,linux/large/samples.json
+linux,large,inspect,peak_rss,KiB,40,2232,2220,-0.5376,28,32,,linux/large/samples.json
+linux,large,list,build,ms,6,332.916026,333.483844,0.1706,0.8007215,0.718736,3,linux/large/samples.json
+linux,large,list,process,ms,40,4.4503115,4.451784,0.0331,0.0104695,0.0100635,17,linux/large/samples.json
+linux,large,list,size,bytes,1,363672,363672,0.0000,0,0,,linux/large/samples.json
+linux,large,list,peak_rss,KiB,40,2210,2210,0.0000,32,26,,linux/large/samples.json
+linux,stable/large,inspect,build,ms,6,337.4996245,336.8332615,-0.1974,0.3693365,1.0994575,4,linux/stable/large/samples.json
+linux,stable/large,inspect,process,ms,40,1.9078105,1.906598,-0.0636,0.016821,0.0213145,20,linux/stable/large/samples.json
+linux,stable/large,inspect,size,bytes,1,363528,363528,0.0000,0,0,,linux/stable/large/samples.json
+linux,stable/large,inspect,peak_rss,KiB,40,2248,2220,-1.2456,36,32,,linux/stable/large/samples.json
+linux,stable/large,list,build,ms,6,332.233594,334.3770185,0.6452,1.235097,2.50407,1,linux/stable/large/samples.json
+linux,stable/large,list,process,ms,40,4.4649935,4.4575095,-0.1676,0.015634,0.0157745,24,linux/stable/large/samples.json
+linux,stable/large,list,size,bytes,1,363672,363672,0.0000,0,0,,linux/stable/large/samples.json
+linux,stable/large,list,peak_rss,KiB,40,2212,2210,-0.0904,30,26,,linux/stable/large/samples.json
+linux,stable/programs,race,build,ms,6,327.656616,327.7309,0.0227,0.5038715,0.4420115,3,linux/stable/programs/samples.json
+linux,stable/programs,race,process,ms,40,5.1303545,5.1271695,-0.0621,0.028143,0.02955,21,linux/stable/programs/samples.json
+linux,stable/programs,race,size,bytes,1,363584,363584,0.0000,0,0,,linux/stable/programs/samples.json
+linux,stable/programs,race,peak_rss,KiB,40,2230,2208,-0.9865,30,30,,linux/stable/programs/samples.json
+linux,stable/programs,fib,build,ms,6,339.173067,339.1749315,0.0005,0.319049,0.7292405,4,linux/stable/programs/samples.json
+linux,stable/programs,fib,process,ms,40,2.6967335,2.6980255,0.0479,0.0195565,0.0142865,22,linux/stable/programs/samples.json
+linux,stable/programs,fib,size,bytes,1,365904,365904,0.0000,0,0,,linux/stable/programs/samples.json
+linux,stable/programs,fib,peak_rss,KiB,40,2180,2144,-1.6514,48,48,,linux/stable/programs/samples.json
+linux,stable/programs,vertice,build,ms,6,879.5335925,876.7543755,-0.3160,1.773779,1.1013905,4,linux/stable/programs/samples.json
+linux,stable/programs,vertice,process,ms,40,77.560426,77.724884,0.2120,1.6991525,1.507355,23,linux/stable/programs/samples.json
+linux,stable/programs,vertice,size,bytes,1,463768,463768,0.0000,0,0,,linux/stable/programs/samples.json
+linux,stable/programs,vertice,peak_rss,KiB,40,2596,2598,0.0770,22,30,,linux/stable/programs/samples.json
+linux,fib-map,fib,build,ms,6,292.364605,298.1394245,1.9752,1.0149565,2.65976,0,linux/fib-map/samples.json
+linux,fib-map,fib,process,ms,60,2.0565495,2.0632095,0.3238,0.0179815,0.018968,26,linux/fib-map/samples.json
+linux,fib-map,fib,size,bytes,1,365904,365904,0.0000,0,0,,linux/fib-map/samples.json
+linux,fib-map,fib,peak_rss,KiB,60,2184,2180,-0.1832,52,56,,linux/fib-map/samples.json
+linux,fib-map,map,build,ms,6,340.707676,337.560367,-0.9238,5.2226505,6.726685,4,linux/fib-map/samples.json
+linux,fib-map,map,process,ms,60,0.900008,0.904835,0.5363,0.012849,0.014251,30,linux/fib-map/samples.json
+linux,fib-map,map,size,bytes,1,380832,380832,0.0000,0,0,,linux/fib-map/samples.json
+linux,fib-map,map,peak_rss,KiB,60,2224,2200,-1.0791,24,18,,linux/fib-map/samples.json
+linux,edits,check,process,ms,60,8.8647225,8.437049,-4.8244,0.181469,0.233536,55,linux/edits.json
+linux,edits,unchanged,process,ms,60,1.641217,1.5339735,-6.5344,0.019994,0.0231745,59,linux/edits.json
+linux,edits,edited,process,ms,60,8.952127,2.423622,-72.9269,0.2546425,0.1015705,59,linux/edits.json
+linux,edits,cache,size,bytes,1,9083,16318,79.6543,0,0,,linux/edits.json
+linux,api,startup,first_response,ms,4,1.3855085,1.337572,-3.4598,0.057747,0.015168,2,linux/api.json
+linux,api,/health,allocations,calls,16,31,17,-45.1613,0,0,,linux/api.json
+linux,api,/health x1,wall,ms,4,37.8320395,37.0963745,-1.9446,1.774065,0.9776565,3,linux/api.json
+linux,api,/health x1,p50,ms,4,0.167918,0.1617085,-3.6979,0.0088735,0.00307,4,linux/api.json
+linux,api,/health x1,p95,ms,4,0.199335,0.1984185,-0.4598,0.0081325,0.0069055,3,linux/api.json
+linux,api,/health x1,p99,ms,4,0.21309,0.2085435,-2.1336,0.0091585,0.0100455,4,linux/api.json
+linux,api,/health x1,requests_per_second,requests/s,4,5295.4517149,5394.5895127,1.8721,251.3793768,142.7265851,3,linux/api.json
+linux,api,/health x1,rss_before,bytes,4,2629632,2629632,0.0000,0,0,,linux/api.json
+linux,api,/health x1,rss_after,bytes,4,2629632,2629632,0.0000,0,0,,linux/api.json
+linux,api,/health x8,wall,ms,4,44.00101,43.6833335,-0.7220,0.0824995,0.242598,3,linux/api.json
+linux,api,/health x8,p50,ms,4,1.6185495,1.6173765,-0.0725,0.0095545,0.01784,2,linux/api.json
+linux,api,/health x8,p95,ms,4,2.6035925,2.511472,-3.5382,0.0072035,0.0421605,4,linux/api.json
+linux,api,/health x8,p99,ms,4,2.996194,2.9541725,-1.4025,0.0510425,0.044287,2,linux/api.json
+linux,api,/health x8,requests_per_second,requests/s,4,4545.3502229,4578.4640139,0.7285,8.4913822,25.5276416,3,linux/api.json
+linux,api,/health x8,rss_before,bytes,4,2629632,2629632,0.0000,0,0,,linux/api.json
+linux,api,/health x8,rss_after,bytes,4,2629632,2629632,0.0000,0,0,,linux/api.json
+linux,api,/profile,allocations,calls,16,2493,2478,-0.6017,0,0,,linux/api.json
+linux,api,/profile x1,wall,ms,4,71.734489,69.175625,-3.5671,2.6786935,1.382617,3,linux/api.json
+linux,api,/profile x1,p50,ms,4,0.33575,0.3211135,-4.3593,0.0163745,0.012379,3,linux/api.json
+linux,api,/profile x1,p95,ms,4,0.3734865,0.367147,-1.6974,0.0172965,0.0123585,2,linux/api.json
+linux,api,/profile x1,p99,ms,4,0.3812685,0.392966,3.0680,0.0264145,0.0176415,1,linux/api.json
+linux,api,/profile x1,requests_per_second,requests/s,4,2789.5172396,2891.5004394,3.6559,101.2976769,58.9427143,3,linux/api.json
+linux,api,/profile x1,rss_before,bytes,4,2654208,2646016,-0.3086,0,0,,linux/api.json
+linux,api,/profile x1,rss_after,bytes,4,2672640,2662400,-0.3831,2048,0,,linux/api.json
+linux,api,/profile x8,wall,ms,4,47.1802505,47.155033,-0.0534,0.2627535,0.3545365,3,linux/api.json
+linux,api,/profile x8,p50,ms,4,1.747731,1.7320955,-0.8946,0.0171985,0.00822,2,linux/api.json
+linux,api,/profile x8,p95,ms,4,2.4960165,2.5160405,0.8022,0.053932,0.0286335,2,linux/api.json
+linux,api,/profile x8,p99,ms,4,2.8499135,2.88198,1.1252,0.0502255,0.0703855,2,linux/api.json
+linux,api,/profile x8,requests_per_second,requests/s,4,4239.0670214,4241.4390623,0.0560,23.8209068,32.045284,3,linux/api.json
+linux,api,/profile x8,rss_before,bytes,4,2672640,2662400,-0.3831,2048,0,,linux/api.json
+linux,api,/profile x8,rss_after,bytes,4,2674688,2666496,-0.3063,0,0,,linux/api.json
+windows,rebuild,compiler,build,ms,4,15642.4851,10417.81255,-33.4005,16.08395,121.68685,4,windows/rebuild.json
+windows,rebuild,compiler,size,bytes,4,1007616,1386496,37.6016,0,0,,windows/rebuild.json
+windows,rust,race,build,ms,6,698.559,701.3491,0.3994,10.9482,7.42825,3,windows/rust/samples.json
+windows,rust,race,process,ms,20,13.1797,13.1126,-0.5091,0.23735,0.12315,11,windows/rust/samples.json
+windows,rust,race,size,bytes,1,171520,171520,0.0000,0,0,,windows/rust/samples.json
+windows,rust,fib,build,ms,6,716.49,715.53695,-0.1330,13.39465,5.8154,4,windows/rust/samples.json
+windows,rust,fib,process,ms,20,10.4986,10.40275,-0.9130,0.2078,0.1866,13,windows/rust/samples.json
+windows,rust,fib,size,bytes,1,173568,173568,0.0000,0,0,,windows/rust/samples.json
+windows,rust,primes,build,ms,6,712.3894,705.7366,-0.9339,3.1387,7.6122,4,windows/rust/samples.json
+windows,rust,primes,process,ms,20,54.09395,53.99505,-0.1828,0.19585,0.2102,10,windows/rust/samples.json
+windows,rust,primes,size,bytes,1,171520,171520,0.0000,0,0,,windows/rust/samples.json
+windows,rust,laps,build,ms,6,776.25915,766.0526,-1.3148,6.4257,5.858,4,windows/rust/samples.json
+windows,rust,laps,process,ms,20,26.02595,25.6193,-1.5625,0.40855,0.43425,15,windows/rust/samples.json
+windows,rust,laps,size,bytes,1,178176,178176,0.0000,0,0,,windows/rust/samples.json
+windows,rust,utf8,build,ms,6,709.04765,710.56305,0.2137,5.43405,4.58415,2,windows/rust/samples.json
+windows,rust,utf8,process,ms,20,41.28185,41.28715,0.0128,0.23025,0.4073,12,windows/rust/samples.json
+windows,rust,utf8,size,bytes,1,188928,188928,0.0000,0,0,,windows/rust/samples.json
+windows,rust,list,build,ms,6,706.21585,707.94065,0.2442,11.3999,1.66835,4,windows/rust/samples.json
+windows,rust,list,process,ms,20,8.39455,8.45565,0.7279,0.1649,0.20555,10,windows/rust/samples.json
+windows,rust,list,size,bytes,1,171520,171520,0.0000,0,0,,windows/rust/samples.json
+windows,rust,map,build,ms,6,812.66305,819.9188,0.8928,9.3207,14.4769,3,windows/rust/samples.json
+windows,rust,map,process,ms,20,8.63805,8.5979,-0.4648,0.15995,0.149,8,windows/rust/samples.json
+windows,rust,map,size,bytes,1,186368,186368,0.0000,0,0,,windows/rust/samples.json
+windows,rust,strings,build,ms,6,759.2908,779.8716,2.7105,9.5402,20.5052,2,windows/rust/samples.json
+windows,rust,strings,process,ms,20,22.67255,23.86735,5.2698,1.99545,3.0926,9,windows/rust/samples.json
+windows,rust,strings,size,bytes,1,177152,177152,0.0000,0,0,,windows/rust/samples.json
+windows,rust,gc,build,ms,6,899.03235,948.6176,5.5154,81.67835,86.659,3,windows/rust/samples.json
+windows,rust,gc,process,ms,20,27.77455,28.01895,0.8799,3.8736,4.55075,10,windows/rust/samples.json
+windows,rust,gc,size,bytes,1,173056,173056,0.0000,0,0,,windows/rust/samples.json
+windows,rust,inspect,build,ms,6,729.74895,781.42575,7.0814,18.74115,74.411,4,windows/rust/samples.json
+windows,rust,inspect,process,ms,20,8.23905,8.1251,-1.3830,0.1749,0.1607,13,windows/rust/samples.json
+windows,rust,inspect,size,bytes,1,171008,171008,0.0000,0,0,,windows/rust/samples.json
+windows,repeat,race,build,ms,8,540.77065,538.80415,-0.3636,7.4118,8.39695,5,windows/repeat/samples.json
+windows,repeat,race,process,ms,40,10.47355,10.35915,-1.0923,0.20165,0.13455,21,windows/repeat/samples.json
+windows,repeat,race,size,bytes,1,171520,171520,0.0000,0,0,,windows/repeat/samples.json
+windows,repeat,primes,build,ms,8,534.00855,539.5332,1.0346,5.58555,8.77695,3,windows/repeat/samples.json
+windows,repeat,primes,process,ms,40,41.48815,41.4375,-0.1221,0.73505,0.8957,18,windows/repeat/samples.json
+windows,repeat,primes,size,bytes,1,171520,171520,0.0000,0,0,,windows/repeat/samples.json
+windows,repeat,gc,build,ms,8,560.46595,565.154,0.8365,11.13075,7.71895,3,windows/repeat/samples.json
+windows,repeat,gc,process,ms,40,15.12125,15.1114,-0.0651,0.2373,0.25195,18,windows/repeat/samples.json
+windows,repeat,gc,size,bytes,1,173056,173056,0.0000,0,0,,windows/repeat/samples.json
+windows,repeat,list,build,ms,8,538.7772,548.58875,1.8211,8.71455,6.8127,1,windows/repeat/samples.json
+windows,repeat,list,process,ms,40,6.70735,6.67985,-0.4100,0.15605,0.1413,23,windows/repeat/samples.json
+windows,repeat,list,size,bytes,1,171520,171520,0.0000,0,0,,windows/repeat/samples.json
+windows,repeat,inspect,build,ms,8,542.14395,547.44435,0.9777,4.12155,7.8714,3,windows/repeat/samples.json
+windows,repeat,inspect,process,ms,40,7.61325,7.51755,-1.2570,0.1225,0.1282,26,windows/repeat/samples.json
+windows,repeat,inspect,size,bytes,1,171008,171008,0.0000,0,0,,windows/repeat/samples.json
+windows,repeat,fib,build,ms,8,548.40725,552.83345,0.8071,9.36275,8.08505,3,windows/repeat/samples.json
+windows,repeat,fib,process,ms,40,8.23735,8.2301,-0.0880,0.2244,0.12775,24,windows/repeat/samples.json
+windows,repeat,fib,size,bytes,1,173568,173568,0.0000,0,0,,windows/repeat/samples.json
+windows,repeat,map,build,ms,8,613.04335,605.8578,-1.1721,28.7079,4.09665,3,windows/repeat/samples.json
+windows,repeat,map,process,ms,40,6.231,6.188,-0.6901,0.09695,0.1122,21,windows/repeat/samples.json
+windows,repeat,map,size,bytes,1,186368,186368,0.0000,0,0,,windows/repeat/samples.json
+windows,repeat,strings,build,ms,8,530.2372,541.08865,2.0465,18.99,9.6251,4,windows/repeat/samples.json
+windows,repeat,strings,process,ms,40,12.38745,12.39965,0.0985,0.1466,0.267,21,windows/repeat/samples.json
+windows,repeat,strings,size,bytes,1,177152,177152,0.0000,0,0,,windows/repeat/samples.json
+windows,repeat,utf8,build,ms,8,507.40945,501.5912,-1.1467,5.7009,2.6161,6,windows/repeat/samples.json
+windows,repeat,utf8,process,ms,40,23.03735,22.9582,-0.3436,0.3724,0.3033,26,windows/repeat/samples.json
+windows,repeat,utf8,size,bytes,1,188928,188928,0.0000,0,0,,windows/repeat/samples.json
+windows,repeat,laps,build,ms,8,607.5395,586.69115,-3.4316,45.40155,28.67645,5,windows/repeat/samples.json
+windows,repeat,laps,process,ms,40,17.2961,17.41015,0.6594,0.4071,0.397,14,windows/repeat/samples.json
+windows,repeat,laps,size,bytes,1,178176,178176,0.0000,0,0,,windows/repeat/samples.json
+windows,host,race,build,ms,6,150.53455,149.0633,-0.9774,1.37655,2.84815,3,windows/host/samples.json
+windows,host,race,process,ms,20,20.4834,20.5411,0.2817,0.2462,0.2173,11,windows/host/samples.json
+windows,host,race,size,bytes,1,39936,39936,0.0000,0,0,,windows/host/samples.json
+windows,host,fib,build,ms,6,149.4328,142.93545,-4.3480,2.1766,0.69315,4,windows/host/samples.json
+windows,host,fib,process,ms,20,15.64445,15.5811,-0.4049,0.3096,0.3234,12,windows/host/samples.json
+windows,host,fib,size,bytes,1,39936,39936,0.0000,0,0,,windows/host/samples.json
+windows,host,primes,build,ms,6,155.7382,154.11675,-1.0411,2.41055,1.15365,4,windows/host/samples.json
+windows,host,primes,process,ms,20,75.53725,75.52925,-0.0106,0.22655,0.34495,11,windows/host/samples.json
+windows,host,primes,size,bytes,1,39936,39936,0.0000,0,0,,windows/host/samples.json
+windows,host,laps,build,ms,6,317.96855,315.57395,-0.7531,3.6947,2.5005,4,windows/host/samples.json
+windows,host,laps,process,ms,20,43.06255,43.01055,-0.1208,0.34585,0.1665,12,windows/host/samples.json
+windows,host,laps,size,bytes,1,46080,46080,0.0000,0,0,,windows/host/samples.json
+windows,host,utf8,build,ms,6,401.96335,394.9574,-1.7429,2.17695,1.89235,5,windows/host/samples.json
+windows,host,utf8,process,ms,20,38.0593,38.24195,0.4799,0.21185,0.2063,8,windows/host/samples.json
+windows,host,utf8,size,bytes,1,61952,61952,0.0000,0,0,,windows/host/samples.json
+windows,host,list,build,ms,6,249.6925,249.16125,-0.2128,1.53305,3.8898,4,windows/host/samples.json
+windows,host,list,process,ms,20,8.356,8.3153,-0.4871,0.13,0.14945,11,windows/host/samples.json
+windows,host,list,size,bytes,1,44032,44032,0.0000,0,0,,windows/host/samples.json
+windows,host,map,build,ms,6,295.11085,299.74845,1.5715,2.42885,3.1922,1,windows/host/samples.json
+windows,host,map,process,ms,20,9.56735,9.52085,-0.4860,0.23925,0.14935,12,windows/host/samples.json
+windows,host,map,size,bytes,1,45568,45568,0.0000,0,0,,windows/host/samples.json
+windows,host,strings,build,ms,6,330.71275,332.56775,0.5609,1.54235,3.90515,3,windows/host/samples.json
+windows,host,strings,process,ms,20,28.565,28.6274,0.2184,0.1696,0.24915,10,windows/host/samples.json
+windows,host,strings,size,bytes,1,48128,48128,0.0000,0,0,,windows/host/samples.json
+windows,host,gc,build,ms,6,266.3472,267.785,0.5398,0.8272,1.5546,2,windows/host/samples.json
+windows,host,gc,process,ms,20,36.57635,36.8154,0.6536,0.18535,0.2955,3,windows/host/samples.json
+windows,host,gc,size,bytes,1,45568,45568,0.0000,0,0,,windows/host/samples.json
+windows,host,inspect,build,ms,6,222.0751,217.62735,-2.0028,4.43575,1.588,4,windows/host/samples.json
+windows,host,inspect,process,ms,20,8.2862,8.3114,0.3041,0.1634,0.1933,10,windows/host/samples.json
+windows,host,inspect,size,bytes,1,43008,43008,0.0000,0,0,,windows/host/samples.json
+windows,native,race,build,ms,6,7.10985,7.1599,0.7040,0.2138,0.1158,2,windows/native/samples.json
+windows,native,race,process,ms,20,16.4419,16.4253,-0.1010,0.1591,0.1268,14,windows/native/samples.json
+windows,native,race,size,bytes,1,2560,2560,0.0000,0,0,,windows/native/samples.json
+windows,native,fib,build,ms,6,7.31275,7.38095,0.9326,0.0665,0.0492,2,windows/native/samples.json
+windows,native,fib,process,ms,20,13.8705,13.945,0.5371,0.13805,0.21815,9,windows/native/samples.json
+windows,native,fib,size,bytes,1,2048,2048,0.0000,0,0,,windows/native/samples.json
+windows,native,primes,build,ms,6,7.26825,7.41835,2.0651,0.09865,0.04015,1,windows/native/samples.json
+windows,native,primes,process,ms,20,74.30065,74.28725,-0.0180,0.2503,0.28685,9,windows/native/samples.json
+windows,native,primes,size,bytes,1,2560,2560,0.0000,0,0,,windows/native/samples.json
+windows,native,calls,build,ms,6,6.91685,7.0823,2.3920,0.0956,0.0378,0,windows/native/samples.json
+windows,native,calls,process,ms,20,12.50615,12.5701,0.5113,0.0807,0.1484,12,windows/native/samples.json
+windows,native,calls,size,bytes,1,2560,2560,0.0000,0,0,,windows/native/samples.json
+windows,vertice,vertice,build,ms,6,2315.48355,2312.3314,-0.1361,38.5433,85.5549,3,windows/vertice/samples.json
+windows,vertice,vertice,process,ms,20,253.7409,245.7861,-3.1350,8.18635,13.4888,15,windows/vertice/samples.json
+windows,vertice,vertice,size,bytes,1,267264,267264,0.0000,0,0,,windows/vertice/samples.json
+windows,tools,info,process,ms,20,15.7416,16.1926,2.8650,1.2537,1.27175,8,windows/tools/samples.json
+windows,tools,check,process,ms,20,31.4608,26.49265,-15.7916,2.13155,1.88705,17,windows/tools/samples.json
+windows,tools,cold,process,ms,20,100.8477,93.0919,-7.6906,39.73925,33.1459,9,windows/tools/samples.json
+windows,tools,unchanged,process,ms,20,18.7656,16.1265,-14.0635,1.05955,1.02885,16,windows/tools/samples.json
+windows,tools,edited,process,ms,20,67.9683,59.81385,-11.9974,41.5387,40.4247,13,windows/tools/samples.json
+windows,tools,last,process,ms,20,40.12805,22.92505,-42.8703,13.6243,3.0872,19,windows/tools/samples.json
+windows,tools,buffer,process,ms,20,26.9538,21.24975,-21.1623,1.23725,1.5666,19,windows/tools/samples.json
+windows,tools,multiple,process,ms,20,28.52925,19.5581,-31.4454,2.07695,0.4355,19,windows/tools/samples.json
+windows,tools,interface,process,ms,20,34.585,28.19695,-18.4706,1.13805,0.6803,20,windows/tools/samples.json
+windows,tools,symbols,process,ms,20,28.72435,24.8615,-13.4480,0.48295,0.43595,20,windows/tools/samples.json
+windows,tools,tree,process,ms,20,10.18795,9.9593,-2.2443,0.1642,0.1486,17,windows/tools/samples.json
+windows,tools,cache,size,bytes,1,9083,22930,152.4496,0,0,,windows/tools/samples.json
+windows,original,inspect,build,ms,6,518.1746,518.98155,0.1557,12.0665,16.95935,5,windows/original/samples.json
+windows,original,inspect,process,ms,120,6.13455,6.1912,0.9235,0.2484,0.22215,60,windows/original/samples.json
+windows,original,inspect,size,bytes,1,171008,171008,0.0000,0,0,,windows/original/samples.json
+windows,original,list,build,ms,6,532.3542,528.82475,-0.6630,3.44555,5.81315,4,windows/original/samples.json
+windows,original,list,process,ms,120,7.00635,6.95445,-0.7408,0.1276,0.13995,84,windows/original/samples.json
+windows,original,list,size,bytes,1,171520,171520,0.0000,0,0,,windows/original/samples.json
+windows,large,inspect,build,ms,6,550.1091,552.14945,0.3709,7.87445,4.75925,4,windows/large/samples.json
+windows,large,inspect,process,ms,40,7.98875,7.9501,-0.4838,0.12925,0.1423,24,windows/large/samples.json
+windows,large,inspect,size,bytes,1,171008,171008,0.0000,0,0,,windows/large/samples.json
+windows,large,list,build,ms,6,543.2148,545.6184,0.4425,6.95315,4.4309,3,windows/large/samples.json
+windows,large,list,process,ms,40,9.7317,9.71625,-0.1588,0.1533,0.12645,17,windows/large/samples.json
+windows,large,list,size,bytes,1,171520,171520,0.0000,0,0,,windows/large/samples.json
+windows,stable/large,inspect,build,ms,6,516.54605,517.9902,0.2796,8.35915,6.988,4,windows/stable/large/samples.json
+windows,stable/large,inspect,process,ms,40,7.885,7.85915,-0.3278,0.11575,0.1396,27,windows/stable/large/samples.json
+windows,stable/large,inspect,size,bytes,1,171008,171008,0.0000,0,0,,windows/stable/large/samples.json
+windows,stable/large,list,build,ms,6,493.19635,487.7522,-1.1039,24.2408,21.3426,2,windows/stable/large/samples.json
+windows,stable/large,list,process,ms,40,7.65955,7.7628,1.3480,0.1932,0.2275,21,windows/stable/large/samples.json
+windows,stable/large,list,size,bytes,1,171520,171520,0.0000,0,0,,windows/stable/large/samples.json
+windows,stable/programs,race,build,ms,6,467.46535,477.63995,2.1765,5.3411,23.4127,2,windows/stable/programs/samples.json
+windows,stable/programs,race,process,ms,40,9.18725,9.16835,-0.2057,0.17315,0.1132,22,windows/stable/programs/samples.json
+windows,stable/programs,race,size,bytes,1,171520,171520,0.0000,0,0,,windows/stable/programs/samples.json
+windows,stable/programs,fib,build,ms,6,492.724,493.5057,0.1586,5.70035,5.35905,1,windows/stable/programs/samples.json
+windows,stable/programs,fib,process,ms,40,7.48925,7.3919,-1.2999,0.2917,0.31215,26,windows/stable/programs/samples.json
+windows,stable/programs,fib,size,bytes,1,173568,173568,0.0000,0,0,,windows/stable/programs/samples.json
+windows,stable/programs,vertice,build,ms,6,1145.8451,1154.72165,0.7747,5.4813,22.77405,2,windows/stable/programs/samples.json
+windows,stable/programs,vertice,process,ms,40,97.59525,98.1211,0.5388,2.5481,2.7643,15,windows/stable/programs/samples.json
+windows,stable/programs,vertice,size,bytes,1,267264,267264,0.0000,0,0,,windows/stable/programs/samples.json
+windows,edits,check,process,ms,60,21.30635,17.63895,-17.2127,0.5758,0.5233,60,windows/edits.json
+windows,edits,unchanged,process,ms,60,10.74175,9.54955,-11.0988,0.1615,0.1437,56,windows/edits.json
+windows,edits,edited,process,ms,60,24.75065,13.86655,-43.9750,3.53285,1.82945,54,windows/edits.json
+windows,edits,cache,size,bytes,1,9083,16318,79.6543,0,0,,windows/edits.json
+windows,api,startup,first_response,ms,4,20.29665,19.8249,-2.3243,3.77185,8.9205,3,windows/api.json
+windows,api,/health,allocations,calls,16,31,17,-45.1613,0,0,,windows/api.json
+windows,api,/health x1,wall,ms,4,434.40865,639.4005,47.1887,30.33825,30.5984,0,windows/api.json
+windows,api,/health x1,p50,ms,4,0.361,0.35735,-1.0111,0.0046,0.01385,2,windows/api.json
+windows,api,/health x1,p95,ms,4,15.60445,15.83095,1.4515,0.1316,0.0236,0,windows/api.json
+windows,api,/health x1,p99,ms,4,19.02425,22.90075,20.3766,2.89375,0.2538,1,windows/api.json
+windows,api,/health x1,requests_per_second,requests/s,4,460.6316646,312.8298464,-32.0868,35.6103933,16.1810112,0,windows/api.json
+windows,api,/health x1,rss_before,bytes,4,4661248,4689920,0.6151,6144,14336,,windows/api.json
+windows,api,/health x1,rss_after,bytes,4,4661248,4689920,0.6151,6144,14336,,windows/api.json
+windows,api,/health x8,wall,ms,4,69.1171,93.1032,34.7036,3.5929,4.2078,0,windows/api.json
+windows,api,/health x8,p50,ms,4,2.15605,2.1449,-0.5171,0.0207,0.0093,3,windows/api.json
+windows,api,/health x8,p95,ms,4,3.45025,13.18905,282.2636,0.13455,4.2752,1,windows/api.json
+windows,api,/health x8,p99,ms,4,14.3453,22.8602,59.3567,3.4319,1.69305,0,windows/api.json
+windows,api,/health x8,requests_per_second,requests/s,4,2895.943125,2152.2991089,-25.6788,143.883426,97.0297781,0,windows/api.json
+windows,api,/health x8,rss_before,bytes,4,4661248,4689920,0.6151,6144,14336,,windows/api.json
+windows,api,/health x8,rss_after,bytes,4,4661248,4689920,0.6151,6144,14336,,windows/api.json
+windows,api,/profile,allocations,calls,16,2514,2499,-0.5967,0,0,,windows/api.json
+windows,api,/profile x1,wall,ms,4,434.2575,505.7452,16.4621,89.8737,65.67035,2,windows/api.json
+windows,api,/profile x1,p50,ms,4,0.7119,0.70845,-0.4846,0.0083,0.0106,2,windows/api.json
+windows,api,/profile x1,p95,ms,4,13.9477,15.5704,11.6342,1.741,0.26125,2,windows/api.json
+windows,api,/profile x1,p99,ms,4,22.66795,24.55315,8.3166,1.81605,1.08955,1,windows/api.json
+windows,api,/profile x1,requests_per_second,requests/s,4,479.2406126,400.8927257,-16.3483,101.5902712,53.1079581,2,windows/api.json
+windows,api,/profile x1,rss_before,bytes,4,4683776,4702208,0.3935,16384,4096,,windows/api.json
+windows,api,/profile x1,rss_after,bytes,4,4757504,4751360,-0.1291,8192,8192,,windows/api.json
+windows,api,/profile x8,wall,ms,4,274.01945,276.3596,0.8540,11.07885,8.52065,2,windows/api.json
+windows,api,/profile x8,p50,ms,4,4.1456,12.16455,193.4328,0.30985,0.13865,1,windows/api.json
+windows,api,/profile x8,p95,ms,4,25.21615,25.0631,-0.6070,0.98025,0.3629,3,windows/api.json
+windows,api,/profile x8,p99,ms,4,26.4573,26.21565,-0.9134,0.0732,0.3785,2,windows/api.json
+windows,api,/profile x8,requests_per_second,requests/s,4,730.9656452,723.7047668,-0.9933,29.4511031,21.1692397,2,windows/api.json
+windows,api,/profile x8,rss_before,bytes,4,4759552,4757504,-0.0430,22528,4096,,windows/api.json
+windows,api,/profile x8,rss_after,bytes,4,4784128,4771840,-0.2568,8192,4096,,windows/api.json
+macos,rebuild,compiler,build,ms,4,11887.398896,7024.0777295,-40.9116,626.345521,290.8203545,4,macos/rebuild.json
+macos,rebuild,compiler,size,bytes,4,1000544,1355488,35.4751,0,0,,macos/rebuild.json
+macos,rust,race,build,ms,6,357.977146,362.0738335,1.1444,7.421646,26.8101455,3,macos/rust/samples.json
+macos,rust,race,process,ms,20,6.341021,5.880521,-7.2622,0.525333,0.5685415,12,macos/rust/samples.json
+macos,rust,race,size,bytes,1,377600,377600,0.0000,0,0,,macos/rust/samples.json
+macos,rust,fib,build,ms,6,370.3564375,351.5915835,-5.0667,16.439646,13.6535835,4,macos/rust/samples.json
+macos,rust,fib,process,ms,20,3.953584,4.7475835,20.0830,0.2985425,0.502833,5,macos/rust/samples.json
+macos,rust,fib,size,bytes,1,377600,377600,0.0000,0,0,,macos/rust/samples.json
+macos,rust,primes,build,ms,6,359.1436665,355.430125,-1.0340,23.3822705,7.9907085,2,macos/rust/samples.json
+macos,rust,primes,process,ms,20,31.10625,31.946729,2.7020,2.3761665,2.6832915,11,macos/rust/samples.json
+macos,rust,primes,size,bytes,1,377600,377600,0.0000,0,0,,macos/rust/samples.json
+macos,rust,laps,build,ms,6,463.367584,543.234688,17.2362,9.824937,38.1808335,1,macos/rust/samples.json
+macos,rust,laps,process,ms,20,18.436458,18.19625,-1.3029,1.7709375,1.873083,12,macos/rust/samples.json
+macos,rust,laps,size,bytes,1,377680,377680,0.0000,0,0,,macos/rust/samples.json
+macos,rust,utf8,build,ms,6,448.1403755,463.637896,3.4582,25.083542,30.428333,4,macos/rust/samples.json
+macos,rust,utf8,process,ms,20,23.8285625,23.307917,-2.1850,1.931646,1.394375,10,macos/rust/samples.json
+macos,rust,utf8,size,bytes,1,394656,394656,0.0000,0,0,,macos/rust/samples.json
+macos,rust,list,build,ms,6,404.297083,450.252688,11.3668,26.3443745,74.683271,1,macos/rust/samples.json
+macos,rust,list,process,ms,20,2.534854,2.384042,-5.9495,0.319333,0.211375,8,macos/rust/samples.json
+macos,rust,list,size,bytes,1,377600,377600,0.0000,0,0,,macos/rust/samples.json
+macos,rust,map,build,ms,6,408.7147085,402.736354,-1.4627,19.9710835,18.974042,4,macos/rust/samples.json
+macos,rust,map,process,ms,20,3.884,4.1745625,7.4810,0.4401455,0.756167,7,macos/rust/samples.json
+macos,rust,map,size,bytes,1,378016,378016,0.0000,0,0,,macos/rust/samples.json
+macos,rust,strings,build,ms,6,421.1500005,429.4179165,1.9632,11.98075,6.906375,2,macos/rust/samples.json
+macos,rust,strings,process,ms,20,16.845146,17.073646,1.3565,0.511896,0.595458,9,macos/rust/samples.json
+macos,rust,strings,size,bytes,1,377600,377600,0.0000,0,0,,macos/rust/samples.json
+macos,rust,gc,build,ms,6,515.2404795,511.940917,-0.6404,58.7615625,22.3457915,1,macos/rust/samples.json
+macos,rust,gc,process,ms,20,12.1775415,12.4033545,1.8543,0.781917,0.889042,9,macos/rust/samples.json
+macos,rust,gc,size,bytes,1,377600,377600,0.0000,0,0,,macos/rust/samples.json
+macos,rust,inspect,build,ms,6,358.426021,384.2395,7.2019,7.9995625,15.704979,2,macos/rust/samples.json
+macos,rust,inspect,process,ms,20,2.196375,2.360146,7.4564,0.0983545,0.1633545,5,macos/rust/samples.json
+macos,rust,inspect,size,bytes,1,377600,377600,0.0000,0,0,,macos/rust/samples.json
+macos,repeat,race,build,ms,8,331.3751875,337.449688,1.8331,13.4359165,4.1770415,4,macos/repeat/samples.json
+macos,repeat,race,process,ms,40,5.363688,5.351958,-0.2187,0.0632715,0.1062705,18,macos/repeat/samples.json
+macos,repeat,race,size,bytes,1,377600,377600,0.0000,0,0,,macos/repeat/samples.json
+macos,repeat,primes,build,ms,8,321.775479,326.445417,1.4513,3.016521,3.7119795,2,macos/repeat/samples.json
+macos,repeat,primes,process,ms,40,32.8211665,32.0775835,-2.2656,2.017875,1.973187,18,macos/repeat/samples.json
+macos,repeat,primes,size,bytes,1,377600,377600,0.0000,0,0,,macos/repeat/samples.json
+macos,repeat,gc,build,ms,8,350.4520625,347.4836665,-0.8470,5.1509585,2.959604,6,macos/repeat/samples.json
+macos,repeat,gc,process,ms,40,11.067854,11.05525,-0.1139,0.237125,0.2073125,24,macos/repeat/samples.json
+macos,repeat,gc,size,bytes,1,377600,377600,0.0000,0,0,,macos/repeat/samples.json
+macos,repeat,list,build,ms,8,344.999687,342.963729,-0.5901,6.8915415,7.692,6,macos/repeat/samples.json
+macos,repeat,list,process,ms,40,2.109938,2.1429795,1.5660,0.065646,0.077,16,macos/repeat/samples.json
+macos,repeat,list,size,bytes,1,377600,377600,0.0000,0,0,,macos/repeat/samples.json
+macos,repeat,inspect,build,ms,8,361.972854,338.133104,-6.5861,28.8770205,5.2987295,5,macos/repeat/samples.json
+macos,repeat,inspect,process,ms,40,2.414271,2.541458,5.2681,0.381542,0.5178335,17,macos/repeat/samples.json
+macos,repeat,inspect,size,bytes,1,377600,377600,0.0000,0,0,,macos/repeat/samples.json
+macos,repeat,fib,build,ms,8,341.468021,352.587833,3.2565,6.0648755,8.4847285,3,macos/repeat/samples.json
+macos,repeat,fib,process,ms,40,4.180625,4.0504585,-3.1136,0.4669585,0.3681465,23,macos/repeat/samples.json
+macos,repeat,fib,size,bytes,1,377600,377600,0.0000,0,0,,macos/repeat/samples.json
+macos,repeat,map,build,ms,8,423.95825,408.892604,-3.5536,61.7744375,50.465792,6,macos/repeat/samples.json
+macos,repeat,map,process,ms,40,2.2626875,2.2534585,-0.4079,0.0780625,0.0983755,21,macos/repeat/samples.json
+macos,repeat,map,size,bytes,1,378016,378016,0.0000,0,0,,macos/repeat/samples.json
+macos,repeat,strings,build,ms,8,383.411792,376.0527915,-1.9193,11.7290835,2.2557705,6,macos/repeat/samples.json
+macos,repeat,strings,process,ms,40,16.1761455,16.0755,-0.6222,0.6056455,0.7533125,21,macos/repeat/samples.json
+macos,repeat,strings,size,bytes,1,377600,377600,0.0000,0,0,,macos/repeat/samples.json
+macos,repeat,utf8,build,ms,8,357.7295005,337.6744795,-5.6062,14.9388335,2.9473335,8,macos/repeat/samples.json
+macos,repeat,utf8,process,ms,40,17.2350415,17.686271,2.6181,0.810479,0.501917,5,macos/repeat/samples.json
+macos,repeat,utf8,size,bytes,1,394656,394656,0.0000,0,0,,macos/repeat/samples.json
+macos,repeat,laps,build,ms,8,397.6390415,384.7908335,-3.2311,21.034729,9.4551875,3,macos/repeat/samples.json
+macos,repeat,laps,process,ms,40,14.2835835,14.8646455,4.0680,0.657271,1.336083,20,macos/repeat/samples.json
+macos,repeat,laps,size,bytes,1,377680,377680,0.0000,0,0,,macos/repeat/samples.json
+macos,host,race,build,ms,6,83.1860205,77.2154375,-7.1774,4.224376,3.207875,3,macos/host/samples.json
+macos,host,race,process,ms,20,14.292125,14.711479,2.9342,0.43825,1.017625,9,macos/host/samples.json
+macos,host,race,size,bytes,1,33704,33704,0.0000,0,0,,macos/host/samples.json
+macos,host,fib,build,ms,6,67.917729,67.9282915,0.0156,2.6815625,2.4350205,2,macos/host/samples.json
+macos,host,fib,process,ms,20,7.350375,7.135521,-2.9230,0.249104,0.1960625,16,macos/host/samples.json
+macos,host,fib,size,bytes,1,33704,33704,0.0000,0,0,,macos/host/samples.json
+macos,host,primes,build,ms,6,74.816521,74.7949795,-0.0288,1.461458,2.785687,4,macos/host/samples.json
+macos,host,primes,process,ms,20,38.0021875,38.464687,1.2170,2.8605205,3.264709,8,macos/host/samples.json
+macos,host,primes,size,bytes,1,33704,33704,0.0000,0,0,,macos/host/samples.json
+macos,host,laps,build,ms,6,155.8571455,160.072083,2.7044,11.072333,18.8522085,2,macos/host/samples.json
+macos,host,laps,process,ms,20,14.4675,13.1340205,-9.2171,1.4918125,0.505708,14,macos/host/samples.json
+macos,host,laps,size,bytes,1,50776,50776,0.0000,0,0,,macos/host/samples.json
+macos,host,utf8,build,ms,6,185.288,181.468146,-2.0616,5.1378335,10.7180625,4,macos/host/samples.json
+macos,host,utf8,process,ms,20,19.068209,19.3516665,1.4865,0.876271,1.0505205,9,macos/host/samples.json
+macos,host,utf8,size,bytes,1,67144,67144,0.0000,0,0,,macos/host/samples.json
+macos,host,list,build,ms,6,99.458521,101.542,2.0948,1.4361875,4.6164375,2,macos/host/samples.json
+macos,host,list,process,ms,20,2.1580625,2.041583,-5.3974,0.1942915,0.0714995,10,macos/host/samples.json
+macos,host,list,size,bytes,1,50488,50488,0.0000,0,0,,macos/host/samples.json
+macos,host,map,build,ms,6,117.2257915,113.5230835,-3.1586,7.9566455,2.579271,4,macos/host/samples.json
+macos,host,map,process,ms,20,3.548167,3.5211875,-0.7604,0.306875,0.2439165,10,macos/host/samples.json
+macos,host,map,size,bytes,1,50568,50568,0.0000,0,0,,macos/host/samples.json
+macos,host,strings,build,ms,6,164.5484585,174.5932705,6.1045,7.5043125,12.3145835,3,macos/host/samples.json
+macos,host,strings,process,ms,20,12.5735,13.0305835,3.6353,0.2455835,0.5496255,10,macos/host/samples.json
+macos,host,strings,size,bytes,1,50600,50600,0.0000,0,0,,macos/host/samples.json
+macos,host,gc,build,ms,6,109.5252705,122.606958,11.9440,3.774979,14.4551455,1,macos/host/samples.json
+macos,host,gc,process,ms,20,15.58075,14.9136875,-4.2813,1.2272085,1.026625,16,macos/host/samples.json
+macos,host,gc,size,bytes,1,50488,50488,0.0000,0,0,,macos/host/samples.json
+macos,host,inspect,build,ms,6,98.047396,107.4820215,9.6225,2.3834795,8.3769375,2,macos/host/samples.json
+macos,host,inspect,process,ms,20,2.471958,2.4403125,-1.2802,0.3496665,0.2733335,5,macos/host/samples.json
+macos,host,inspect,size,bytes,1,50488,50488,0.0000,0,0,,macos/host/samples.json
+macos,native,race,build,ms,6,3.5689165,3.7142705,4.0728,0.5109375,0.330312,2,macos/native/samples.json
+macos,native,race,process,ms,20,14.0345,15.10375,7.6187,0.9702915,1.040896,10,macos/native/samples.json
+macos,native,race,size,bytes,1,33298,33298,0.0000,0,0,,macos/native/samples.json
+macos,native,fib,build,ms,6,3.440479,3.419271,-0.6164,0.3211875,0.3365205,3,macos/native/samples.json
+macos,native,fib,process,ms,20,7.6588335,7.6091045,-0.6493,0.7000425,0.805104,15,macos/native/samples.json
+macos,native,fib,size,bytes,1,33298,33298,0.0000,0,0,,macos/native/samples.json
+macos,native,primes,build,ms,6,3.812729,3.9234995,2.9053,0.546333,0.265042,4,macos/native/samples.json
+macos,native,primes,process,ms,20,39.974604,39.417646,-1.3933,1.482396,1.851667,10,macos/native/samples.json
+macos,native,primes,size,bytes,1,33298,33298,0.0000,0,0,,macos/native/samples.json
+macos,native,calls,build,ms,6,3.546271,3.5855,1.1062,0.181,0.1859585,2,macos/native/samples.json
+macos,native,calls,process,ms,20,7.99375,8.1123125,1.4832,0.40825,0.4822085,11,macos/native/samples.json
+macos,native,calls,size,bytes,1,33298,33298,0.0000,0,0,,macos/native/samples.json
+macos,vertice,vertice,build,ms,6,888.58975,868.890125,-2.2170,58.257604,33.4339165,3,macos/vertice/samples.json
+macos,vertice,vertice,process,ms,20,71.2353545,72.380417,1.6074,0.941417,1.538417,7,macos/vertice/samples.json
+macos,vertice,vertice,size,bytes,1,444096,444096,0.0000,0,0,,macos/vertice/samples.json
+macos,tools,info,process,ms,20,3.4447715,3.3550835,-2.6036,0.257209,0.172167,8,macos/tools/samples.json
+macos,tools,check,process,ms,20,11.331375,8.3485625,-26.3235,0.9790415,0.9775835,20,macos/tools/samples.json
+macos,tools,cold,process,ms,20,11.101729,10.0579585,-9.4019,0.6296665,0.686687,16,macos/tools/samples.json
+macos,tools,unchanged,process,ms,20,5.202854,4.2174795,-18.9391,0.1559165,0.1215,18,macos/tools/samples.json
+macos,tools,edited,process,ms,20,8.1108545,4.7618125,-41.2909,0.6191045,0.556896,20,macos/tools/samples.json
+macos,tools,last,process,ms,20,7.3735005,5.034083,-31.7274,0.254208,0.4022495,20,macos/tools/samples.json
+macos,tools,buffer,process,ms,20,7.018396,4.327792,-38.3365,0.264729,0.175959,20,macos/tools/samples.json
+macos,tools,multiple,process,ms,20,7.7261875,4.61625,-40.2519,0.3999375,0.4322295,20,macos/tools/samples.json
+macos,tools,interface,process,ms,20,12.123271,9.7908125,-19.2395,1.327687,0.874375,20,macos/tools/samples.json
+macos,tools,symbols,process,ms,20,10.1764585,7.952375,-21.8552,1.3063335,0.446625,18,macos/tools/samples.json
+macos,tools,tree,process,ms,20,6.4910205,6.451792,-0.6044,0.6461255,0.6900415,7,macos/tools/samples.json
+macos,tools,cache,size,bytes,1,9083,22930,152.4496,0,0,,macos/tools/samples.json
+macos,original,inspect,build,ms,6,376.153875,399.1286875,6.1078,27.7210625,18.314125,3,macos/original/samples.json
+macos,original,inspect,process,ms,120,2.473583,2.416938,-2.2900,0.353271,0.3278545,71,macos/original/samples.json
+macos,original,inspect,size,bytes,1,377600,377600,0.0000,0,0,,macos/original/samples.json
+macos,original,list,build,ms,6,329.0432705,331.743729,0.8207,4.5854375,4.461604,2,macos/original/samples.json
+macos,original,list,process,ms,120,2.4361665,2.4785625,1.7403,0.2327915,0.2663955,59,macos/original/samples.json
+macos,original,list,size,bytes,1,377600,377600,0.0000,0,0,,macos/original/samples.json
+macos,large,inspect,build,ms,6,327.4500415,329.5488545,0.6410,4.7329165,7.4772915,4,macos/large/samples.json
+macos,large,inspect,process,ms,40,3.252104,3.203354,-1.4990,0.161792,0.1172085,23,macos/large/samples.json
+macos,large,inspect,size,bytes,1,377600,377600,0.0000,0,0,,macos/large/samples.json
+macos,large,list,build,ms,6,317.533625,318.1036045,0.1795,0.8348955,0.806229,2,macos/large/samples.json
+macos,large,list,process,ms,40,7.1852085,7.1923335,0.0992,0.075563,0.0921875,19,macos/large/samples.json
+macos,large,list,size,bytes,1,377600,377600,0.0000,0,0,,macos/large/samples.json
+macos,stable/large,inspect,build,ms,6,347.810104,362.893083,4.3366,12.5310625,8.2558755,2,macos/stable/large/samples.json
+macos,stable/large,inspect,process,ms,40,6.4032915,6.392333,-0.1711,0.362688,0.474875,13,macos/stable/large/samples.json
+macos,stable/large,inspect,size,bytes,1,377600,377600,0.0000,0,0,,macos/stable/large/samples.json
+macos,stable/large,list,build,ms,6,342.6929375,338.6611875,-1.1765,9.813521,3.5727505,4,macos/stable/large/samples.json
+macos,stable/large,list,process,ms,40,8.69975,8.478021,-2.5487,1.0202705,1.1484165,22,macos/stable/large/samples.json
+macos,stable/large,list,size,bytes,1,377600,377600,0.0000,0,0,,macos/stable/large/samples.json
+macos,stable/programs,race,build,ms,6,356.789979,384.641417,7.8061,20.2193335,46.711166,1,macos/stable/programs/samples.json
+macos,stable/programs,race,process,ms,40,8.599771,8.4955205,-1.2122,0.311833,0.3233335,20,macos/stable/programs/samples.json
+macos,stable/programs,race,size,bytes,1,377600,377600,0.0000,0,0,,macos/stable/programs/samples.json
+macos,stable/programs,fib,build,ms,6,344.3909795,346.7581875,0.6874,6.653584,15.628,4,macos/stable/programs/samples.json
+macos,stable/programs,fib,process,ms,40,5.4670625,5.4122085,-1.0034,1.1448545,1.219083,16,macos/stable/programs/samples.json
+macos,stable/programs,fib,size,bytes,1,377600,377600,0.0000,0,0,,macos/stable/programs/samples.json
+macos,stable/programs,vertice,build,ms,6,796.2937915,834.43775,4.7902,31.896479,4.982354,1,macos/stable/programs/samples.json
+macos,stable/programs,vertice,process,ms,40,67.7941045,67.2687295,-0.7750,2.760062,3.707146,24,macos/stable/programs/samples.json
+macos,stable/programs,vertice,size,bytes,1,444096,444096,0.0000,0,0,,macos/stable/programs/samples.json
+macos,edits,check,process,ms,60,11.3286875,9.5192495,-15.9722,1.2226665,1.176208,53,macos/edits.json
+macos,edits,unchanged,process,ms,60,6.4719375,5.08775,-21.3875,0.83725,0.6417295,52,macos/edits.json
+macos,edits,edited,process,ms,60,13.628042,7.412104,-45.6114,1.294812,0.8153745,60,macos/edits.json
+macos,edits,cache,size,bytes,1,9083,16318,79.6543,0,0,,macos/edits.json
+macos,api,startup,first_response,ms,4,5.8811045,5.4290415,-7.6867,2.0324585,0.809542,3,macos/api.json
+macos,api,/health,allocations,calls,16,31,17,-45.1613,0,0,,macos/api.json
+macos,api,/health x1,wall,ms,4,50.591125,53.743146,6.2304,7.8520625,3.4701875,1,macos/api.json
+macos,api,/health x1,p50,ms,4,0.2038955,0.2184585,7.1424,0.0114375,0.002729,1,macos/api.json
+macos,api,/health x1,p95,ms,4,0.420646,0.443104,5.3389,0.1064585,0.064792,1,macos/api.json
+macos,api,/health x1,p99,ms,4,0.5259375,0.715021,35.9517,0.1760205,0.0465415,1,macos/api.json
+macos,api,/health x1,requests_per_second,requests/s,4,4038.0771999,3726.2001697,-7.7234,642.1756245,227.9697367,1,macos/api.json
+macos,api,/health x1,rss_before,bytes,4,2064384,2097152,1.5873,8192,0,,macos/api.json
+macos,api,/health x1,rss_after,bytes,4,2072576,2097152,1.1858,8192,0,,macos/api.json
+macos,api,/health x8,wall,ms,4,35.194146,35.5470835,1.0028,3.3619375,4.2127915,1,macos/api.json
+macos,api,/health x8,p50,ms,4,1.227771,1.100958,-10.3287,0.1165205,0.056583,2,macos/api.json
+macos,api,/health x8,p95,ms,4,2.6614375,2.6834585,0.8274,0.1025625,0.5185835,1,macos/api.json
+macos,api,/health x8,p99,ms,4,3.081334,4.637937,50.5172,0.275292,2.0889995,1,macos/api.json
+macos,api,/health x8,requests_per_second,requests/s,4,5726.6049701,5648.8433992,-1.3579,539.0775418,624.8041356,1,macos/api.json
+macos,api,/health x8,rss_before,bytes,4,2072576,2097152,1.1858,8192,0,,macos/api.json
+macos,api,/health x8,rss_after,bytes,4,2088960,2097152,0.3922,8192,0,,macos/api.json
+macos,api,/profile,allocations,calls,16,2493,2478,-0.6017,0,0,,macos/api.json
+macos,api,/profile x1,wall,ms,4,80.356104,80.73625,0.4731,8.184229,6.8358335,2,macos/api.json
+macos,api,/profile x1,p50,ms,4,0.3461665,0.3603335,4.0925,0.0235,0.016292,2,macos/api.json
+macos,api,/profile x1,p95,ms,4,0.6375,0.5986245,-6.0981,0.142,0.117875,2,macos/api.json
+macos,api,/profile x1,p99,ms,4,0.8489165,0.722354,-14.9087,0.2052915,0.133958,2,macos/api.json
+macos,api,/profile x1,requests_per_second,requests/s,4,2489.4198895,2480.6281931,-0.3532,308.4152085,192.4062795,2,macos/api.json
+macos,api,/profile x1,rss_before,bytes,4,2269184,2359296,3.9711,16384,0,,macos/api.json
+macos,api,/profile x1,rss_after,bytes,4,2301952,2392064,3.9146,24576,0,,macos/api.json
+macos,api,/profile x8,wall,ms,4,40.187625,34.752979,-13.5232,6.1664585,4.8776245,2,macos/api.json
+macos,api,/profile x8,p50,ms,4,1.308771,1.1978545,-8.4749,0.1999795,0.06375,1,macos/api.json
+macos,api,/profile x8,p95,ms,4,2.736396,1.903104,-30.4522,0.424771,0.6410415,2,macos/api.json
+macos,api,/profile x8,p99,ms,4,3.331271,2.2737085,-31.7465,0.303729,0.975083,2,macos/api.json
+macos,api,/profile x8,requests_per_second,requests/s,4,5094.2077527,5836.3495053,14.5683,784.5047834,862.6070721,2,macos/api.json
+macos,api,/profile x8,rss_before,bytes,4,2301952,2392064,3.9146,24576,0,,macos/api.json
+macos,api,/profile x8,rss_after,bytes,4,2351104,2441216,3.8328,32768,0,,macos/api.json

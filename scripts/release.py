@@ -7,6 +7,7 @@ import re
 import shutil
 import tomllib
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
+from sbom import generate
 
 ROOT = Path(__file__).resolve().parents[1]
 REPO = "https://github.com/Personed/Krygo"
@@ -63,6 +64,7 @@ def package(source, assets, version, commit):
             f"Krygo — krygo {version}" not in data["versions"]):
         raise ValueError("Unexpected benchmark revision or version")
     archive(assets / f"{prefix}-benchmarks-linux-x86_64.zip", samples, results / "summary.md")
+    (assets / f"{prefix}.spdx.json").write_bytes(generate(commit).encode())
     sums = "".join(checksum(file) for file in sorted(assets.iterdir()))
     (assets / "SHA256SUMS").write_text(sums, encoding="ascii")
 

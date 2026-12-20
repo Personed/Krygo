@@ -74,7 +74,7 @@ See the [standard library](stdlib.md) for effect declarations and the [Vértice 
 
 ## Package registry
 
-A registry is a Git repository with a UTF-8 [`krygo-index`](../krygo-index) file at its root. The default is the current HEAD of `https://github.com/Personed/Krygo.git`. To use the catalog shipped with this release, append `--rev v1.0.2` to both registry commands below.
+A registry is a Git repository with a UTF-8 [`krygo-index`](../krygo-index) file at its root. The default is the current HEAD of `https://github.com/Personed/Krygo.git`. To use the catalog shipped with the stable release, append `--rev v1.0.2` to both registry commands below.
 
 ```sh
 krygo search championship
@@ -148,3 +148,5 @@ Use `krygo tree [DIR]` to see each package once, with the selected Git source, f
 - `krygo update points` refreshes that package even when it is only a transitive dependency. An updated manifest can add or remove other dependencies.
 - Removing the last reference to a Git library drops its pin. Old cached snapshots stay on disk.
 - The source snapshot includes the remote manifest. Older 0.4 pins can still be restored without that file. Use `krygo update` to adopt the new manifests.
+
+See [Krygo 1.1](1.1.md) for publishing, checking for updates, running workspace commands and generating documentation.

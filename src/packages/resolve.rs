@@ -95,14 +95,16 @@ impl<'a> Resolver<'a> {
                     let request = &graph.requests[&name];
                     let mut fetch = request.fetch;
                     let git = request.local.is_none();
+                    let mut has_manifest = true;
                     let path = if let Some(local) = &request.local {
                         let entry = local.join("lib.kg");
-                        boundary.check(&entry)?;
-                        if !entry.is_file() {
+                        if !boundary.regular_file(&entry)? {
                             return Err(format!("invalid library {name}"));
                         }
                         let file = local.join("krygo.toml");
-                        if file.exists() {
+                        has_manifest =
+                            file.try_exists().map_err(|e| crate::path_error(&file, e))?;
+                        if has_manifest {
                             boundary.check(&file)?;
                         }
                         local.clone()
@@ -119,7 +121,12 @@ impl<'a> Resolver<'a> {
                         }
                         graph.git_package(&name, &preferred, fetch, &mut fetched)?
                     };
-                    if let Some(m) = Manifest::load(&path).map_err(|e| format!("{name}: {e}"))? {
+                    let metadata = if has_manifest {
+                        Manifest::load(&path).map_err(|e| format!("{name}: {e}"))?
+                    } else {
+                        None
+                    };
+                    if let Some(m) = metadata {
                         for (child, dep) in &m.dependencies {
                             if git && !valid(dep) {
                                 return Err(format!("remote library {name} cannot reference local dependency {child}"));

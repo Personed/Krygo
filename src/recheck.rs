@@ -1,228 +1,794 @@
-//! Reuse a successful project check only when every declaration still
-//! matches. Parameter and return types, generic bounds, visibility, imports
-//! and effects are explicit in Krygo. A function body cannot change them.
-//! Keep digests and parser-confirmed byte ranges, never source text or IR.
-use crate::{ast::Module, check, is_identifier, lex, parse, project, Result};
+//! Successful incremental checks store source fingerprints and parser-confirmed
+//! boundaries, never source text or a serialized copy of the compiler's IR.
+use crate::{
+    ast::{self, Module},
+    check, is_identifier, lex,
+    parse::{self, Span},
+    project, Result,
+};
 use sha2::{Digest, Sha256};
+use std::{borrow::Cow, collections::HashSet, ops::Range, rc::Rc};
 
-/// A fresh successful check or a hit on the entire previous graph.
-/// The caller owns the trusted cache and keys it by compiler, entry and aliases.
 pub enum CheckUpdate {
     Reused,
     Checked {
         record: Vec<u8>,
         checked: usize,
+        bodies: usize,
         reused: usize,
     },
 }
-
+type Hash = [u8; 32];
 type Loader<'a> = dyn FnMut(usize, &str) -> std::result::Result<String, String> + 'a;
 
-// Each record follows loader order. Store the logical key, both digests,
-// then length-prefixed spans. Encode the distances between successive
-// boundaries. Each short declaration needs only two bytes.
-fn analyze(id: usize, name: &str, source: &str, out: &mut Vec<u8>) -> Result<(Module, [u8; 32])> {
-    let mut spans = Vec::new();
-    let module = parse::parse(lex::tokens(source, id)?, None, Some(&mut spans))?;
-    let mut interface = Sha256::new();
-    out.extend_from_slice(name.as_bytes());
-    out.push(0);
-    out.extend_from_slice(&Sha256::digest(source.as_bytes()));
-    let start_record = out.len();
-    out.resize(start_record + 40, 0);
-    let mut previous = 0;
-    for &(start, end) in &spans {
-        let chunk = &source.as_bytes()[previous..start];
-        interface.update((chunk.len() as u64).to_le_bytes());
-        interface.update(chunk);
-        distance(out, start - previous);
-        distance(out, end - start);
-        previous = end;
-    }
-    let tail = &source.as_bytes()[previous..];
-    interface.update((tail.len() as u64).to_le_bytes());
-    interface.update(tail);
-    let signature: [u8; 32] = interface.finalize().into();
-    let size = (out.len() - start_record - 40) as u64;
-    out[start_record..start_record + 32].copy_from_slice(&signature);
-    out[start_record + 32..start_record + 40].copy_from_slice(&size.to_le_bytes());
-    Ok((module, signature))
+fn hash(data: &[u8]) -> Hash {
+    Sha256::digest(data).into()
 }
-
+fn field(d: &mut Sha256, data: &[u8]) {
+    d.update((data.len() as u64).to_le_bytes());
+    d.update(data);
+}
 fn take<'a>(input: &mut &'a [u8], n: usize) -> Option<&'a [u8]> {
-    let part = input.get(..n)?;
+    let result = input.get(..n)?;
     *input = &input[n..];
-    Some(part)
+    Some(result)
 }
-
-fn distance(out: &mut Vec<u8>, n: usize) {
+fn number(bytes: &mut Vec<u8>, n: usize) {
     if n < 255 {
-        out.push(n as u8);
+        bytes.push(n as u8);
     } else {
-        out.push(255);
-        out.extend_from_slice(&(n as u64).to_le_bytes());
+        bytes.push(255);
+        bytes.extend_from_slice(&(n as u64).to_le_bytes());
     }
 }
-
-fn next_distance(input: &mut &[u8]) -> Option<usize> {
+fn read_number(input: &mut &[u8]) -> Option<usize> {
     match take(input, 1)?[0] {
-        255 => number(input),
+        255 => u64::from_le_bytes(take(input, 8)?.try_into().ok()?)
+            .try_into()
+            .ok(),
         n => Some(n as usize),
     }
 }
 
-fn number(input: &mut &[u8]) -> Option<usize> {
-    u64::from_le_bytes(take(input, 8)?.try_into().ok()?)
-        .try_into()
-        .ok()
+// The file digest identifies the changed modules. Within each module,
+// number the bodies from zero. Share groups across nearby modules, but
+// bound the work a single edit causes in its unchanged neighbours.
+struct Grid {
+    files: Range<usize>,
+    groups: Range<usize>,
+    width: usize,
 }
 
-fn outline(text: &str, mut spans: &[u8]) -> Option<String> {
-    let mut out = String::with_capacity(text.len());
-    let mut at = 0usize;
-    while !spans.is_empty() {
-        let start = at.checked_add(next_distance(&mut spans)?)?;
-        let end = start.checked_add(next_distance(&mut spans)?)?;
-        if end <= start
-            || text.as_bytes().get(start) != Some(&b'{')
-            || text.as_bytes().get(end - 1) != Some(&b'}')
+fn grids(files: &[File<'_>]) -> Vec<Grid> {
+    let mut grids = Vec::new();
+    let (mut start, mut offset) = (0, 0);
+    while start < files.len() {
+        let (mut end, mut largest, mut total) = (start, 0, 0);
+        for f in &files[start..] {
+            let n = f.index.spans.len();
+            if end != start && total + n > 512 {
+                break;
+            }
+            largest = largest.max(n);
+            total += n;
+            end += 1;
+        }
+        // A changed single-body file always checks its only body.
+        let (width, count) = match largest {
+            0 | 1 => (0, 0),
+            2..=8 => (0, largest),
+            n => {
+                let mut width = 2usize;
+                while width.saturating_pow(3) < n {
+                    width += 1;
+                }
+                (width, 2 * width + n.div_ceil(width * width))
+            }
+        };
+        grids.push(Grid {
+            files: start..end,
+            groups: offset..offset + count,
+            width,
+        });
+        start = end;
+        offset += count;
+    }
+    grids
+}
+
+impl Grid {
+    // One change touches one group on each axis. Multiple edits can
+    // add extra intersections but cannot exclude any changed body.
+    fn axes(&self, i: usize) -> [usize; 3] {
+        let w = self.width;
+        [i % w, w + i / w % w, 2 * w + i / w / w]
+    }
+
+    fn fingerprints(&self, files: &[File<'_>], texts: &[Cow<'_, str>]) -> Option<Vec<Hash>> {
+        let mut groups = vec![Sha256::new(); self.groups.len()];
+        for id in self.files.clone() {
+            let spans = &files[id].index.spans;
+            if spans.len() <= 1 {
+                continue;
+            }
+            for (i, span) in spans.iter().enumerate() {
+                let body = texts[id].get(span.start..span.end)?.as_bytes();
+                if self.width == 0 {
+                    field(&mut groups[i], body);
+                } else {
+                    for group in self.axes(i) {
+                        field(&mut groups[group], body);
+                    }
+                }
+            }
+        }
+        Some(groups.into_iter().map(|g| g.finalize().into()).collect())
+    }
+}
+
+fn interface(text: &str, spans: &[Span]) -> Option<Hash> {
+    let mut d = Sha256::new();
+    let mut prev = 0;
+    for span in spans {
+        field(&mut d, text.get(prev..span.start)?.as_bytes());
+        prev = span.end;
+    }
+    field(&mut d, text.get(prev..)?.as_bytes());
+    Some(d.finalize().into())
+}
+
+// Imports, types, extern declarations, visibility and function names must
+// stay identical before narrowing a signature change to reverse imports.
+fn namespace(text: &str, spans: &[Span], module: &Module) -> Hash {
+    let mut d = Sha256::new();
+    let mut prev = 0;
+    for span in spans {
+        field(&mut d, &text.as_bytes()[prev..span.declaration]);
+        prev = span.end;
+    }
+    field(&mut d, &text.as_bytes()[prev..]);
+    for f in &module.functions {
+        d.update([u8::from(f.exported)]);
+        field(&mut d, f.name.text.as_bytes());
+    }
+    d.finalize().into()
+}
+
+fn scalar_signature(f: &ast::Function) -> bool {
+    let primitive = |s: &ast::Spec| {
+        s.args.is_empty()
+            && matches!(
+                s.name.text.as_str(),
+                "Int" | "String" | "Bool" | "Float" | "Unit"
+            )
+    };
+    f.foreign.is_none()
+        && f.generics.is_empty()
+        && f.params.iter().all(|(_, s)| primitive(s))
+        && f.result.as_ref().map_or(true, primitive)
+}
+
+// Only use this spelling if it matched the parser at index creation.
+fn header_name<'a>(text: &'a str, span: &Span) -> Option<&'a str> {
+    text.get(span.declaration..span.start)?
+        .split_once('(')?
+        .0
+        .split_whitespace()
+        .next_back()
+}
+
+const GENERAL: u8 = 0;
+const SCALAR: u8 = 1;
+const SCALAR_LEAF: u8 = 2;
+
+#[derive(Clone, PartialEq)]
+struct Index {
+    kind: u8,
+    interface: Hash,
+    namespace: Hash,
+    len: usize,
+    spans: Vec<Span>,
+}
+impl Index {
+    fn new(text: &str, spans: Vec<Span>, m: &Module) -> Self {
+        let kind = if !m.data.is_empty() || !m.functions.iter().all(scalar_signature) {
+            GENERAL
+        } else if m.imports.is_empty()
+            && m.tests.is_empty()
+            && spans
+                .iter()
+                .zip(&m.functions)
+                .all(|(s, f)| header_name(text, s) == Some(&f.name.text))
         {
+            SCALAR_LEAF
+        } else {
+            SCALAR
+        };
+        Self {
+            kind,
+            interface: interface(text, &spans).unwrap(),
+            namespace: namespace(text, &spans, m),
+            len: text.len(),
+            spans,
+        }
+    }
+    fn encode(&self) -> Vec<u8> {
+        let mut data = Vec::with_capacity(80 + self.spans.len() * 3);
+        data.extend_from_slice(&self.interface);
+        data.extend_from_slice(&self.namespace);
+        data.push(self.kind);
+        number(&mut data, self.len);
+        number(&mut data, self.spans.len());
+        // Repeated declaration layouts take one run instead of three
+        // offsets per function. Cap each run to bound decoding work.
+        let mut prev = 0;
+        let mut last = (0, 0, 0);
+        let mut run = 0;
+        for span in &self.spans {
+            let layout = (
+                span.declaration - prev,
+                span.start - span.declaration,
+                span.end - span.start,
+            );
+            if last == layout && data[run] < 64 {
+                data[run] += 1;
+            } else {
+                run = data.len();
+                data.push(1);
+                number(&mut data, layout.0);
+                number(&mut data, layout.1);
+                number(&mut data, layout.2);
+                last = layout;
+            }
+            prev = span.end;
+        }
+        data
+    }
+    fn decode(mut data: &[u8]) -> Option<Self> {
+        let interface = take(&mut data, 32)?.try_into().ok()?;
+        let namespace = take(&mut data, 32)?.try_into().ok()?;
+        let kind = take(&mut data, 1)?[0];
+        if kind > SCALAR_LEAF {
             return None;
         }
-        out.push_str(text.get(at..start)?);
-        out.push_str("{}");
-        at = end;
+        let len = read_number(&mut data)?;
+        let n = read_number(&mut data)?;
+        if n > data.len().saturating_mul(16) || n > len / 2 {
+            return None;
+        }
+        let mut spans = Vec::with_capacity(n.min(4096));
+        let mut prev = 0usize;
+        while spans.len() < n {
+            let run = usize::from(take(&mut data, 1)?[0]);
+            let gap = read_number(&mut data)?;
+            let header = read_number(&mut data)?;
+            let body = read_number(&mut data)?;
+            if !(1..=64).contains(&run) || run > n - spans.len() || header == 0 || body < 2 {
+                return None;
+            }
+            for _ in 0..run {
+                let declaration = prev.checked_add(gap)?;
+                let start = declaration.checked_add(header)?;
+                let end = start.checked_add(body)?;
+                if end > len {
+                    return None;
+                }
+                spans.push(Span {
+                    declaration,
+                    start,
+                    end,
+                });
+                prev = end;
+            }
+        }
+        if !data.is_empty() {
+            return None;
+        }
+        Some(Self {
+            kind,
+            interface,
+            namespace,
+            len,
+            spans,
+        })
     }
-    out.push_str(text.get(at..)?);
-    Some(out)
+
+    // Try relocating the suffix after a single insertion or deletion.
+    // A brace is only a hint. Verify every header, then parse each changed
+    // block in full. Ambiguous boundaries fall back to the ordinary parser.
+    fn relocate(&mut self, text: &str) -> Option<()> {
+        let delta = isize::try_from(text.len())
+            .ok()?
+            .checked_sub(isize::try_from(self.len).ok()?)?;
+        let i = self
+            .spans
+            .iter()
+            .position(|s| text.as_bytes().get(s.end - 1) != Some(&b'}'))?;
+        let end = self.spans[i].end.checked_add_signed(delta)?;
+        if end <= self.spans[i].start || text.as_bytes().get(end - 1) != Some(&b'}') {
+            return None;
+        }
+        self.spans[i].end = end;
+        for span in &mut self.spans[i + 1..] {
+            span.declaration = span.declaration.checked_add_signed(delta)?;
+            span.start = span.start.checked_add_signed(delta)?;
+            span.end = span.end.checked_add_signed(delta)?;
+        }
+        Some(())
+    }
+
+    fn align(&mut self, id: usize, text: &str) -> Option<()> {
+        let aligned = self.len == text.len() || self.relocate(text).is_some();
+        if !aligned || interface(text, &self.spans) != Some(self.interface) {
+            let mut spans = Vec::new();
+            parse::parse(lex::tokens(text, id).ok()?, None, Some(&mut spans)).ok()?;
+            if spans.len() != self.spans.len() || interface(text, &spans)? != self.interface {
+                return None;
+            }
+            self.spans = spans;
+        }
+        self.len = text.len();
+        Some(())
+    }
+
+    fn outline(&self, text: &str) -> Option<String> {
+        let mut out = String::with_capacity(text.len());
+        let mut prev = 0;
+        for span in &self.spans {
+            out.push_str(text.get(prev..span.start)?);
+            out.push_str("{}");
+            prev = span.end;
+        }
+        out.push_str(text.get(prev..)?);
+        Some(out)
+    }
 }
 
-// If metadata is missing, an import moved, or any declaration changed,
-// fall back to ordinary discovery. In particular, never diagnose errors
-// using the obsolete graph or offsets from abbreviated sources.
-fn try_previous(
+#[derive(Clone)]
+struct File<'a> {
+    name: Cow<'a, str>,
+    digest: Hash,
+    index: Rc<Index>,
+}
+struct Record<'a> {
+    files: Vec<File<'a>>,
+    groups: Vec<Hash>,
+}
+
+// Equal declarations and layouts can share one immutable index even if
+// the body text differs. Bound the search and copy only on a later edit.
+const WINDOW: usize = 8;
+
+fn record(files: &[File<'_>], groups: &[Hash]) -> Vec<u8> {
+    let mut data = Vec::with_capacity(files.len() * 128 + groups.len() * 32);
+    number(&mut data, files.len());
+    for f in files {
+        number(&mut data, f.name.len());
+        data.extend_from_slice(f.name.as_bytes());
+        data.extend_from_slice(&f.digest);
+    }
+    for (i, f) in files.iter().enumerate() {
+        if let Some(back) = files[..i]
+            .iter()
+            .rev()
+            .take(WINDOW)
+            .position(|p| p.index == f.index)
+        {
+            number(&mut data, 0);
+            number(&mut data, back + 1);
+            continue;
+        }
+        let index = f.index.encode();
+        number(&mut data, index.len());
+        data.extend_from_slice(&index);
+    }
+    for group in groups {
+        data.extend_from_slice(group);
+    }
+    data
+}
+fn entry<'a>(input: &mut &'a [u8]) -> Option<(&'a str, Hash)> {
+    let size = read_number(input)?;
+    let name = std::str::from_utf8(take(input, size)?).ok()?;
+    Some((name, take(input, 32)?.try_into().ok()?))
+}
+fn directory<'a>(root: &str, mut input: &'a [u8]) -> Option<Record<'a>> {
+    let count = read_number(&mut input)?;
+    if count == 0 || count > input.len() / 33 {
+        return None;
+    }
+    let mut entries = Vec::with_capacity(count.min(512));
+    for id in 0..count {
+        let (name, digest) = entry(&mut input)?;
+        if (id == 0 && name != root) || (id != 0 && !name.split("::").all(is_identifier)) {
+            return None;
+        }
+        entries.push((name, digest));
+    }
+    let mut files: Vec<File> = Vec::with_capacity(entries.len());
+    for (name, digest) in entries {
+        let size = read_number(&mut input)?;
+        let index = if size == 0 {
+            let back = read_number(&mut input)?;
+            if !(1..=WINDOW).contains(&back) {
+                return None;
+            }
+            files[files.len().checked_sub(back)?].index.clone()
+        } else {
+            Rc::new(Index::decode(take(&mut input, size)?)?)
+        };
+        files.push(File {
+            name: Cow::Borrowed(name),
+            digest,
+            index,
+        });
+    }
+    if input.len() != grids(&files).last()?.groups.end.checked_mul(32)? {
+        return None;
+    }
+    let groups = input
+        .chunks_exact(32)
+        .map(|v| v.try_into().unwrap())
+        .collect();
+    Some(Record { files, groups })
+}
+
+/// Read just the directory when every file in the observed graph matches.
+pub fn check_unchanged(
+    root: &str,
+    source: &str,
+    mut input: &[u8],
+    mut load: impl FnMut(usize, &str) -> std::result::Result<String, String>,
+) -> bool {
+    let Some(count) = read_number(&mut input) else {
+        return false;
+    };
+    count > 0
+        && (0..count).all(|id| {
+            let Some((name, digest)) = entry(&mut input) else {
+                return false;
+            };
+            if id == 0 {
+                name == root && hash(source.as_bytes()) == digest
+            } else {
+                name.split("::").all(is_identifier)
+                    && load(id, name).is_ok_and(|s| hash(s.as_bytes()) == digest)
+            }
+        })
+}
+
+// A parameter-only expression cannot refer to a module. Check the actual
+// declaration in isolation only for primitive signatures. All other edits
+// are checked with full module resolution below.
+fn standalone(text: &str, span: Span, body: &ast::Block) -> Option<()> {
+    let src = text.get(span.declaration..span.end)?;
+    let (m, access) = project::collect("", src, &[], &mut |_| Err(String::new())).ok()?;
+    let [f] = m.functions.as_slice() else {
+        return None;
+    };
+    if !scalar_signature(f) {
+        return None;
+    }
+    fn local(e: &ast::Expr, f: &ast::Function) -> bool {
+        use ast::Kind::*;
+        match &e.kind {
+            Int(_) | Float(_) | Bool(_) => true,
+            Text(s) => !s.contains('{'),
+            Var(n) => f.params.iter().any(|(p, _)| p.text == n.text),
+            Unary(_, x) => local(x, f),
+            Binary(a, _, b) => local(a, f) && local(b, f),
+            _ => false,
+        }
+    }
+    if !body
+        .iter()
+        .all(|s| matches!(s,ast::Stmt::Return(_,e)|ast::Stmt::Do(e) if local(e,f)))
+    {
+        return None;
+    }
+    check::check_only(&m, access).ok()?;
+    Some(())
+}
+
+// File numbering follows discovery, whereas merged signatures follow
+// postorder. Associate functions and tests in their original lexical order.
+fn body_order(m: &Module, id: usize) -> Vec<Option<usize>> {
+    let mut order = Vec::new();
+    for (i, f) in m.functions.iter().enumerate() {
+        if f.name.at.file == id && f.foreign.is_none() {
+            order.push((f.name.at.line, f.name.at.column, Some(i)));
+        }
+    }
+    for (t, _) in &m.tests {
+        if t.at.file == id {
+            order.push((t.at.line, t.at.column, None));
+        }
+    }
+    order.sort_unstable();
+    order.into_iter().map(|x| x.2).collect()
+}
+
+fn previous(
     root: &str,
     source: &str,
     packages: &[String],
     load: &mut Loader<'_>,
-    mut input: &[u8],
-) -> Option<Result<CheckUpdate>> {
-    let mut files = Vec::new();
-    let mut reused = Vec::new();
-    let original = input;
-    let count = number(&mut input)?;
-    let mut record = Vec::new();
-    let mut checked = 0;
-    while !input.is_empty() {
-        let row = input;
-        let len = input.iter().position(|&x| x == 0)?;
-        let name = std::str::from_utf8(take(&mut input, len)?).ok()?;
-        take(&mut input, 1)?;
-        let digest = take(&mut input, 32)?;
-        let signature = take(&mut input, 32)?;
-        let len = number(&mut input)?;
-        let spans = take(&mut input, len)?;
-        let id = files.len();
+    old: &Record<'_>,
+) -> Option<CheckUpdate> {
+    let mut files = old.files.clone();
+    let mut texts = Vec::with_capacity(files.len());
+    let mut edits = Vec::new();
+    let mut changed = 0;
+    let mut bodies = 0;
+    for (id, f) in files.iter_mut().enumerate() {
         let text = if id == 0 {
-            if name != root {
-                return None;
-            }
-            source.to_owned()
+            Cow::Borrowed(source)
         } else {
-            if !name.split("::").all(is_identifier) {
+            Cow::Owned(load(id, &f.name).ok()?)
+        };
+        let digest = hash(text.as_bytes());
+        if digest != f.digest {
+            Rc::make_mut(&mut f.index).align(id, &text)?;
+            f.digest = digest;
+            changed += 1;
+        }
+        texts.push(text);
+    }
+    if changed == 0 {
+        return Some(CheckUpdate::Reused);
+    }
+    let mut groups = old.groups.clone();
+    for grid in grids(&files) {
+        let changed_file = |&id: &usize| files[id].digest != old.files[id].digest;
+        let mut selected = grid.files.clone().filter(changed_file).peekable();
+        if selected.peek().is_none() {
+            continue;
+        }
+        let fresh = grid.fingerprints(&files, &texts)?;
+        let prior = &old.groups[grid.groups.clone()];
+        let dirty = |i: usize| fresh[i] != prior[i];
+        groups[grid.groups.clone()].copy_from_slice(&fresh);
+        for id in selected {
+            let f = &files[id];
+            let text = &texts[id];
+            let mut pending = Vec::new();
+            let before = bodies;
+            for (i, span) in f.index.spans.iter().enumerate() {
+                let affected = if f.index.spans.len() == 1 {
+                    true
+                } else if grid.width == 0 {
+                    dirty(i)
+                } else {
+                    grid.axes(i).into_iter().all(dirty)
+                };
+                if affected {
+                    let src = text.get(span.start..span.end)?;
+                    let body = parse::isolated_body(lex::tokens(src, id).ok()?)?;
+                    bodies += 1;
+                    if standalone(text, *span, &body).is_none() {
+                        pending.push((i, body));
+                    }
+                }
+            }
+            if bodies == before {
                 return None;
             }
-            load(id, name).ok()?
-        };
-        let same = Sha256::digest(text.as_bytes())[..] == *digest;
-        let parsed = if same {
-            if checked != 0 {
-                record.extend_from_slice(&row[..row.len() - input.len()]);
+            if !pending.is_empty() {
+                edits.push((id, pending));
             }
-            None
-        } else {
-            if checked == 0 {
-                record.reserve(original.len());
-                record.extend_from_slice(&original[..original.len() - row.len()]);
-            }
-            let (module, new) = analyze(id, name, &text, &mut record).ok()?;
-            if new != signature {
-                return None;
-            }
-            checked += 1;
-            Some(module)
-        };
-        reused.push(same);
-        files.push((name, text, spans, parsed));
-    }
-    if files.is_empty() || files.len() != count {
-        return None;
-    }
-    if checked == 0 {
-        return Some(Ok(CheckUpdate::Reused));
-    }
-    // Resolve all names with the same IDs, including private declarations
-    // and collisions between unrelated libraries. Only changed modules
-    // supply bodies to the checker. A mismatch forces a fresh traversal.
-    let mut pending = files.into_iter();
-    let (module, access) = project::collect_with(root, packages, &mut |id, key, at| {
-        let invalid = || at.error("E080", "invalid cached declaration range");
-        let (name, text, spans, parsed) = pending.next().ok_or_else(invalid)?;
-        if name != key {
-            return Err(invalid());
         }
-        if let Some(m) = parsed {
-            return Ok(m);
+    }
+    if !edits.is_empty() {
+        // In a graph with only scalar signatures, a leaf can contribute
+        // only its function names. Keep the entire leaf for any spelling
+        // used by an edited module, including aliases and callbacks.
+        // Empty leaves still keep their import edges and discovery IDs.
+        let mut words = HashSet::new();
+        let scalar = files
+            .iter()
+            .all(|f| matches!(f.index.kind, SCALAR | SCALAR_LEAF));
+        if scalar {
+            for (id, _) in &edits {
+                for token in lex::tokens(&texts[*id], *id).ok()? {
+                    if token.tag == lex::Tag::Word {
+                        words.insert(token.value);
+                    }
+                }
+            }
         }
-        let headers = outline(&text, spans).ok_or_else(invalid)?;
-        parse::module(lex::tokens(&headers, id)?)
+        let (m, access) = project::collect_with(root, packages, &mut |id, name, at| {
+            let invalid = || at.error("E080", "invalid cached outline");
+            let file = files
+                .get(id)
+                .filter(|f| f.name == name)
+                .ok_or_else(invalid)?;
+            let index = &file.index;
+            if scalar
+                && id != 0
+                && index.kind == SCALAR_LEAF
+                && !edits.iter().any(|(edited, _)| *edited == id)
+                && index
+                    .spans
+                    .iter()
+                    .all(|s| header_name(&texts[id], s).is_some_and(|n| !words.contains(n)))
+            {
+                return Ok(Module::default());
+            }
+            let headers = index.outline(&texts[id]).ok_or_else(invalid)?;
+            parse::module(lex::tokens(&headers, id)?)
+        })
+        .ok()?;
+        let symbols = check::Symbols::collect(&m, access, crate::Target::Check).ok()?;
+        for (id, blocks) in edits {
+            let order = body_order(&m, id);
+            for (i, body) in blocks {
+                let at = crate::Pos {
+                    file: id,
+                    line: 1,
+                    column: 1,
+                };
+                check::check_body(&symbols, *order.get(i)?, at, &body).ok()?;
+            }
+        }
+    }
+    Some(CheckUpdate::Checked {
+        record: record(&files, &groups),
+        checked: changed,
+        bodies,
+        reused: files.len() - changed,
     })
-    .ok()?;
-    if pending.next().is_some() {
+}
+
+fn reusable(old: &[File<'_>], files: &[File<'_>], access: &project::Access) -> Option<Vec<bool>> {
+    if files.len() != old.len() {
         return None;
     }
+    let mut dirty = vec![false; files.len()];
+    for (id, (a, b)) in files.iter().zip(old).enumerate() {
+        if a.name != b.name || a.index.namespace != b.index.namespace {
+            return None;
+        }
+        dirty[id] = a.index.interface != b.index.interface;
+    }
+    access.invalidate_importers(&mut dirty);
     Some(
-        check::check_only(&module, access, &reused).map(|_| CheckUpdate::Checked {
-            record,
-            checked,
-            reused: reused.len() - checked,
-        }),
+        files
+            .iter()
+            .zip(old)
+            .zip(dirty)
+            .map(|((a, b), d)| !d && a.digest == b.digest)
+            .collect(),
     )
 }
 
-/// Check an entry and all its imports. The loader receives the one-based
-/// file ID and logical name. If the interface changed, discovery starts
-/// again at file 1 and the loader must replace any earlier file mapping.
+/// A failed speculative check always takes the ordinary path, preserving
+/// source order and original diagnostic positions.
 pub fn check_incremental(
     root: &str,
     source: &str,
     packages: &[String],
     mut load: impl FnMut(usize, &str) -> std::result::Result<String, String>,
-    previous: Option<&[u8]>,
+    prior: Option<&[u8]>,
 ) -> Result<CheckUpdate> {
-    if let Some(result) = previous.and_then(|p| try_previous(root, source, packages, &mut load, p))
+    let saved = prior.and_then(|data| directory(root, data));
+    if let Some(hit) = saved
+        .as_ref()
+        .and_then(|r| previous(root, source, packages, &mut load, r))
     {
-        return result;
+        return Ok(hit);
     }
-    let mut record = vec![0; 8];
-    let mut checked = 0;
-    let (module, access) = project::collect_with(root, packages, &mut |id, key, at| {
-        let imported;
+    let old = saved.as_ref().map(|r| &r.files);
+    let mut files = Vec::new();
+    let mut texts = Vec::new();
+    let (m, access) = project::collect_with(root, packages, &mut |id, name, at| {
         let text = if id == 0 {
-            source
+            Cow::Borrowed(source)
         } else {
-            imported = load(id, key)
-                .map_err(|msg| at.error("E080", format!("cannot import '{key}': {msg}")))?;
-            &imported
+            Cow::Owned(
+                load(id, name)
+                    .map_err(|msg| at.error("E080", format!("cannot import '{name}': {msg}")))?,
+            )
         };
-        checked += 1;
-        analyze(id, key, text, &mut record).map(|(m, _)| m)
+        let digest = hash(text.as_bytes());
+        let found = old
+            .as_ref()
+            .and_then(|items| items.get(id))
+            .filter(|f| f.digest == digest && f.name == name);
+        let (module, index) = if let Some(f) = found {
+            (parse::module(lex::tokens(&text, id)?)?, f.index.clone())
+        } else {
+            let mut spans = Vec::new();
+            let m = parse::parse(lex::tokens(&text, id)?, None, Some(&mut spans))?;
+            let index = Index::new(&text, spans, &m);
+            (m, Rc::new(index))
+        };
+        texts.push(text);
+        files.push(File {
+            name: Cow::Owned(name.to_owned()),
+            digest,
+            index,
+        });
+        Ok(module)
     })?;
-    check::check_only(&module, access, &[])?;
-    record[..8].copy_from_slice(&(checked as u64).to_le_bytes());
+    let skip = old
+        .as_ref()
+        .and_then(|prev| reusable(prev, &files, &access))
+        .unwrap_or_default();
+    let table = check::Symbols::collect(&m, access, crate::Target::Check)?;
+    check::validate_selected(&m, &table, &skip)?;
+    let checked = |at: crate::Pos| !skip.get(at.file).copied().unwrap_or(false);
+    let bodies = m
+        .functions
+        .iter()
+        .filter(|f| f.foreign.is_none() && checked(f.name.at))
+        .count()
+        + m.tests.iter().filter(|(n, _)| checked(n.at)).count();
+    let mut groups = Vec::new();
+    for grid in grids(&files) {
+        groups.extend(
+            grid.fingerprints(&files, &texts)
+                .expect("parser-confirmed body spans"),
+        );
+    }
     Ok(CheckUpdate::Checked {
-        record,
-        checked,
+        record: record(&files, &groups),
+        checked: files.len(),
+        bodies,
         reused: 0,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn compressed_index_round_trips_and_rejects_impossible_lengths() {
+        let source = (0..150)
+            .map(|n| format!("fn f{n:03}()->Int{{return 1}}\n"))
+            .collect::<String>();
+        let mut spans = vec![];
+        let m = parse::parse(lex::tokens(&source, 0).unwrap(), None, Some(&mut spans)).unwrap();
+        let index = Index::new(&source, spans, &m);
+        let mut record = index.encode();
+        let decoded = Index::decode(&record).unwrap();
+        assert_eq!(decoded.spans, index.spans);
+        assert_eq!(decoded.interface, index.interface);
+        assert_eq!(decoded.namespace, index.namespace);
+        assert!(record.len() < 32 * 40);
+        for n in 0..record.len() {
+            assert!(Index::decode(&record[..n]).is_none());
+        }
+        let mut tail = &record[65..];
+        assert_eq!(read_number(&mut tail), Some(source.len()));
+        assert_eq!(read_number(&mut tail), Some(150));
+        let first_run = record.len() - tail.len();
+        for bad in [0, 65, 255] {
+            record[first_run] = bad;
+            assert!(Index::decode(&record).is_none());
+        }
+    }
+
+    #[test]
+    fn shared_indexes_reject_truncation_and_invalid_distances() {
+        let source = "fn a()->Int{return 1}";
+        let mut spans = Vec::new();
+        let m = parse::parse(lex::tokens(source, 0).unwrap(), None, Some(&mut spans)).unwrap();
+        let index = Rc::new(Index::new(source, spans, &m));
+        let files = ["root", "sibling"].map(|name| File {
+            name: Cow::Borrowed(name),
+            digest: hash(source.as_bytes()),
+            index: index.clone(),
+        });
+        let mut bytes = record(&files, &[]);
+        let decoded = directory("root", &bytes).unwrap();
+        assert!(Rc::ptr_eq(&decoded.files[0].index, &decoded.files[1].index));
+        for end in 0..bytes.len() {
+            assert!(directory("root", &bytes[..end]).is_none());
+        }
+        for back in [0, 2, 9, 255] {
+            *bytes.last_mut().unwrap() = back;
+            assert!(directory("root", &bytes).is_none());
+        }
+    }
 }

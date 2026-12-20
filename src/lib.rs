@@ -20,7 +20,7 @@ mod backend;
 pub use backend::{Backend, Binary, CodeCache};
 mod check;
 mod definition;
-pub use definition::{definition_at, project_symbols, Symbol};
+pub use definition::{declaration_headers, definition_at, project_symbols, Symbol};
 mod emit;
 mod format;
 pub use format::format_source;
@@ -29,7 +29,7 @@ mod lex;
 mod parse;
 mod project;
 mod recheck;
-pub use recheck::{check_incremental, CheckUpdate};
+pub use recheck::{check_incremental, check_unchanged, CheckUpdate};
 mod stdlib;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -122,7 +122,7 @@ pub fn compile_package(
 ) -> Result<String> {
     let (module, access) = project::collect(root, source, packages, &mut load)?;
     if target == Target::Check {
-        check::check_only(&module, access, &[])?;
+        check::check_only(&module, access)?;
         return Ok(String::new());
     }
     let sources = emit::runtime_sources(&access);

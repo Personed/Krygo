@@ -1,0 +1,17 @@
+{
+  "linux": {
+    "archive": "scenarios-Linux-X64",
+    "member": "confirmation/api.json",
+    "sha256": "f91e5af36878afca06d4ce911f1904f28594745397609d342f98c285550a62b6"
+  },
+  "macos": {
+    "archive": "scenarios-macOS-ARM64",
+    "member": "confirmation/api.json",
+    "sha256": "7edbf671eaa7a42187a413b095b4090e1b73604bd1129f70e37a999f58fc2724"
+  },
+  "windows": {
+    "archive": "scenarios-Windows-X64",
+    "member": "confirmation/api.json",
+    "sha256": "aaf42a4821ed2d188d6632a49e16f92f8bd1a1a1e29c8cab1415ae6ef2208249"
+  }
+}

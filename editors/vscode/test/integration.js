@@ -41,6 +41,13 @@ exports.run = async function () {
     const start = (target.range || target.targetSelectionRange).start;
     assert.equal(start.line, 1);
     assert.equal(start.character, 7);
+    const call = doc.positionAt(doc.getText().indexOf('score') + 1);
+    const hovers = await vscode.commands.executeCommand('vscode.executeHoverProvider', uri, call);
+    assert.ok(hovers?.length, 'missing imported hover');
+    const refs = await vscode.commands.executeCommand('vscode.executeReferenceProvider', uri, call);
+    assert.ok(refs.some(x=>x.uri.path.endsWith('/sample.kg')), 'missing reference in the active buffer');
+    const rename = await vscode.commands.executeCommand('vscode.executeDocumentRenameProvider', uri, call, 'points');
+    assert.equal(rename.size, 2, 'rename should edit the declaration and use');
     const found = await vscode.commands.executeCommand('vscode.executeWorkspaceSymbolProvider', 'score');
     assert.ok(found.some(s => s.name === 'score' && s.location.uri.path.endsWith('/cup.kg')
         && s.location.range.start.character === 7), 'missing imported workspace symbol');

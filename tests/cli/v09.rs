@@ -24,7 +24,10 @@ fn incremental_check_validates_transitive_sources_and_unsaved_buffers() {
     let err = p.run(&check, "");
     assert!(!err.status.success());
     assert!(String::from_utf8_lossy(&err.stdout).contains("points.kg"));
-    assert!(!p.run(&check, "").status.success());
+    let repeated = p.run(&check, "");
+    assert!(!repeated.status.success());
+    assert_eq!(repeated.stdout, err.stdout);
+    assert!(String::from_utf8_lossy(&repeated.stderr).contains("reused diagnostic"));
     fs::remove_file(p.0.join("points.kg")).unwrap();
     assert!(!p.run(&check, "").status.success());
     p.write("points.kg", good);
@@ -37,13 +40,10 @@ fn incremental_check_validates_transitive_sources_and_unsaved_buffers() {
         .unwrap()
         .unwrap()
         .path();
-    let entry = fs::read_dir(folder)
-        .unwrap()
-        .next()
-        .unwrap()
-        .unwrap()
-        .path();
-    fs::write(entry, "damaged").unwrap();
+    // A cached diagnostic can coexist with the last successful table.
+    for entry in fs::read_dir(folder).unwrap() {
+        fs::write(entry.unwrap().path(), "damaged").unwrap();
+    }
     expect("checked");
     expect("reused");
 }

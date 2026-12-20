@@ -26,7 +26,13 @@ test "names keep their accents" {
 
 This is [a complete program](examples/session.kg). The greeting has no external effects. The compiler checks that every caller of an effectful function declares the effects it uses, including indirect calls.
 
-## Krygo 1.0.2
+## Krygo 1.1.0 candidate
+
+[Try the 1.1 workflow](docs/1.1.md) for function-level checks, the language server, project commands and reproducible builds. Build this branch from source or download its CI artifacts.
+
+In [60 paired edits per platform](benchmarks/results/v1.1.0-perf/README.md), checking one changed function in a 1,936-function module took **74.9% less time on Linux, 42.2% less on Windows and 45.9% less on macOS** than with 1.0.2. The cache for that project now occupies 16,318 bytes, down from 237,892 in the first candidate. The 1.0.2 cache used 9,083 bytes. The report covers compiler size, clean builds, independent repeats and HTTP latency.
+
+## Stable download · Krygo 1.0.2
 
 [Linux x86-64](https://github.com/Personed/Krygo/releases/download/v1.0.2/krygo-1.0.2-linux-x86_64.zip) · [Windows x86-64](https://github.com/Personed/Krygo/releases/download/v1.0.2/krygo-1.0.2-windows-x86_64.zip) · [macOS ARM64](https://github.com/Personed/Krygo/releases/download/v1.0.2/krygo-1.0.2-macos-arm64.zip) · [VS Code](https://github.com/Personed/Krygo/releases/download/v1.0.2/krygo-1.0.2.vsix) · [SHA256SUMS](https://github.com/Personed/Krygo/releases/download/v1.0.2/SHA256SUMS)
 

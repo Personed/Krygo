@@ -441,3 +441,5 @@ mod edits;
 
 #[path = "cli/optimize.rs"]
 mod optimize;
+#[path = "cli/tools.rs"]
+mod tools;

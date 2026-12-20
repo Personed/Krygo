@@ -28,6 +28,19 @@ pub(crate) fn reserved(word: &str) -> bool {
     )
 }
 
+// A cache hit requires one parser-confirmed block with no tokens after
+// its closing brace. A comment swallowing a boundary forces discovery.
+pub(crate) fn isolated_body(tokens: Vec<Token>) -> Option<Block> {
+    let mut p = Parser {
+        layout: None,
+        tokens,
+        i: 0,
+        depth: 0,
+    };
+    let b = p.block().ok()?;
+    (p.here().tag == Tag::End && p.tokens[p.i - 1].offset + 1 == p.here().offset).then_some(b)
+}
+
 pub fn module(tokens: Vec<Token>) -> Result<Module> {
     parse(tokens, None, None)
 }
@@ -50,10 +63,17 @@ pub(crate) fn layout(tokens: &[Token]) -> Result<Vec<Layout>> {
     parse(tokens.to_vec(), Some(&mut marks), None)?;
     Ok(marks)
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Span {
+    pub declaration: usize,
+    pub start: usize,
+    pub end: usize,
+}
+
 pub(crate) fn parse(
     tokens: Vec<Token>,
     layout: Option<&mut [Layout]>,
-    mut bodies: Option<&mut Vec<(usize, usize)>>,
+    mut bodies: Option<&mut Vec<Span>>,
 ) -> Result<Module> {
     let mut p = Parser {
         layout,
@@ -62,6 +82,8 @@ pub(crate) fn parse(
         depth: 0,
     };
     let mut module = Module::default();
+    // Avoid repeated moves of large Function values in declaration-heavy files.
+    module.functions.reserve((p.tokens.len() / 12).min(2048));
     while p.here().tag != Tag::End {
         let import = p.is("import");
         p.mark(|m| {
@@ -75,6 +97,7 @@ pub(crate) fn parse(
             p.take(";");
             continue;
         }
+        let declaration = p.here().offset;
         let exported = p.take("pub");
         let foreign = p.take("extern");
         if foreign {
@@ -103,7 +126,7 @@ pub(crate) fn parse(
                 p.take(";");
                 vec![]
             } else {
-                p.declaration_body(&mut bodies)?
+                p.declaration_body(declaration, &mut bodies)?
             };
             module.functions.push(Function {
                 foreign: foreign.then(|| name.text.clone()),
@@ -167,7 +190,7 @@ pub(crate) fn parse(
                     at: t.at,
                     text: t.value.into_owned(),
                 },
-                p.declaration_body(&mut bodies)?,
+                p.declaration_body(declaration, &mut bodies)?,
             ));
         } else {
             return Err(p.here().at.error(
@@ -272,11 +295,19 @@ impl<'a> Parser<'a> {
     // Only outer function and test bodies are independent of callers.
     // Braces in comments, strings, maps and nested blocks are handled by
     // the regular lexer and parser.
-    fn declaration_body(&mut self, spans: &mut Option<&mut Vec<(usize, usize)>>) -> Result<Block> {
+    fn declaration_body(
+        &mut self,
+        declaration: usize,
+        spans: &mut Option<&mut Vec<Span>>,
+    ) -> Result<Block> {
         let start = self.here().offset;
         let body = self.block()?;
         if let Some(spans) = spans {
-            spans.push((start, self.tokens[self.i - 1].offset + 1));
+            spans.push(Span {
+                declaration,
+                start,
+                end: self.tokens[self.i - 1].offset + 1,
+            });
         }
         Ok(body)
     }

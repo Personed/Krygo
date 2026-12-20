@@ -130,13 +130,66 @@ fn worker(items: &Expr, name: &str) -> String {
     format!("|ctx,item|function_{name}(ctx,{prefix}item)")
 }
 
+// A returned constructor can take ownership of a same-block local if
+// the entire return reads it just once. Count uses even in operands that
+// borrow the value. On unrecognised control flow retain ordinary copies.
+fn returned(e: &Expr, previous: &[Stmt]) -> String {
+    fn reads<'a>(e: &'a Expr, names: &mut Vec<&'a str>) -> bool {
+        match &e.kind {
+            Kind::Var(name) => {
+                names.push(name);
+                true
+            }
+            Kind::Bool(_) | Kind::Float(_) | Kind::Int(_) | Kind::Text(_) => true,
+            Kind::Field(base, _) | Kind::Unary(_, base) | Kind::Try(base) => reads(base, names),
+            Kind::Binary(a, _, b) => reads(a, names) && reads(b, names),
+            Kind::Record(fields) => fields.iter().all(|(_, v)| reads(v, names)),
+            Kind::Variant(_, args) | Kind::Op(_, args) | Kind::Call(_, _, args) => {
+                args.iter().all(|v| reads(v, names))
+            }
+            _ => false,
+        }
+    }
+    if !matches!(
+        e.kind,
+        Kind::Var(_) | Kind::Record(_) | Kind::Variant(..) | Kind::Op(Op::Push | Op::Put, _)
+    ) {
+        return expr(e);
+    }
+    let mut names = Vec::new();
+    if !reads(e, &mut names) {
+        return expr(e);
+    }
+    names.sort_unstable();
+    let mut moves = Vec::new();
+    for stmt in previous {
+        if let Stmt::Let(n, ..) = stmt {
+            let i = names.partition_point(|&x| x < n.as_str());
+            if names.get(i) == Some(&n.as_str()) && names.get(i + 1) != Some(&n.as_str()) {
+                moves.push(n.as_str());
+            }
+        }
+    }
+    value(e, &moves)
+}
+
 fn expr(e: &Expr) -> String {
+    value(e, &[])
+}
+
+fn value(e: &Expr, moves: &[&str]) -> String {
     let loc = format!("{}, {}", e.at.line, e.at.column);
     match &e.kind {
         Kind::Int(n) => format!("({n}i64)"),
         Kind::Float(n) => format!("({n:?}f64)"),
         Kind::Bool(b) => b.to_string(),
         Kind::Text(s) => format!("String::from({s:?})"),
+        // A fused split column is a slice. String::from moves owned
+        // strings and materializes borrowed columns only on escape.
+        Kind::Var(n) if moves.contains(&n.as_str()) && e.ty == Ty::Text => {
+            format!("String::from(v_{n})")
+        }
+        Kind::Var(n) if moves.contains(&n.as_str()) => place(e),
         Kind::Var(_) if e.ty == Ty::Text => format!("({}).to_owned()", place(e)),
         Kind::Var(_) | Kind::Field(..) => format!("({}).clone()", place(e)),
         Kind::Join(parts) => format!(
@@ -144,6 +197,18 @@ fn expr(e: &Expr) -> String {
             "{}".repeat(parts.len()),
             values(parts).join(", ")
         ),
+        Kind::Call(n, ts, args)
+            if ts.is_empty()
+                && matches!(
+                    args.as_slice(),
+                    [Expr {
+                        kind: Kind::Op(Op::Input, _),
+                        ..
+                    }]
+                ) =>
+        {
+            format!("rt.with_input(|line|function_{n}(rt,line))")
+        }
         Kind::Call(n, ts, args) => {
             let mut inputs = vec!["rt".to_string()];
             inputs.extend(args.iter().map(|arg| {
@@ -193,12 +258,15 @@ fn expr(e: &Expr) -> String {
         Kind::Record(fields) => {
             let pairs = fields
                 .iter()
-                .map(|(n, v)| format!("field_{n}: {}", expr(v)))
+                .map(|(n, v)| format!("field_{n}: {}", value(v, moves)))
                 .collect::<Vec<_>>();
             format!("({} {{ {} }})", ty(&e.ty), pairs.join(", "))
         }
-        Kind::Variant(n, args) => format!("{}{}", tag(&e.ty, n, false), tuple(&values(args))),
-        Kind::Op(op, args) => builtin(*op, args, &loc),
+        Kind::Variant(n, args) => {
+            let fields = args.iter().map(|v| value(v, moves)).collect::<Vec<_>>();
+            format!("{}{}", tag(&e.ty, n, false), tuple(&fields))
+        }
+        Kind::Op(op, args) => builtin(*op, args, &loc, moves),
         Kind::Unary(op, right) => {
             let r = expr(right);
             if e.ty == Ty::Int {
@@ -299,9 +367,9 @@ fn checked_op(op: &str) -> &'static str {
     }
 }
 
-fn builtin(op: Op, args: &[Expr], loc: &str) -> String {
+fn builtin(op: Op, args: &[Expr], loc: &str, moves: &[&str]) -> String {
     use Op::*;
-    let arg = |i: usize| expr(&args[i]);
+    let arg = |i: usize| value(&args[i], if matches!(op, Push | Put) { moves } else { &[] });
     let host = || place(&args[0]);
     match op {
         Standard("text_join") if matches!(&args[0].kind, Kind::Items(xs) if !xs.is_empty()) => {
@@ -313,7 +381,9 @@ fn builtin(op: Op, args: &[Expr], loc: &str) -> String {
             let parts = xs.iter().map(borrow).collect::<Vec<_>>().join(",");
             format!("join_strings(&[{parts}],{})", borrow(&args[1]))
         }
-        Standard(symbol) if symbol.starts_with("text_") => {
+        // JSON readers borrow the document. Only the selected value escapes.
+        Standard("json_at") => format!("rt.json_at({},{})", borrow(&args[0]), arg(1)),
+        Standard(symbol) if symbol.starts_with("text_") || symbol.starts_with("json_") => {
             let inputs = args.iter().map(borrow).collect::<Vec<_>>();
             format!("rt.{symbol}({})", inputs.join(","))
         }
@@ -514,15 +584,7 @@ fn scoped_block(stmts: &[Stmt], functions: &[Function], owned: &[String]) -> Str
                     .unwrap_or_else(|| assignment(n, v));
                 writeln!(out, "{code}")
             }
-            // A local declared in this block belongs to this invocation.
-            // Parameters may be borrowed, so keep copying those at return.
-            Stmt::Return(Expr {
-                kind: Kind::Var(name),
-                ..
-            }) if stmts.iter().any(|s| matches!(s, Stmt::Let(n, ..) if n == name)) => {
-                writeln!(out, "return v_{name};")
-            }
-            Stmt::Return(v) => writeln!(out, "return {};", expr(v)),
+            Stmt::Return(v) => writeln!(out, "return {};", returned(v, &stmts[..index])),
             Stmt::If(cond, a, b) => {
                 if let Some((name, choice)) = selected_adjustment(cond, a, b, 3) {
                     writeln!(
@@ -588,8 +650,13 @@ fn scoped_block(stmts: &[Stmt], functions: &[Function], owned: &[String]) -> Str
 // still apply to programs that cannot use any of the corresponding grants.
 pub(crate) fn runtime_sources(access: &crate::project::Access) -> String {
     let mut out = source!("runtime.rs");
-    out.push_str(&source!("stdlib.rs"));
-    out.push_str(&source!("transport.rs"));
+    if access.imports_standard("math") {
+        out.push_str(&source!("math.rs"));
+    }
+    if access.imports_standard("text") {
+        out.push_str(&source!("stdlib.rs"));
+    }
+    out.push_str(&source!("tls.rs"));
     if access.imports_standard("task") {
         out.push_str("const TASK_TRACES: bool = true;\n");
         out.push_str(&source!("tasks.rs"));
@@ -607,6 +674,7 @@ pub(crate) fn runtime_sources(access: &crate::project::Access) -> String {
     }
     if access.imports_standard("http") {
         out.push_str("const NETWORK_GRANTS: bool = true;\n");
+        out.push_str(&source!("transport.rs"));
         out.push_str(&source!("http.rs"));
         out.push_str(&source!("server.rs"));
     } else {
@@ -655,33 +723,64 @@ fn expand_recursion(f: &Function) -> bool {
         && count(&f.body, &f.sig.name, &mut 20) == Some(2)
 }
 
+// A simple early return can run at the call site, before setting up a
+// stack frame for the expanded body. Neither expression may call us again.
+fn base_case(body: &[Stmt]) -> bool {
+    let [Stmt::If(test, yes, no), _, ..] = body else {
+        return false;
+    };
+    let (Kind::Binary(left, _, right), [Stmt::Return(result)]) = (&test.kind, yes.as_slice())
+    else {
+        return false;
+    };
+    let simple = |v: &Expr| {
+        matches!(
+            v.kind,
+            Kind::Var(_) | Kind::Int(_) | Kind::Float(_) | Kind::Bool(_)
+        )
+    };
+    no.is_empty() && simple(left) && simple(right) && simple(result)
+}
+
+fn declaration(out: &mut String, data: &Data) {
+    writeln!(out, "#[derive(Clone, Debug, PartialEq)]").unwrap();
+    let decl = format!("Data_{}{}", data.name, parameters(&data.params, false));
+    match &data.shape {
+        Shape::Opaque => unreachable!("opaque types are defined in the runtime"),
+        Shape::Record(fields) => {
+            writeln!(out, "struct {decl} {{").unwrap();
+            for (n, t) in fields {
+                writeln!(out, "field_{n}: {},", ty(t)).unwrap();
+            }
+        }
+        Shape::Enum(tags) => {
+            writeln!(out, "enum {decl} {{").unwrap();
+            for (n, ts) in tags {
+                writeln!(
+                    out,
+                    "Case_{n}{},",
+                    tuple(&ts.iter().map(ty).collect::<Vec<_>>())
+                )
+                .unwrap();
+            }
+        }
+    }
+    out.push_str("}\n");
+}
+
 pub(crate) fn rust(mut program: Program, target: Target, mut out: String) -> String {
     lists::optimize(&mut program);
     out.push('\n');
+    let built_in = |d: &Data| {
+        matches!(
+            d.name.as_str(),
+            "Json" | "HttpRequest" | "HttpResponse" | "HttpReply"
+        )
+    };
     for data in &program.types {
-        writeln!(out, "#[derive(Clone, Debug, PartialEq)]").unwrap();
-        let decl = format!("Data_{}{}", data.name, parameters(&data.params, false));
-        match &data.shape {
-            Shape::Opaque => unreachable!("opaque types are defined in the runtime"),
-            Shape::Record(fields) => {
-                writeln!(out, "struct {decl} {{").unwrap();
-                for (n, t) in fields {
-                    writeln!(out, "field_{n}: {},", ty(t)).unwrap();
-                }
-            }
-            Shape::Enum(tags) => {
-                writeln!(out, "enum {decl} {{").unwrap();
-                for (n, ts) in tags {
-                    writeln!(
-                        out,
-                        "Case_{n}{},",
-                        tuple(&ts.iter().map(ty).collect::<Vec<_>>())
-                    )
-                    .unwrap();
-                }
-            }
+        if !built_in(data) {
+            declaration(&mut out, data);
         }
-        out.push_str("}\n");
     }
     for f in &program.functions {
         let s = &f.sig;
@@ -699,10 +798,29 @@ pub(crate) fn rust(mut program: Program, target: Target, mut out: String) -> Str
         let name = &s.name;
         let mut entry = format!("function_{name}");
         if expand_recursion(f) {
-            // Bind recursive references locally. The last helper calls the
-            // ordinary entry point again and caps the expansion at 63 bodies.
+            let mut first = None;
+            if base_case(&f.body) {
+                let mut args = String::from("rt");
+                for (n, _) in &s.params {
+                    write!(args, ",v_{n}").unwrap();
+                }
+                let guard = block(&f.body[..1]);
+                writeln!(
+                    out,
+                    "#[inline(always)]\nfn {entry}{params} {{ {guard} descend_{name}({args}) }}"
+                )
+                .unwrap();
+                writeln!(out, "#[inline(never)]").unwrap();
+                entry = format!("descend_{name}");
+                // Only the outermost test has already run. Nested calls
+                // still evaluate their own guard and checked operations.
+                first = Some(block(&f.body[1..]));
+            }
+            // Keep the existing five-level limit on recursive expansion.
             for level in 1..=5 {
                 let next = format!("inline_{level}_{name}");
+                let outer = first.take();
+                let body = outer.as_ref().unwrap_or(&body);
                 writeln!(
                     out,
                     "fn {entry}{params} {{ let function_{name}={next}; {body} }}"
@@ -729,5 +847,18 @@ pub(crate) fn rust(mut program: Program, target: Target, mut out: String) -> Str
         "fn main() {{ let rt=Runtime::start();\n{runner}\nrt.finish(); }}"
     )
     .unwrap();
+    // Console output alone does not need stdin or thread-local storage.
+    // All generated input sites use one of these two Runtime methods.
+    if out.contains("rt.input(") || out.contains("rt.with_input(") {
+        out.push_str(&source!("input.rs"));
+    }
+    // These independent built-ins can occur without an import (even
+    // inside a user type). All Rust references use their explicit Data_
+    // name. A matching literal can only retain an extra declaration.
+    for data in &program.types {
+        if built_in(data) && out.contains(&type_name(&data.name)) {
+            declaration(&mut out, data);
+        }
+    }
     out
 }

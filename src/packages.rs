@@ -1,4 +1,4 @@
-//! Git-backed, source-only packages. Only search/add/fetch/update access the network.
+//! Git-backed, source-only packages. Only search/add/fetch/update/outdated/publish access the network.
 //! The compiler checks a snapshot against the lock before loading any modules.
 use super::{
     env, fs, io,
@@ -411,6 +411,40 @@ mod range;
 pub mod registry;
 mod resolve;
 pub use resolve::{edit, installed, sync, Libraries};
+pub fn outdated(json: bool) -> Result<()> {
+    let root = Path::new(".");
+    let m = Manifest::load(root)?.ok_or("no krygo.toml")?;
+    let libraries = installed(root, &m)?;
+    let mut rows = Vec::new();
+    for (name, pin) in read_pins(root)? {
+        if !libraries.paths.contains_key(&name) {
+            continue;
+        }
+        let src = remote(&pin.source).ok_or("invalid lock source")?;
+        if oid(src.revision) {
+            continue;
+        }
+        let (_temp, commit) = fetch_revision(&src, None)?;
+        if commit != pin.commit {
+            if json {
+                use super::json_string as quote;
+                rows.push(format!(
+                    r#"{{"name":{},"locked":{},"available":{},"source":{}}}"#,
+                    quote(&name),
+                    quote(&pin.commit),
+                    quote(&commit),
+                    quote(&pin.source)
+                ))
+            } else {
+                println!("{}\t{}\t{}", name, pin.commit, commit)
+            }
+        }
+    }
+    if json {
+        println!("[{}]", rows.join(","))
+    }
+    Ok(())
+}
 
 #[cfg(test)]
 mod tests {

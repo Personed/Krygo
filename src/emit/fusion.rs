@@ -326,10 +326,13 @@ pub(super) fn columns(name: &str, init: &Expr, rest: &[Stmt]) -> Option<(usize, 
     if rest.len() > 16 {
         return None;
     }
-    let input = match &args[0].kind {
-        Kind::Var(n) => format!("v_{n}"),
-        Kind::Op(Op::Trim, x) if matches!(x[0].kind, Kind::Var(_)) => {
-            format!("({}).trim()", super::place(&x[0]))
+    let (owner, input) = match &args[0].kind {
+        Kind::Var(n) => (n, format!("v_{n}")),
+        Kind::Op(Op::Trim, x) => {
+            let Kind::Var(n) = &x[0].kind else {
+                return None;
+            };
+            (n, format!("(v_{n}).trim()"))
         }
         _ => return None,
     };
@@ -349,7 +352,7 @@ pub(super) fn columns(name: &str, init: &Expr, rest: &[Stmt]) -> Option<(usize, 
                 };
                 (&parse[0], "parse")
             }
-            _ => (e, "copy"),
+            _ => (e, "borrow"),
         };
         let Kind::Op(Op::UnwrapOr, reads) = &field.kind else {
             break;
@@ -368,7 +371,7 @@ pub(super) fn columns(name: &str, init: &Expr, rest: &[Stmt]) -> Option<(usize, 
                 };
                 format!("{read}.parse::<i64>().unwrap_or({})", expr(&x[1]))
             }
-            "copy" => format!("{read}.to_owned()"),
+            "borrow" => read,
             _ => format!("rt.{action}({read})"),
         };
         writeln!(code, "let v_{n}={value};").unwrap();
@@ -381,7 +384,10 @@ pub(super) fn columns(name: &str, init: &Expr, rest: &[Stmt]) -> Option<(usize, 
             _ => false,
         })
     }
-    (count != 0 && done(&rest[count..], name)).then_some((count, code))
+    // Slices must stay valid until their last read. In particular, the
+    // return expression may move the original string into a collection.
+    let tail = &rest[count..];
+    (count != 0 && done(tail, name) && done(tail, owner)).then_some((count, code))
 }
 
 // The trimmed result must be the only use of the temporary. A literal

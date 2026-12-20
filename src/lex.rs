@@ -28,7 +28,7 @@ pub(crate) fn scan<'a>(
     comment: &mut dyn FnMut(Pos, &'a str),
 ) -> Result<Vec<Token<'a>>> {
     let bytes = source.as_bytes();
-    let mut tokens = Vec::with_capacity((source.len() / 3).min(4096));
+    let mut tokens = Vec::with_capacity((source.len() / 2).min(32768));
     let mut pos = Pos {
         file,
         line: 1,

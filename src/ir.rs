@@ -87,19 +87,19 @@ pub struct Program {
     pub functions: Vec<Function>,
     pub tests: Vec<(String, Block)>,
 }
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Data {
     pub name: String,
     pub params: Vec<Generic>,
     pub shape: Shape,
 }
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum Shape {
     Opaque,
     Record(Vec<(String, Ty)>),
     Enum(Vec<(String, Vec<Ty>)>),
 }
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Signature {
     pub name: String,
     pub generics: Vec<Generic>,

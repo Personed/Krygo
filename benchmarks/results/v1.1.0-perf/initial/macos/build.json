@@ -1,0 +1,7 @@
+{
+  "sha256": "c442277efef6d66999d67b94cd20b399697b2ca98c9328b76f32fe22a6dc3504",
+  "commit": "f334d65144823142ce26b0e6b080dbb4ba3693bc",
+  "platform": "macOS-ARM64",
+  "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25)\nbinary: rustc\ncommit-hash: 20ddd01716a87c0fcf06ae4752d85a4abc15bcdf\ncommit-date: 2026-11-25\nhost: aarch64-apple-darwin\nrelease: 1.100.1\nLLVM version: 23.1.5",
+  "version": "krygo 1.1.0"
+}

@@ -2,7 +2,7 @@
   "name": "krygo",
   "displayName": "Krygo",
   "description": "Navigate, format, check, test and run native Krygo programs.",
-  "version": "1.0.2",
+  "version": "1.1.0",
   "publisher": "personed",
   "license": "UNLICENSED",
   "engines": {
@@ -126,8 +126,8 @@
         },
         "krygo.incrementalChecks": {
           "type": "boolean",
-          "default": false,
-          "description": "Cache successful checks in workspace storage. Newer compilers also reuse unchanged modules after body edits."
+          "default": true,
+          "description": "Reuse checked functions and diagnostics in workspace storage."
         },
         "krygo.diagnostics": {
           "type": "boolean",

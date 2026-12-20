@@ -164,7 +164,52 @@ impl Boundary {
             base: std::cell::OnceCell::new(),
         }
     }
+    // Walking ordinary children avoids repeatedly resolving a long absolute
+    // prefix on each editor invocation. Re-examine every component each time.
+    // Links, junctions and non-normal components require the canonical check.
+    fn ordinary(&self, path: &Path) -> Option<fs::Metadata> {
+        let root = if self.root == Path::new(".") && path.is_relative() {
+            Path::new("")
+        } else {
+            self.root.as_path()
+        };
+        let tail = path.strip_prefix(root).ok()?;
+        let mut child = root.to_path_buf();
+        let mut last = None;
+        for part in tail.components() {
+            let std::path::Component::Normal(name) = part else {
+                return None;
+            };
+            child.push(name);
+            let metadata = fs::symlink_metadata(&child).ok()?;
+            if metadata.is_symlink() {
+                return None;
+            }
+            #[cfg(windows)]
+            {
+                use std::os::windows::fs::MetadataExt;
+                if metadata.file_attributes() & 0x400 != 0 {
+                    return None;
+                }
+            }
+            last = Some(metadata);
+        }
+        last
+    }
+    pub(super) fn regular_file(&self, path: &Path) -> Result<bool> {
+        if let Some(meta) = self.ordinary(path) {
+            return Ok(meta.is_file());
+        }
+        self.canonical(path)?;
+        Ok(path.is_file())
+    }
     pub(super) fn check(&self, path: &Path) -> Result<()> {
+        if self.ordinary(path).is_some() {
+            return Ok(());
+        }
+        self.canonical(path)
+    }
+    fn canonical(&self, path: &Path) -> Result<()> {
         let real = path.canonicalize().map_err(|e| path_error(path, e))?;
         let base = self
             .base

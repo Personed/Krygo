@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.1.0 · Unreleased
+
+- Track changed functions with compact source ranges and grouped hashes. Revalidate affected imports and reuse diagnostics.
+- Use the [language server and VS Code extension](docs/1.1.md) for completions, signatures, hover documentation, references, rename and effect fixes.
+- Manage packages and workspaces with `publish`, `outdated`, `workspace`, `doc`, `clean` and `bench`.
+- Compare independent compiler builds, inventory dependencies and verify signed release manifests and build provenance.
+- Build the compiler without full LTO or runtime serialization dependencies. Reuse parsed HTTP headers during live requests and retain complete replay checks.
+
+[Compare 1.1.0 with 1.0.2](benchmarks/results/v1.1.0-perf/README.md) across Linux, Windows and macOS, including raw measurements, cache costs and HTTP slowdown warnings.
+
 ## 1.0.2 · December 20, 2026
 
 Krygo 1.0.2 speeds up large lists, race simulations and the Vértice championship. Rebuild existing programs to use the new code generation. Source files, manifests, lockfiles and recordings remain compatible with 1.0.1.

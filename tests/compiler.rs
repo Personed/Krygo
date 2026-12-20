@@ -156,10 +156,16 @@ fn truncated_programs_are_diagnostics_instead_of_panics() {
 fn rust_sources_follow_transitive_standard_imports() {
     let minimal = compile("fn main() {}", Target::Application).unwrap();
     for symbol in [
+        "enum Data_Json",
+        "struct Data_HttpRequest",
+        "struct Data_HttpReply",
+        "struct Data_HttpResponse",
         "struct JsonReader",
         "fn fs_read(",
         "fn http_transfer(",
         "fn serve(",
+        "struct Deadline",
+        "enum Connection",
     ] {
         assert!(!minimal.contains(symbol), "{symbol}");
     }
@@ -174,10 +180,16 @@ fn rust_sources_follow_transitive_standard_imports() {
         }.into())
     }).unwrap();
     for symbol in [
+        "enum Data_Json",
+        "struct Data_HttpRequest",
+        "struct Data_HttpReply",
+        "struct Data_HttpResponse",
         "struct JsonReader",
         "fn fs_read(",
         "fn http_transfer(",
         "fn serve(",
+        "struct Deadline",
+        "enum Connection",
     ] {
         assert!(app.contains(symbol), "{symbol}");
     }
@@ -188,6 +200,7 @@ fn bounded_inlining_and_fused_lookups_are_selected_from_checked_ir() {
     let code = compile(
         r#"
         fn tiny(n:Int)->Int {if n<1 {return 3} return tiny(n-1)+tiny(n-1)}
+        fn nested(n:Int)->Int {if n<1 {return nested(n-1)} return nested(n-2)}
         fn single(n:Int)->Int {if n<1 {return 1} return single(n-1)}
         fn noisy(n:Int)->Int uses Console {if n<1 {return n} return noisy(n-1)+noisy(n-1)}
         fn key()->Int {return 1}
@@ -200,6 +213,8 @@ fn bounded_inlining_and_fused_lookups_are_selected_from_checked_ir() {
         Target::Application,
     )
     .unwrap();
+    assert!(code.contains("fn descend_tiny("));
+    assert!(!code.contains("fn descend_nested("));
     assert!(code.contains("fn inline_5_tiny("));
     assert!(!code.contains("fn inline_6_tiny("));
     assert!(!code.contains("inline_1_single"));
@@ -433,4 +448,41 @@ fn moving_an_owned_payload_requires_its_last_use_in_the_same_arm() {
     assert!(moves(src));
     assert!(!moves(&src.replace("print(out)", "print(msg)")));
     assert!(!moves(&src.replace("out=msg", "for i in 0..2 {out=msg}")));
+}
+
+#[test]
+fn rust_only_embeds_input_and_standard_helpers_when_needed() {
+    let output = compile(
+        r#"fn main() uses Console { print("hello") }"#,
+        Target::Application,
+    )
+    .unwrap();
+    for helper in [
+        "fn read_line(",
+        "fn with_input<",
+        "fn math_min(",
+        "fn text_upper(",
+    ] {
+        assert!(!output.contains(helper), "{helper}");
+    }
+    let reader = compile(
+        "fn main() uses Console { print(input()) }",
+        Target::Application,
+    )
+    .unwrap();
+    assert!(reader.contains("fn read_line("));
+    let imported = krygo::compile_project(
+        "",
+        "import helper fn main(){ helper::go() }",
+        Target::Application,
+        |_| {
+            Ok(r#"import std::text as t import std::math as m
+            pub fn go(){assert_eq(t::upper("a"),"A") assert_eq(m::min(1,2),1)}"#
+                .into())
+        },
+    )
+    .unwrap();
+    assert!(imported.contains("fn text_upper("));
+    assert!(imported.contains("fn math_min("));
+    assert!(!imported.contains("fn read_line("));
 }

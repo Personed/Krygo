@@ -6,6 +6,7 @@ mod format_cli;
 mod incremental;
 mod manifest;
 mod packages;
+mod tools;
 use krygo::{compile_package, CodeCache, Target};
 use std::env::{self, consts::EXE_SUFFIX};
 use std::ffi::OsString;
@@ -29,6 +30,13 @@ Krygo — a native programming language with checked effects
   krygo fetch [--locked]            Cache pinned Git sources
   krygo update [NAME]               Resolve new Git revisions
   krygo remove NAME                 Remove its manifest entry
+  krygo publish --registry DIR --git URL --description TEXT [--rev REF] [--subdir DIR] [--dry-run|--push]
+  krygo outdated [--json]           Compare locked and available commits
+  krygo workspace COMMAND [--package NAME] [ARGS]
+  krygo doc [PATH]                  Generate .krygo/doc/index.html
+  krygo clean [--dry-run]           Remove generated docs and build cache entries
+  krygo bench [PATH] [--samples N] [--target BACKEND] [--json]
+  krygo lsp                         Start the language server over stdio
   krygo check [PATH] [--json] [--stdin] [--incremental DIR]
   krygo symbols [PATH] [--json] [--stdin]  Index project declarations
   krygo definition FILE LINE COLUMN [--stdin]  Find a declaration as JSON
@@ -215,13 +223,15 @@ fn main() -> ExitCode {
     }
 }
 
+fn bad_args() -> String {
+    format!("invalid arguments\n\n{HELP}")
+}
 fn run(args: Vec<OsString>) -> Result<u8> {
     let Some((action, rest)) = args.split_first() else {
         println!("{HELP}");
         return Ok(0);
     };
     let cmd = action.to_str().unwrap_or_default();
-    let bad_args = || format!("invalid arguments\n\n{HELP}");
     match (cmd, rest) {
         ("--version" | "-V", []) => {
             println!("krygo {}", env!("CARGO_PKG_VERSION"));
@@ -232,6 +242,9 @@ fn run(args: Vec<OsString>) -> Result<u8> {
             return Ok(0);
         }
         ("fmt", args) => return format_cli::run(args),
+        ("workspace" | "bench" | "publish" | "outdated" | "doc" | "clean" | "lsp", args) => {
+            return tools::run(cmd, args)
+        }
         ("new", [dir]) if !dir.to_string_lossy().starts_with('-') => {
             manifest::init(Path::new(dir), true, false)?;
             return Ok(0);
@@ -441,11 +454,30 @@ fn run(args: Vec<OsString>) -> Result<u8> {
     };
     let packages = project.packages();
     let mut cache = incremental::Cache::open(opts.incremental.as_deref(), cmd == "check")?;
-    let mut imports = Vec::new();
+    let mut imports: Vec<(PathBuf, String)> = Vec::new();
+    let mut names = vec![];
+    let failures = if cmd == "check" && json && cache.enabled() {
+        let key = format!("diagnostic-2 {file:?} {packages:?}");
+        if let Some(output) = cache.diagnostic(key.as_bytes(), &project, &src) {
+            eprintln!("incremental check: reused diagnostic");
+            println!("{output}");
+            return Ok(1);
+        }
+        Some(key)
+    } else {
+        None
+    };
     let root = file.file_stem().and_then(|s| s.to_str()).unwrap_or("");
     let mut read = |id: Option<usize>, name: &str| {
         if let Some(id) = id {
+            if names.get(id - 1).is_some_and(|old| old == name) {
+                if let Some((_, text)) = imports.get(id - 1) {
+                    return Ok(text.clone());
+                }
+            }
             imports.truncate(id - 1);
+            names.truncate(id - 1);
+            names.push(name.to_owned());
         }
         let path = project.module(name)?;
         let text = fs::read_to_string(&path).map_err(|e| path_error(&path, e))?;
@@ -456,7 +488,14 @@ fn run(args: Vec<OsString>) -> Result<u8> {
     if cmd == "symbols" {
         let symbols = krygo::project_symbols(root, &src, &packages, load)
             .map_err(|d| format!("{}: {}", d.code, d.message))?;
+        let mut quoted_paths = Vec::new();
         if json {
+            quoted_paths.push(json_string(&file.to_string_lossy()));
+            quoted_paths.extend(
+                imports
+                    .iter()
+                    .map(|(path, _)| json_string(&path.to_string_lossy())),
+            );
             print!("[");
         }
         for (i, s) in symbols.iter().enumerate() {
@@ -469,7 +508,7 @@ fn run(args: Vec<OsString>) -> Result<u8> {
             if json {
                 print!("{}{{\"file\":{},\"line\":{},\"column\":{},\"kind\":\"{}\",\"name\":{},\"public\":{}}}",
                     if i == 0 { "" } else { "," },
-                    json_string(&path.to_string_lossy()), pos.line, pos.column,
+                    quoted_paths[pos.file], pos.line, pos.column,
                     s.kind, json_string(&s.name), s.public
                 );
             } else {
@@ -510,8 +549,14 @@ fn run(args: Vec<OsString>) -> Result<u8> {
         return Ok(0);
     }
     let code = if cmd == "check" && cache.enabled() {
-        let key = format!("check-2 {file:?} {packages:?}");
-        let previous = cache.read(key.as_bytes());
+        let key = format!("check-6 {file:?} {packages:?}");
+        let previous = cache.check_record(key.as_bytes(), |prefix| {
+            krygo::check_unchanged(root, &src, prefix, |id, name| read(Some(id), name))
+        });
+        if previous.as_ref().is_some_and(Vec::is_empty) {
+            cache.save_check(key.as_bytes(), krygo::CheckUpdate::Reused)?;
+            return checked(file, json);
+        }
         match krygo::check_incremental(
             root,
             &src,
@@ -551,7 +596,13 @@ fn run(args: Vec<OsString>) -> Result<u8> {
                 (p, t)
             };
             if json {
-                println!("{{\"ok\":false,\"file\":{},\"line\":{},\"column\":{},\"code\":\"{}\",\"message\":{}}}",json_string(&path.to_string_lossy()),d.at.line,d.at.column,d.code,json_string(&d.message));
+                let output=format!("{{\"ok\":false,\"file\":{},\"line\":{},\"column\":{},\"code\":\"{}\",\"message\":{}}}",json_string(&path.to_string_lossy()),d.at.line,d.at.column,d.code,json_string(&d.message));
+                if let Some(key) =
+                    failures.filter(|_| d.code != "E080" && names.len() == imports.len())
+                {
+                    cache.remember(key.as_bytes(), file, &src, names, &imports, &output);
+                }
+                println!("{output}");
                 return Ok(1);
             }
             return Err(d.render(&path.to_string_lossy(), text));
