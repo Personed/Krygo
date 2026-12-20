@@ -98,3 +98,47 @@ fn signature_edits_invalidate_importers_and_keep_unrelated_branches() {
         "{output:?}"
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn regular_package_paths_never_bypass_links_in_parent_directories() {
+    let p = Project::new("import rules fn main(){rules::play()}");
+    p.ok(&["init"]);
+    p.ok(&["new", "--lib", "rules"]);
+    p.write("rules/lib.kg", "pub fn play(){}");
+    p.ok(&["add", "rules", "rules"]);
+    let args = ["check", "--incremental", "cache"];
+    p.ok(&args);
+    let other = Project::new("");
+    other.write("lib.kg", "pub fn play(){}");
+    fs::rename(p.0.join("rules"), p.0.join("saved")).unwrap();
+    std::os::unix::fs::symlink(&other.0, p.0.join("rules")).unwrap();
+    let r = p.run(&args, "");
+    assert!(!r.status.success());
+    assert!(String::from_utf8_lossy(&r.stderr).contains("path leaves the project"));
+    fs::remove_file(p.0.join("rules")).unwrap();
+    std::os::unix::fs::symlink("saved", p.0.join("rules")).unwrap();
+    p.ok(&args);
+}
+
+#[test]
+fn module_workers_report_errors_in_discovery_order() {
+    let p = Project::new("import a import b fn main(){}");
+    let functions = (0..2050)
+        .map(|i| format!("fn f{i}()->Int{{return {i}}}\n"))
+        .collect::<String>();
+    for module in ["a", "b"] {
+        p.write(
+            &format!("{module}.kg"),
+            &format!("{functions}fn broken()->Int{{return false}}"),
+        );
+    }
+    for _ in 0..3 {
+        let error = p.run(&["check", "--json", "--incremental", "cache"], "");
+        assert!(!error.status.success());
+        assert!(
+            String::from_utf8_lossy(&error.stdout).contains("a.kg"),
+            "{error:?}"
+        );
+    }
+}

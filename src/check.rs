@@ -104,16 +104,22 @@ pub(crate) fn validate_selected(m: &ast::Module, table: &Symbols, skip: &[bool])
         }
         Ok(())
     };
-    if groups.len() > 1 && m.functions.len() >= 256 {
+    // Avoid OS thread startup and cross-thread allocator traffic on small
+    // modules. Keep the caller busy with the first group on parallel runs.
+    let statements = m.functions.iter().map(|f| f.body.len()).sum::<usize>();
+    if groups.len() > 1 && statements >= 4096 {
         let threads = std::thread::available_parallelism()
             .map_or(1, usize::from)
             .min(4);
         std::thread::scope(|scope| {
             let mut jobs = vec![];
-            for group in groups.chunks(groups.len().div_ceil(threads)) {
+            let mut chunks = groups.chunks(groups.len().div_ceil(threads));
+            let first = chunks.next().unwrap();
+            for group in chunks {
                 let range = group[0].start..group.last().unwrap().end;
                 jobs.push(scope.spawn(move || validate(range)));
             }
+            validate(first[0].start..first.last().unwrap().end)?;
             for job in jobs {
                 job.join().expect("module checker")?;
             }
