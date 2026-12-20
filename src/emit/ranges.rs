@@ -5,13 +5,19 @@ use crate::ir::*;
 
 // Return the expression and an inclusive upper bound. All operands are
 // nonnegative. Reject calls, captured variables and possibly failing ops.
-fn bounded(e: &Expr, index: &str, last: i64, init: &mut String) -> Option<(String, i64)> {
+fn bounded(
+    e: &Expr,
+    index: &str,
+    last: i64,
+    lanes: i64,
+    init: &mut String,
+) -> Option<(String, i64)> {
     match &e.kind {
         Kind::Int(n @ 0..) => Some((format!("{n}u64"), *n)),
         Kind::Var(n) if n == index => Some((format!("(v_{n} as u64)"), last)),
         Kind::Binary(a, op, b) => {
-            let (x, max_x) = bounded(a, index, last, init)?;
-            let (y, max_y) = bounded(b, index, last, init)?;
+            let (x, max_x) = bounded(a, index, last, lanes, init)?;
+            let (y, max_y) = bounded(b, index, last, lanes, init)?;
             match op.as_str() {
                 "+" => Some((
                     format!("({x}).wrapping_add({y})"),
@@ -29,7 +35,16 @@ fn bounded(e: &Expr, index: &str, last: i64, init: &mut String) -> Option<(Strin
                         // Both addends are below m, so the sum fits u32
                         // and at most one subtraction is needed.
                         let r = format!("residue_{}", init.len());
-                        init.push_str(&format!("let mut {r}=0u32;"));
+                        // Lane j starts at j*k % m and advances by lanes*k % m.
+                        let seeds: Vec<_> =
+                            (0..lanes).map(|j| (j * stride % max_y) as u32).collect();
+                        init.push_str(&format!("let mut {r}:[u32;{lanes}]={seeds:?};"));
+                        let r = if lanes == 1 {
+                            format!("{r}[0]")
+                        } else {
+                            format!("{r}[lane]")
+                        };
+                        let stride = lanes * stride % max_y;
                         return Some((
                             format!(
                                 "{{let prior={r}; {r}+={stride};
@@ -94,7 +109,7 @@ pub(super) fn producer(functions: &[Function], call: &Expr) -> Option<String> {
         return None;
     }
     let mut setup = String::new();
-    let (value, _) = bounded(item, i, count - 1, &mut setup)?;
+    let (value, _) = bounded(item, i, count - 1, 1, &mut setup)?;
     Some(format!(
         "{{{setup} (0i64..{count}).map(move |v_{i}| ({value}) as i64)}}"
     ))
@@ -122,16 +137,31 @@ fn sum(i: &str, body: &[Stmt]) -> Option<(String, String)> {
     {
         return None;
     }
+    // Independent residues let the host overlap consecutive updates.
+    // Each subtotal is nonnegative and bounded by the same proof as
+    // the full sum. Still assign the visible slot in source order.
+    const LANES: i64 = 4;
     let limit = i64::from(i32::MAX);
     let mut setup = String::new();
-    let (item, max) = bounded(items.first()?, i, limit - 1, &mut setup)?;
+    let (item, max) = bounded(items.first()?, i, limit - 1, LANES, &mut setup)?;
     let initial = i64::MAX - max.checked_mul(limit)?;
     Some((
         format!("end <= {limit} && v_{acc} <= {initial}"),
         format!(
-            "{setup} for v_{i} in 0i64..end {{ let item = ({item}) as i64;
-                 v_{slot} = Some(item);
-                 v_{acc} = v_{acc}.wrapping_add(item); }}"
+            "{setup}
+             let count=end.max(0) as usize;
+             let mut sums=[0i64;{LANES}];
+             let mut step=|base:usize,lane:usize| {{
+                 let v_{i}=(base+lane) as i64;
+                 let item=({item}) as i64;
+                 v_{slot}=Some(item);
+                 sums[lane]=sums[lane].wrapping_add(item);
+             }};
+             for group in 0..count/{LANES} {{
+                 for lane in 0..{LANES} {{ step(group*{LANES},lane); }}
+             }}
+             for lane in 0..count%{LANES} {{ step(count-count%{LANES},lane); }}
+             for sum in sums {{ v_{acc}=v_{acc}.wrapping_add(sum); }}"
         ),
     ))
 }
@@ -151,8 +181,10 @@ fn preserves(stmts: &[Stmt], state: &str, depth: usize) -> bool {
     }
 }
 
-// Once x is in [0,m), (x*k+i)%m stays there. Check the largest
-// multiply-add once on entry, not the dividend on each iteration.
+// Once x is in [0,m), x[i+1] = (k*x[i]+i)%m stays there. Compute
+// x[i+2] = (k²*x[i]+(k+1)*i+1)%m from x[i] while the suffix uses
+// x[i+1]. This separates the even and odd dependency chains without
+// reordering the suffix, even when it can fail or reads the index.
 fn recurrence(i: &str, body: &[Stmt]) -> Option<(String, String)> {
     let [Stmt::Set(x, rhs), rest @ ..] = body else {
         return None;
@@ -180,15 +212,23 @@ fn recurrence(i: &str, body: &[Stmt]) -> Option<(String, String)> {
     {
         return None;
     }
-    let remaining = u32::MAX.checked_sub((*k as u32).checked_mul(*m as u32 - 1)?)?;
+    // With k >= 1 the two-step numerator bounds the one-step one.
+    // Prove both fit u32, including the entry product and the final
+    // lookahead, which is computed but never observed by the program.
+    let square = (*k as u32).checked_mul(*k as u32)?;
+    let stride = *k as u32 + 1;
+    let max_index = (u32::MAX - 1).checked_sub(square.checked_mul(*m as u32 - 1)?)? / stride;
     Some((
+        format!("end <= {} && (v_{x} as u64) < {m}", max_index + 1),
         format!(
-            "end <= {} && (v_{x} as u64) < {m}",
-            i64::from(remaining) + 1
-        ),
-        format!(
-            "for v_{i} in 0i64..end {{
-                v_{x} = ((v_{x} as u32).wrapping_mul({k}).wrapping_add(v_{i} as u32) % {m}) as i64; {}
+            "let mut ahead = (v_{x} as u32 * {k}) % {m};
+            for v_{i} in 0i64..end {{
+                let old = v_{x} as u32;
+                v_{x} = ahead as i64;
+                ahead = old.wrapping_mul({square})
+                    .wrapping_add((v_{i} as u32).wrapping_mul({stride}))
+                    .wrapping_add(1) % {m};
+                {}
             }}",
             block(rest)
         ),

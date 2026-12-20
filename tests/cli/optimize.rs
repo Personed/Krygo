@@ -414,6 +414,15 @@ fn guarded_loops_match_the_host_for_both_paths_and_preserve_the_last_item() {
             }
             return state+total
         }
+        fn near_limit(n:Int)->Int {
+            var value=4294967290
+            var total=0
+            for i in 0..n {
+                value=(value*1+i)%4294967291
+                total=total+value+i
+            }
+            return total+value
+        }
         fn series(n:Int, start:Int)->Int {
             var items:List<Int>=[]
             var total=start
@@ -428,6 +437,7 @@ fn guarded_loops_match_the_host_for_both_paths_and_preserve_the_last_item() {
                 print(simulate(n,100))
                 print(simulate(n,-5))
                 print(simulate(n,101))
+                print(near_limit(n))
                 print(series(n,-20))
                 print(series(n,9223372036854770000))
             }

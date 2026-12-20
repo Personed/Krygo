@@ -395,13 +395,14 @@ fn range_proofs_exclude_reassigned_state_and_fallible_sums() {
     let narrow = |s: &str| {
         compile(s, Target::Application)
             .unwrap()
-            .contains("(v_pace as u32)")
+            .contains("let mut ahead = (v_pace as u32")
     };
     assert!(narrow(race));
     assert!(!narrow(
         &race.replace("total = total + 3", "pace = pace + 3")
     ));
     assert!(!narrow(&race.replace("1000003", "4294967295")));
+    assert!(!narrow(&race.replace("37 + i", "65536 + i")));
     assert!(!narrow(&race.replace("0..rounds", "1..rounds")));
     let src = include_str!("../benchmarks/host/inspect.kg");
     let carries = |s: &str| {
