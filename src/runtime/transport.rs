@@ -50,6 +50,10 @@ impl Transport {
         }
     }
     fn wrap(&self, stream: TcpStream) -> Result<Connection, String> {
+        // Send short writes promptly on Windows, including the final TLS
+        // alert. This is a latency hint. Keep the original I/O deadlines.
+        #[cfg(windows)]
+        let _ = stream.set_nodelay(true);
         let io = Deadline {
             socket: stream,
             start: Instant::now(),

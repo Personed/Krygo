@@ -171,6 +171,9 @@ fn wire_reply(resp: Data_HttpReply, head: bool) -> Option<String> {
     if !(200..=599).contains(&status) || resp.field_body.len() > MAX_BYTES {
         return None;
     }
+    // A single header cannot collide with another spelling of itself.
+    // Still reject transport-controlled names and invalid bytes on every path.
+    let multiple = resp.field_headers.len() > 1;
     let mut seen = std::collections::BTreeSet::new();
     let empty = matches!(status, 204 | 304);
     let payload = if empty || head {
@@ -186,14 +189,18 @@ fn wire_reply(resp: Data_HttpReply, head: bool) -> Option<String> {
     )
     .unwrap();
     for (name, value) in resp.field_headers {
-        let key = name.to_ascii_lowercase();
         if !http_token(&name)
             || !header_value(&value)
-            || matches!(
-                key.as_str(),
-                "connection" | "content-length" | "transfer-encoding" | "trailer" | "upgrade"
-            )
-            || !seen.insert(key)
+            || [
+                "connection",
+                "content-length",
+                "transfer-encoding",
+                "trailer",
+                "upgrade",
+            ]
+            .iter()
+            .any(|reserved| name.eq_ignore_ascii_case(reserved))
+            || (multiple && !seen.insert(name.to_ascii_lowercase()))
         {
             return None;
         }
