@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.0.2 · December 20, 2026
+
+Krygo 1.0.2 speeds up large lists, race simulations and the Vértice championship. Rebuild existing programs to use the new code generation. Source files, manifests, lockfiles and recordings remain compatible with 1.0.1.
+
+- [PR #13](https://github.com/Personed/Krygo/pull/13) reduces build overhead for standalone Rust programs, packs compiler resources more efficiently and improves integer loops, map updates and text processing.
+- [PR #14](https://github.com/Personed/Krygo/pull/14) lets the Rust backend stream a list directly into an update and sum when both snapshots stay local and every generated element is safe. It also avoids copying the player profile on each Vértice update.
+- Small, pure recursive functions can inline one more level. Bounded modular loops can overlap successive calculations. The compiler preserves checked arithmetic and the order and source locations of failures.
+
+In [paired measurements against 1.0.1](benchmarks/results/pr-14/README.md), updating and summing 2,097,152 entries took **22.5% to 65.9% less time** across the three platforms. The 720-race championship took **14.9% to 21.4% less time**. Short list timings varied on macOS. See the [upgrade guide](docs/compatibility.md) for rebuild and replay instructions.
+
 ## 1.0.1 · December 20, 2026
 
 [PR #12](https://github.com/Personed/Krygo/pull/12) makes the compiler smaller and speeds up project checks and generated programs. Rebuild existing projects to use the optimizations. The source language, project files, lockfiles and recordings remain compatible with 1.0.0.

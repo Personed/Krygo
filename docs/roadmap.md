@@ -2,6 +2,11 @@
 
 Krygo's goal is to keep effects visible as programs grow. For a proposed feature, consider how it reads, how failures are diagnosed and what a recording must contain to replay it. Future milestones are proposals without release dates.
 
+## Implemented in 1.0.2
+
+- Standalone Rust programs build with less linking overhead. The compiler also packs embedded resources more efficiently.
+- The Rust backend can stream list updates and sums, move an owned match payload on its last use and overlap bounded modular calculations. The [comparison with 1.0.1](../benchmarks/results/pr-14/README.md) covers Linux, Windows and macOS.
+
 ## Implemented in 1.0.1
 
 - The compiler packs embedded sources, borrows string tokens and reduces repeated name and type lookups.

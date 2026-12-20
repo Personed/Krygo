@@ -4,7 +4,11 @@ A Krygo compila arquivos `.kg` para executáveis nativos e WebAssembly. O compil
 
 Baixe a [versão estável mais recente](https://github.com/Personed/Krygo/releases/latest) para **Linux x86-64**, **Windows x86-64** ou **macOS ARM64**. Confira o ZIP com o `SHA256SUMS` da release, extraia o pacote e siga o `INSTALL.txt`. O `SHA256SUMS` dentro do ZIP permite conferir o executável. O destino padrão usa `rustc` e o linker para compilar programas.
 
-## Desempenho na PR #14
+## Krygo 1.0.2
+
+[Linux x86-64](https://github.com/Personed/Krygo/releases/download/v1.0.2/krygo-1.0.2-linux-x86_64.zip) · [Windows x86-64](https://github.com/Personed/Krygo/releases/download/v1.0.2/krygo-1.0.2-windows-x86_64.zip) · [macOS ARM64](https://github.com/Personed/Krygo/releases/download/v1.0.2/krygo-1.0.2-macos-arm64.zip) · [VS Code](https://github.com/Personed/Krygo/releases/download/v1.0.2/krygo-1.0.2.vsix) · [SHA256SUMS](https://github.com/Personed/Krygo/releases/download/v1.0.2/SHA256SUMS)
+
+[Veja as notas da versão](https://github.com/Personed/Krygo/releases/tag/v1.0.2) e [recompile seus programas](compatibility.md) para aproveitar as otimizações. Os projetos e as gravações da série 1.0 continuam compatíveis.
 
 Em relação à v1.0.1, a redução no tempo para atualizar e somar uma lista de 2.097.152 itens variou **de 22,5% a 65,9%** nos testes em Linux, Windows e macOS. O campeonato do Vértice com 720 corridas levou de 14,9% a 21,4% menos tempo. O tempo do `fib` caiu 11,2% no Linux e o do `race` caiu 41,3% no macOS ARM64. As medições usam o backend padrão e incluem a inicialização do processo. [Veja as comparações com a PR #13 e a v1.0.1, os custos de compilação e as amostras](../benchmarks/results/pr-14/README.md).
 
@@ -36,7 +40,7 @@ Em um projeto com 49 módulos, a verificação após editar uma função em uma 
 
 ## Pacotes e ferramentas da 0.9.0
 
-O [catálogo Git](projects.md#package-registry) permite buscar bibliotecas pelo nome ou pela descrição. Em um projeto novo, experimente os comandos abaixo. Para consultar o catálogo da versão 1.0.1, acrescente `--rev v1.0.1` a `search` e `add`.
+O [catálogo Git](projects.md#package-registry) permite buscar bibliotecas pelo nome ou pela descrição. Em um projeto novo, experimente os comandos abaixo. Para consultar o catálogo da versão 1.0.2, acrescente `--rev v1.0.2` a `search` e `add`.
 
 ```sh
 krygo search championship

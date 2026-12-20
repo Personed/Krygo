@@ -26,7 +26,11 @@ test "names keep their accents" {
 
 This is [a complete program](examples/session.kg). The greeting has no external effects. The compiler checks that every caller of an effectful function declares the effects it uses, including indirect calls.
 
-## Runtime performance in PR #14
+## Krygo 1.0.2
+
+[Linux x86-64](https://github.com/Personed/Krygo/releases/download/v1.0.2/krygo-1.0.2-linux-x86_64.zip) · [Windows x86-64](https://github.com/Personed/Krygo/releases/download/v1.0.2/krygo-1.0.2-windows-x86_64.zip) · [macOS ARM64](https://github.com/Personed/Krygo/releases/download/v1.0.2/krygo-1.0.2-macos-arm64.zip) · [VS Code](https://github.com/Personed/Krygo/releases/download/v1.0.2/krygo-1.0.2.vsix) · [SHA256SUMS](https://github.com/Personed/Krygo/releases/download/v1.0.2/SHA256SUMS)
+
+[Read the release notes](https://github.com/Personed/Krygo/releases/tag/v1.0.2) and [rebuild your programs](docs/compatibility.md) to pick up the new optimizations. Existing 1.0 projects and recordings remain compatible.
 
 Against [v1.0.1](https://github.com/Personed/Krygo/releases/tag/v1.0.1), updating and summing 2,097,152 list entries took **22.5% to 65.9% less time** across Linux, Windows and macOS. The 720-race Vértice championship took 14.9% to 21.4% less time. Fibonacci ran in 11.2% less time on Linux and Race in 41.3% less time on macOS ARM64. These default-backend measurements include process startup. [Compare both baselines, build costs and raw samples](benchmarks/results/pr-14/README.md).
 
