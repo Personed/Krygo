@@ -27,7 +27,7 @@ jobs:
       - name: Check compiler and embedded runtime formatting
         run: |
           cargo fmt --check
-          rustfmt --edition 2021 --check src/runtime.rs src/runtime/files.rs src/runtime/http.rs src/runtime/json.rs src/runtime/stdlib.rs src/runtime/tasks.rs src/runtime/server.rs src/runtime/tls.rs src/runtime/transport.rs
+          rustfmt --edition 2021 --check src/runtime.rs src/runtime/files.rs src/runtime/http.rs src/runtime/input.rs src/runtime/json.rs src/runtime/math.rs src/runtime/stdlib.rs src/runtime/tasks.rs src/runtime/server.rs src/runtime/tls.rs src/runtime/transport.rs
       - run: cargo clippy --all-targets --locked -- -D warnings
       - run: cargo test --locked
       - run: cargo build --release --locked

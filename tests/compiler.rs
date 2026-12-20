@@ -449,3 +449,40 @@ fn moving_an_owned_payload_requires_its_last_use_in_the_same_arm() {
     assert!(!moves(&src.replace("print(out)", "print(msg)")));
     assert!(!moves(&src.replace("out=msg", "for i in 0..2 {out=msg}")));
 }
+
+#[test]
+fn rust_only_embeds_input_and_standard_helpers_when_needed() {
+    let output = compile(
+        r#"fn main() uses Console { print("hello") }"#,
+        Target::Application,
+    )
+    .unwrap();
+    for helper in [
+        "fn read_line(",
+        "fn with_input<",
+        "fn math_min(",
+        "fn text_upper(",
+    ] {
+        assert!(!output.contains(helper), "{helper}");
+    }
+    let reader = compile(
+        "fn main() uses Console { print(input()) }",
+        Target::Application,
+    )
+    .unwrap();
+    assert!(reader.contains("fn read_line("));
+    let imported = krygo::compile_project(
+        "",
+        "import helper fn main(){ helper::go() }",
+        Target::Application,
+        |_| {
+            Ok(r#"import std::text as t import std::math as m
+            pub fn go(){assert_eq(t::upper("a"),"A") assert_eq(m::min(1,2),1)}"#
+                .into())
+        },
+    )
+    .unwrap();
+    assert!(imported.contains("fn text_upper("));
+    assert!(imported.contains("fn math_min("));
+    assert!(!imported.contains("fn read_line("));
+}

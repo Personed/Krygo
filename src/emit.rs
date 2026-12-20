@@ -650,7 +650,12 @@ fn scoped_block(stmts: &[Stmt], functions: &[Function], owned: &[String]) -> Str
 // still apply to programs that cannot use any of the corresponding grants.
 pub(crate) fn runtime_sources(access: &crate::project::Access) -> String {
     let mut out = source!("runtime.rs");
-    out.push_str(&source!("stdlib.rs"));
+    if access.imports_standard("math") {
+        out.push_str(&source!("math.rs"));
+    }
+    if access.imports_standard("text") {
+        out.push_str(&source!("stdlib.rs"));
+    }
     out.push_str(&source!("tls.rs"));
     if access.imports_standard("task") {
         out.push_str("const TASK_TRACES: bool = true;\n");
@@ -842,6 +847,11 @@ pub(crate) fn rust(mut program: Program, target: Target, mut out: String) -> Str
         "fn main() {{ let rt=Runtime::start();\n{runner}\nrt.finish(); }}"
     )
     .unwrap();
+    // Console output alone does not need stdin or thread-local storage.
+    // All generated input sites use one of these two Runtime methods.
+    if out.contains("rt.input(") || out.contains("rt.with_input(") {
+        out.push_str(&source!("input.rs"));
+    }
     // These independent built-ins can occur without an import (even
     // inside a user type). All Rust references use their explicit Data_
     // name. A matching literal can only retain an extra declaration.
