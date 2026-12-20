@@ -8,6 +8,8 @@
 - Compare independent compiler builds, inventory dependencies and verify signed release manifests and build provenance.
 - Exercise the Vértice HTTP service and track benchmark regressions on all three supported platforms.
 
+[Compare 1.1.0 with 1.0.2](benchmarks/results/v1.1.0/README.md) across Linux, Windows and macOS, including raw measurements, cache costs and HTTP slowdown warnings.
+
 ## 1.0.2 · December 20, 2026
 
 Krygo 1.0.2 speeds up large lists, race simulations and the Vértice championship. Rebuild existing programs to use the new code generation. Source files, manifests, lockfiles and recordings remain compatible with 1.0.1.

@@ -2,6 +2,7 @@
 
 | Comparison | Workloads | Reports |
 | --- | --- | --- |
+| 1.1.0 candidate vs 1.0.2 | Incremental edits, HTTP latency and throughput, Rust, C11, native code, compiler and cache sizes | [Three platforms](v1.1.0/README.md) · [CSV](v1.1.0/comparison.csv) |
 | PR #14 vs PR #13 and 1.0.1 | Large lists, Vértice, Fibonacci and Race, with ten-program repeats and clean builds | [Three platforms](pr-14/README.md) · [CSV](pr-14/comparison.csv) |
 | PR #13 vs 1.0.1 | Two runs of ten Rust programs, Vértice, list sizes, C11, native, project commands and clean builds | [Three platforms](pr-13/README.md) · [CSV](pr-13/comparison.csv) |
 | 1.0.1 vs 1.0.0 | Compiler size, clean builds, project checks, Rust, C11, native, Vértice and repeated list measurements | [Three platforms and raw samples](v1.0.1/README.md) |

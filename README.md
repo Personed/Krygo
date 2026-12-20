@@ -30,6 +30,8 @@ This is [a complete program](examples/session.kg). The greeting has no external 
 
 [Try the 1.1 workflow](docs/1.1.md) for function-level checks, the language server, project commands and reproducible builds. Build this branch from source or download its CI artifacts.
 
+In [60 paired edits per platform](benchmarks/results/v1.1.0/README.md), checking one changed function in a 1,936-function module took **63.7% less time on Linux, 37.1% less on Windows and 30.9% less on macOS** than with 1.0.2. The cache grew from 9,083 to 237,892 bytes. The report also covers cold checks, compiler builds and Vértice HTTP latency.
+
 ## Stable download · Krygo 1.0.2
 
 [Linux x86-64](https://github.com/Personed/Krygo/releases/download/v1.0.2/krygo-1.0.2-linux-x86_64.zip) · [Windows x86-64](https://github.com/Personed/Krygo/releases/download/v1.0.2/krygo-1.0.2-windows-x86_64.zip) · [macOS ARM64](https://github.com/Personed/Krygo/releases/download/v1.0.2/krygo-1.0.2-macos-arm64.zip) · [VS Code](https://github.com/Personed/Krygo/releases/download/v1.0.2/krygo-1.0.2.vsix) · [SHA256SUMS](https://github.com/Personed/Krygo/releases/download/v1.0.2/SHA256SUMS)
