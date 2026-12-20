@@ -111,7 +111,16 @@ impl Scratch {
             cmd.arg("-C").arg(arg).arg("--crate-name").arg("krygo_app");
         }
         if release {
-            cmd.arg("-O").arg("-C").arg("strip=symbols");
+            // Checked Krygo failures use explicit diagnostics and exit.
+            // Standalone release programs need no panic unwinding tables.
+            cmd.args([
+                "-C",
+                "opt-level=2",
+                "-C",
+                "panic=abort",
+                "-C",
+                "strip=symbols",
+            ]);
         }
         let result = cmd
             .arg(&source)

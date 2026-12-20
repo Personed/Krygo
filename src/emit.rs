@@ -192,14 +192,7 @@ fn expr(e: &Expr) -> String {
             let r = expr(right);
             match e.ty {
                 Ty::Int => {
-                    let method = match op.as_str() {
-                        "+" => "add",
-                        "-" => "sub",
-                        "*" => "mul",
-                        "/" => "div",
-                        "%" => "rem",
-                        _ => unreachable!(),
-                    };
+                    let method = checked_op(op);
                     format!("integer(({l}).checked_{method}({r}), {loc})")
                 }
                 Ty::Text => format!("({l} + &({r}))"),
@@ -260,11 +253,31 @@ fn expr(e: &Expr) -> String {
     }
 }
 
+fn checked_op(op: &str) -> &'static str {
+    match op {
+        "+" => "add",
+        "-" => "sub",
+        "*" => "mul",
+        "/" => "div",
+        "%" => "rem",
+        _ => unreachable!(),
+    }
+}
+
 fn builtin(op: Op, args: &[Expr], loc: &str) -> String {
     use Op::*;
     let arg = |i: usize| expr(&args[i]);
     let host = || place(&args[0]);
     match op {
+        Standard("text_join") if matches!(&args[0].kind, Kind::Items(xs) if !xs.is_empty()) => {
+            // A literal list used only by join needs a stack slice of
+            // borrowed strings. Keep temporary strings alive through join.
+            let Kind::Items(xs) = &args[0].kind else {
+                unreachable!()
+            };
+            let parts = xs.iter().map(borrow).collect::<Vec<_>>().join(",");
+            format!("join_strings(&[{parts}],{})", borrow(&args[1]))
+        }
         Standard(symbol) if symbol.starts_with("text_") => {
             let inputs = args.iter().map(borrow).collect::<Vec<_>>();
             format!("rt.{symbol}({})", inputs.join(","))
@@ -302,12 +315,35 @@ fn builtin(op: Op, args: &[Expr], loc: &str) -> String {
         Values => format!("({}).values().cloned().collect::<Vec<_>>()", host()),
         IsSome => format!("({}).is_some()", host()),
         IsOk => format!("({}).is_ok()", host()),
+        // Reading a binding or a literal cannot fail or have side effects.
+        // Skip the owned copy on success. All other fallbacks stay eager.
+        UnwrapOr
+            if matches!(args[1].kind, Kind::Var(_) | Kind::Text(_))
+                && !matches!(args[1].ty, Ty::Int | Ty::Bool | Ty::Float) =>
+        {
+            let error = if args[0].ty.as_named("Result").is_some() {
+                "_"
+            } else {
+                ""
+            };
+            format!("({}).unwrap_or_else(|{error}| {})", arg(0), arg(1))
+        }
         UnwrapOr => format!("({}).unwrap_or({})", arg(0), arg(1)),
         ParseInt => format!(
             "({}).parse::<i64>().map_err(|_| String::from(\"invalid integer\"))",
             host()
         ),
         Trim => format!("({}).trim().to_owned()", host()),
+        Split if matches!(&args[0].kind, Kind::Op(Op::Trim, _)) => {
+            let Kind::Op(_, input) = &args[0].kind else {
+                unreachable!()
+            };
+            format!(
+                "({}).trim().split({}).map(str::to_owned).collect::<Vec<_>>()",
+                place(&input[0]),
+                borrow(&args[1])
+            )
+        }
         Split => format!(
             "({}).split({}).map(str::to_owned).collect::<Vec<_>>()",
             host(),
@@ -340,11 +376,20 @@ fn assignment(name: &str, v: &Expr) -> String {
                     return format!("{{let item={}; v_{name}.push(item);}}", expr(&args[1]))
                 }
                 Op::Put => {
+                    if let Some((default, op, rhs)) = map_update(name, args) {
+                        // Both operands can inspect the old map or propagate an
+                        // error. Evaluate them in order before borrowing the slot.
+                        let at = args[2].at;
+                        return format!(
+                            "{{let key={}; let fallback={}; let rhs={}; let slot=v_{name}.entry(key).or_insert(fallback); *slot=integer((*slot).checked_{}(rhs), {}, {});}}",
+                            expr(&args[1]), expr(default), expr(rhs), checked_op(op), at.line, at.column
+                        );
+                    }
                     return format!(
                         "{{let key={}; let item={}; v_{name}.insert(key,item);}}",
                         expr(&args[1]),
                         expr(&args[2])
-                    )
+                    );
                 }
                 Op::Remove => {
                     return format!("{{let key={}; v_{name}.remove(&key);}}", expr(&args[1]))
@@ -355,6 +400,32 @@ fn assignment(name: &str, v: &Expr) -> String {
     }
     format!("v_{name} = {};", expr(v))
 }
+// Select the increment and its original diagnostic site together. A
+// nested condition must run only when its own parent branch is taken.
+fn selected_adjustment<'a>(
+    cond: &Expr,
+    yes: &'a Block,
+    no: &'a Block,
+    depth: u8,
+) -> Option<(&'a str, String)> {
+    fn arm(stmts: &Block, depth: u8) -> Option<(&str, String)> {
+        match stmts.as_slice() {
+            [Stmt::Set(_, value)] => {
+                let (name, delta) = adjustment(stmts)?;
+                Some((
+                    name,
+                    format!("({delta}i64,{},{})", value.at.line, value.at.column),
+                ))
+            }
+            [Stmt::If(cond, yes, no)] if depth > 0 => selected_adjustment(cond, yes, no, depth - 1),
+            _ => None,
+        }
+    }
+    let (name, a) = arm(yes, depth)?;
+    let (other, b) = arm(no, depth)?;
+    (name == other).then(|| (name, format!("if {} {{ {a} }} else {{ {b} }}", expr(cond))))
+}
+
 fn block(stmts: &Block) -> String {
     let mut out = String::from("{\n");
     for stmt in stmts {
@@ -364,16 +435,32 @@ fn block(stmts: &Block) -> String {
                 writeln!(out, "let {prefix}v_{n}: {} = {};", ty(&v.ty), expr(v))
             }
             Stmt::Set(n, v) => writeln!(out, "{}", assignment(n, v)),
+            // A local declared in this block belongs to this invocation.
+            // Parameters may be borrowed, so keep copying those at return.
+            Stmt::Return(Expr {
+                kind: Kind::Var(name),
+                ..
+            }) if stmts.iter().any(|s| matches!(s, Stmt::Let(n, ..) if n == name)) => {
+                writeln!(out, "return v_{name};")
+            }
             Stmt::Return(v) => writeln!(out, "return {};", expr(v)),
             Stmt::If(cond, a, b) => {
-                writeln!(out, "if {} {} else {}", expr(cond), block(a), block(b))
+                if let Some((name, choice)) = selected_adjustment(cond, a, b, 3) {
+                    writeln!(
+                        out,
+                        "{{let (delta,line,col)={choice}; v_{name}=integer(v_{name}.checked_add(delta),line,col);}}"
+                    )
+                } else {
+                    writeln!(out, "if {} {} else {}", expr(cond), block(a), block(b))
+                }
             }
             Stmt::While(cond, b) => writeln!(out, "while {} {}", expr(cond), block(b)),
             Stmt::For(n, first, last, body) => {
                 let iter = match last {
                     Some(end) => format!("({})..({})", expr(first), expr(end)),
                     None if matches!(first.ty, Ty::Map(..)) => {
-                        format!("({}).into_keys()", expr(first))
+                        // Snapshot keys only. The loop may replace the map.
+                        format!("({}).keys().cloned().collect::<Vec<_>>()", place(first))
                     }
                     None => expr(first),
                 };
@@ -396,6 +483,11 @@ pub(crate) fn runtime_sources(access: &crate::project::Access) -> Vec<&'static s
         include_str!("runtime/stdlib.rs"),
         include_str!("runtime/tasks.rs"),
         include_str!("runtime/transport.rs"),
+        if access.imports_standard("task") {
+            "const TASK_TRACES: bool = true;"
+        } else {
+            "const TASK_TRACES: bool = false;"
+        },
     ];
     if access.imports_standard("json") {
         sources.push(include_str!("runtime/json.rs"));
@@ -408,6 +500,46 @@ pub(crate) fn runtime_sources(access: &crate::project::Access) -> Vec<&'static s
         sources.push(include_str!("runtime/server.rs"));
     }
     sources
+}
+
+// Inline a few levels of small branching recursive functions. This
+// preserves every call's arithmetic, order and diagnostics without a
+// cache. Bound both the branching factor and static expansion cost.
+fn expand_recursion(f: &Function) -> bool {
+    fn calls(e: &Expr, name: &str, budget: &mut usize) -> Option<usize> {
+        *budget = budget.checked_sub(1)?;
+        match &e.kind {
+            Kind::Var(_) | Kind::Int(_) | Kind::Bool(_) | Kind::Float(_) => Some(0),
+            Kind::Binary(l, _, r) => Some(calls(l, name, budget)? + calls(r, name, budget)?),
+            Kind::Unary(_, arg) => calls(arg, name, budget),
+            Kind::Call(n, _, args) if n == name => args
+                .iter()
+                .try_fold(1, |sum, a| Some(sum + calls(a, name, budget)?)),
+            _ => None,
+        }
+    }
+    fn count(body: &Block, name: &str, budget: &mut usize) -> Option<usize> {
+        body.iter().try_fold(0, |sum, s| {
+            *budget = budget.checked_sub(1)?;
+            Some(
+                sum + match s {
+                    Stmt::Return(e) | Stmt::Let(_, _, e) => calls(e, name, budget)?,
+                    Stmt::If(cond, yes, no) => {
+                        calls(cond, name, budget)?
+                            + count(yes, name, budget)?
+                            + count(no, name, budget)?
+                    }
+                    _ => return None,
+                },
+            )
+        })
+    }
+    let scalar = |t: &Ty| matches!(t, Ty::Int | Ty::Bool | Ty::Float);
+    f.sig.generics.is_empty()
+        && f.sig.effects.is_empty()
+        && scalar(&f.sig.result)
+        && f.sig.params.iter().all(|(_, t)| scalar(t))
+        && count(&f.body, &f.sig.name, &mut 20) == Some(2)
 }
 
 pub(crate) fn rust(program: &Program, target: Target, sources: Vec<&str>) -> String {
@@ -440,18 +572,30 @@ pub(crate) fn rust(program: &Program, target: Target, sources: Vec<&str>) -> Str
     }
     for f in &program.functions {
         let s = &f.sig;
-        write!(
-            out,
-            "fn function_{}{}(rt: &Runtime",
-            s.name,
-            parameters(&s.generics, true)
-        )
-        .unwrap();
+        let mut params = format!("{}(rt: &Runtime", parameters(&s.generics, true));
         for (name, t) in &s.params {
             let prefix = shared_parameter(t, !s.generics.is_empty());
-            write!(out, ", v_{name}: {prefix}{}", ty(t)).unwrap();
+            write!(params, ", v_{name}: {prefix}{}", ty(t)).unwrap();
         }
-        writeln!(out, ") -> {} {}", ty(&s.result), block(&f.body)).unwrap();
+        write!(params, ") -> {}", ty(&s.result)).unwrap();
+        let body = block(&f.body);
+        let name = &s.name;
+        let mut entry = format!("function_{name}");
+        if expand_recursion(f) {
+            // Bind recursive references locally. The last helper calls the
+            // ordinary entry point again and caps the expansion at 15 bodies.
+            for level in 1..=3 {
+                let next = format!("inline_{level}_{name}");
+                writeln!(
+                    out,
+                    "fn {entry}{params} {{ let function_{name}={next}; {body} }}"
+                )
+                .unwrap();
+                writeln!(out, "#[inline(always)]").unwrap();
+                entry = next;
+            }
+        }
+        writeln!(out, "fn {entry}{params} {body}").unwrap();
     }
     let mut runner = String::new();
     if target == Target::Tests {

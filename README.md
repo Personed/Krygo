@@ -4,7 +4,7 @@
 
 [Get started](#get-started) · [Language guide](docs/language.md) · [Standard library](docs/stdlib.md) · [Projects](docs/projects.md) · [Vértice](examples/vertice/README.md) · [Replay](docs/replay.md) · [Benchmarks](benchmarks/results/README.md) · [Roadmap](docs/roadmap.md) · [Português](docs/pt-BR.md)
 
-Krygo is an experimental, statically typed programming language. Functions declare access to the console, clock, files and network. Record a run once, change the code, and replay it to find the first event that changed.
+Krygo is a statically typed programming language. Functions declare access to the console, clock, files and network. Record a run once, change the code, and replay it to find the first event that changed.
 
 ```rust
 fn greeting(name: String) -> String {
@@ -25,6 +25,12 @@ test "names keep their accents" {
 ```
 
 This is [a complete program](examples/session.kg). The greeting has no external effects. The compiler checks that every caller of an effectful function declares the effects it uses, including indirect calls.
+
+## Krygo 1.0.0
+
+Rebuild your 0.9.2 projects to use the new optimizations. Existing source files, package locks and version 1 recordings keep their formats. See [upgrading to 1.0](docs/compatibility.md) for a replay check you can run before replacing an executable.
+
+The default backend inlines small recursive calls, combines map lookups with updates and reduces copying when working with strings and collections. Conditional increments keep their original overflow diagnostics. [Compare two compilers](benchmarks/README.md#compare-two-c11-builds) on the same machine.
 
 ## Krygo 0.9.2 · Faster builds and fewer copies
 
@@ -275,7 +281,7 @@ Run the resulting program with `./main` on Linux or macOS, or `.\main.exe` on Wi
 
 The bootstrap compiler has its own lexer, parser, type checker and effect checker. It produces a [typed intermediate representation](src/ir.rs). The [Rust emitter](src/emit.rs) embeds the [runtime](src/runtime.rs) and invokes `rustc` through the CLI. The [host emitter](src/backend/host.rs) sequences expressions and registers live values for the [Krygo heap](src/backend/host/values.h). The [direct backends](src/backend) lower checked scalar functions to slots and structured instructions, then encode them as ELF or Wasm.
 
-Krygo supports a single source per dependency name. A hosted registry, automatic reconciliation of version ranges and a source-level debugger remain on the [roadmap](docs/roadmap.md). Syntax and trace formats can change before 1.0.
+Krygo supports one source per dependency name and reconciles compatible ranges for [Git packages](docs/projects.md#transitive-dependencies). See [1.0 compatibility](docs/compatibility.md) and the [roadmap](docs/roadmap.md).
 
 ## Contributing
 

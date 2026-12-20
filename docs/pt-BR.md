@@ -4,6 +4,12 @@ A Krygo compila arquivos `.kg` para executáveis nativos e WebAssembly. O compil
 
 Baixe a [versão estável mais recente](https://github.com/Personed/Krygo/releases/latest) para **Linux x86-64**, **Windows x86-64** ou **macOS ARM64**. Confira o ZIP com o `SHA256SUMS` da release, extraia o pacote e siga o `INSTALL.txt`. O `SHA256SUMS` dentro do ZIP permite conferir o executável. O destino padrão usa `rustc` e o linker para compilar programas.
 
+## Krygo 1.0.0
+
+Recompile seus projetos da 0.9.2 para usar as otimizações. Os arquivos `.kg`, o manifesto, as versões travadas em `krygo.lock` e as gravações `krygo-trace 1` mantêm os formatos anteriores. Confira a [migração para a 1.0](compatibility.md) e reproduza uma sessão conhecida antes de trocar o executável em uso.
+
+O backend Rust expande chamadas recursivas pequenas, aproveita uma única busca para ler e atualizar uma entrada do mapa e evita cópias desnecessárias de textos e coleções. O diagnóstico de estouro de inteiro continua indicando a operação original.
+
 ## Krygo 0.9.2 · Compilação mais rápida e menos cópias
 
 O backend Rust padrão ignora módulos de execução que o projeto não importa. As funções podem ler listas, mapas e registros sem copiá-los. Ao atualizar um item da lista, o programa pode reutilizar a memória e preservar cópias anteriores.
@@ -18,7 +24,7 @@ Em um projeto com 49 módulos, a verificação após editar uma função em uma 
 
 ## Pacotes e ferramentas da 0.9.0
 
-O [catálogo Git](projects.md#package-registry) permite buscar bibliotecas pelo nome ou pela descrição. Em um projeto novo, experimente os comandos abaixo. Para consultar o catálogo da versão 0.9.2, acrescente `--rev v0.9.2` a `search` e `add`.
+O [catálogo Git](projects.md#package-registry) permite buscar bibliotecas pelo nome ou pela descrição. Em um projeto novo, experimente os comandos abaixo. Para consultar o catálogo da versão 1.0.0, acrescente `--rev v1.0.0` a `search` e `add`.
 
 ```sh
 krygo search championship

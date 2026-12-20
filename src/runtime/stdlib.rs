@@ -1,5 +1,9 @@
 // Standard functions share a calling convention, including pure methods.
 const MAX_BYTES: usize = 1_048_576;
+fn join_strings(parts: &[&str], sep: &str) -> String {
+    parts.join(sep)
+}
+
 impl Runtime {
     fn text_upper(&self, s: &str) -> String {
         s.to_uppercase()

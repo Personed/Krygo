@@ -182,3 +182,41 @@ fn rust_sources_follow_transitive_standard_imports() {
         assert!(app.contains(symbol), "{symbol}");
     }
 }
+
+#[test]
+fn bounded_inlining_and_fused_lookups_are_selected_from_checked_ir() {
+    let code = compile(
+        r#"
+        fn tiny(n:Int)->Int {if n<1 {return 3} return tiny(n-1)+tiny(n-1)}
+        fn single(n:Int)->Int {if n<1 {return 1} return single(n-1)}
+        fn noisy(n:Int)->Int uses Console {if n<1 {return n} return noisy(n-1)+noisy(n-1)}
+        fn key()->Int {return 1}
+        fn main() {
+            var m={1:1}
+            m=put(m,1,m[1].unwrap_or(9)+2)
+            m=put(m,2,m[1].unwrap_or(9)+2)
+            m=put(m,key(),m[key()].unwrap_or(9)+2)
+        }"#,
+        Target::Application,
+    )
+    .unwrap();
+    assert!(code.contains("fn inline_3_tiny("));
+    assert!(!code.contains("inline_1_single"));
+    assert!(!code.contains("inline_1_noisy"));
+    assert_eq!(code.matches("v_m.entry(key)").count(), 1);
+    assert_eq!(code.matches("v_m.insert(key,item)").count(), 2);
+}
+
+#[test]
+fn worker_trace_support_follows_transitive_task_imports() {
+    let code = compile(
+        "fn accepts(t: Task<Int>) {} fn main(){}",
+        Target::Application,
+    )
+    .unwrap();
+    assert!(code.contains("const TASK_TRACES: bool = false;"));
+    let other=krygo::compile_project("","import work fn main(){ work::go() }",Target::Application,|_| {
+        Ok("import std::task as t fn id(x:Int)->Int{return x} pub fn go(){ let r=t::map([1],id) }".into())
+    }).unwrap();
+    assert!(other.contains("const TASK_TRACES: bool = true;"));
+}

@@ -2,6 +2,11 @@
 
 Krygo's goal is to keep effects visible as programs grow. For a proposed feature, consider how it reads, how failures are diagnosed and what a recording must contain to replay it. Future milestones are proposals without release dates.
 
+## Implemented in 1.0.0
+
+- [Upgrading from 0.9.2](compatibility.md) preserves source, manifest, lockfile and trace formats. Pull requests check replay in both directions on the three release platforms.
+- The Rust backend reduces copying and repeated map lookups, inlines bounded recursion and combines conditional increments. The compiler itself builds with eight code generation units and full link-time optimization.
+
 ## Implemented in 0.9.2
 
 - The default backend skips unimported runtime modules and borrows immutable function inputs. Direct builds write completed executables to new files in one step.

@@ -241,3 +241,38 @@ pub(crate) fn adjustment(block: &Block) -> Option<(&str, i64)> {
         _ => None,
     }
 }
+
+// Both backends can reuse a map search for a read-modify-write on the
+// same binding. Restrict keys to identical literals and variables. Calls,
+// even with identical spelling, may yield different keys or have effects.
+pub(crate) fn map_update<'a>(
+    name: &str,
+    args: &'a [Expr],
+) -> Option<(&'a Expr, &'a str, &'a Expr)> {
+    let Kind::Binary(left, op, right) = &args[2].kind else {
+        return None;
+    };
+    if args[2].ty != Ty::Int {
+        return None;
+    }
+    let Kind::Op(Op::UnwrapOr, lookup) = &left.kind else {
+        return None;
+    };
+    let Kind::Op(Op::Get, index) = &lookup[0].kind else {
+        return None;
+    };
+    if !matches!(&index[0].kind,Kind::Var(n) if n==name) || !same_key(&args[1], &index[1]) {
+        return None;
+    }
+
+    Some((&lookup[1], op, right))
+}
+
+fn same_key(a: &Expr, b: &Expr) -> bool {
+    match (&a.kind, &b.kind) {
+        (Kind::Var(x), Kind::Var(y)) | (Kind::Text(x), Kind::Text(y)) => x == y,
+        (Kind::Int(x), Kind::Int(y)) => x == y,
+        (Kind::Bool(x), Kind::Bool(y)) => x == y,
+        _ => false,
+    }
+}

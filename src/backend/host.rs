@@ -233,15 +233,6 @@ fn integer_op(op: &str) -> &'static str {
     }
 }
 
-fn same_key(a: &Expr, b: &Expr) -> bool {
-    match (&a.kind, &b.kind) {
-        (Kind::Var(x), Kind::Var(y)) | (Kind::Text(x), Kind::Text(y)) => x == y,
-        (Kind::Int(x), Kind::Int(y)) => x == y,
-        (Kind::Bool(x), Kind::Bool(y)) => x == y,
-        _ => false,
-    }
-}
-
 struct Emitter<'a, 'b> {
     result_field: &'static str,
     features: &'b mut Features,
@@ -462,23 +453,11 @@ impl<'a, 'b> Emitter<'a, 'b> {
     // Calls in default and delta still execute once, in order. Either may
     // publish the old map, so put_at checks exclusivity after both calls.
     fn update_score(&mut self, name: &str, dest: usize, args: &'a [Expr]) -> Result<bool> {
-        let Kind::Binary(left, op, right) = &args[2].kind else {
+        let Some((default, op, right)) = map_update(name, args) else {
             return Ok(false);
         };
-        if args[2].ty != Ty::Int {
-            return Ok(false);
-        }
-        let Kind::Op(Op::UnwrapOr, lookup) = &left.kind else {
-            return Ok(false);
-        };
-        let Kind::Op(Op::Get, index) = &lookup[0].kind else {
-            return Ok(false);
-        };
-        if !matches!(&index[0].kind,Kind::Var(n) if n==name) || !same_key(&args[1], &index[1]) {
-            return Ok(false);
-        }
         let key = self.expr(&args[1])?;
-        let fallback = self.expr(&lookup[1])?;
+        let fallback = self.expr(default)?;
         writeln!(
             self.out,
             "{{ Position pos=locate(SLOT({dest}),SLOT({key}));"
