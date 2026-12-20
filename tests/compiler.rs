@@ -200,6 +200,7 @@ fn bounded_inlining_and_fused_lookups_are_selected_from_checked_ir() {
     let code = compile(
         r#"
         fn tiny(n:Int)->Int {if n<1 {return 3} return tiny(n-1)+tiny(n-1)}
+        fn nested(n:Int)->Int {if n<1 {return nested(n-1)} return nested(n-2)}
         fn single(n:Int)->Int {if n<1 {return 1} return single(n-1)}
         fn noisy(n:Int)->Int uses Console {if n<1 {return n} return noisy(n-1)+noisy(n-1)}
         fn key()->Int {return 1}
@@ -212,6 +213,8 @@ fn bounded_inlining_and_fused_lookups_are_selected_from_checked_ir() {
         Target::Application,
     )
     .unwrap();
+    assert!(code.contains("fn descend_tiny("));
+    assert!(!code.contains("fn descend_nested("));
     assert!(code.contains("fn inline_5_tiny("));
     assert!(!code.contains("fn inline_6_tiny("));
     assert!(!code.contains("inline_1_single"));

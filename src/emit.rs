@@ -701,6 +701,25 @@ fn expand_recursion(f: &Function) -> bool {
         && count(&f.body, &f.sig.name, &mut 20) == Some(2)
 }
 
+// A simple early return can run at the call site, before setting up a
+// stack frame for the expanded body. Neither expression may call us again.
+fn base_case(body: &[Stmt]) -> bool {
+    let [Stmt::If(test, yes, no), _, ..] = body else {
+        return false;
+    };
+    let (Kind::Binary(left, _, right), [Stmt::Return(result)]) = (&test.kind, yes.as_slice())
+    else {
+        return false;
+    };
+    let simple = |v: &Expr| {
+        matches!(
+            v.kind,
+            Kind::Var(_) | Kind::Int(_) | Kind::Float(_) | Kind::Bool(_)
+        )
+    };
+    no.is_empty() && simple(left) && simple(right) && simple(result)
+}
+
 fn declaration(out: &mut String, data: &Data) {
     writeln!(out, "#[derive(Clone, Debug, PartialEq)]").unwrap();
     let decl = format!("Data_{}{}", data.name, parameters(&data.params, false));
@@ -757,10 +776,29 @@ pub(crate) fn rust(mut program: Program, target: Target, mut out: String) -> Str
         let name = &s.name;
         let mut entry = format!("function_{name}");
         if expand_recursion(f) {
-            // Bind recursive references locally. The last helper calls the
-            // ordinary entry point again and caps the expansion at 63 bodies.
+            let mut first = None;
+            if base_case(&f.body) {
+                let mut args = String::from("rt");
+                for (n, _) in &s.params {
+                    write!(args, ",v_{n}").unwrap();
+                }
+                let guard = block(&f.body[..1]);
+                writeln!(
+                    out,
+                    "#[inline(always)]\nfn {entry}{params} {{ {guard} descend_{name}({args}) }}"
+                )
+                .unwrap();
+                writeln!(out, "#[inline(never)]").unwrap();
+                entry = format!("descend_{name}");
+                // Only the outermost test has already run. Nested calls
+                // still evaluate their own guard and checked operations.
+                first = Some(block(&f.body[1..]));
+            }
+            // Keep the existing five-level limit on recursive expansion.
             for level in 1..=5 {
                 let next = format!("inline_{level}_{name}");
+                let outer = first.take();
+                let body = outer.as_ref().unwrap_or(&body);
                 writeln!(
                     out,
                     "fn {entry}{params} {{ let function_{name}={next}; {body} }}"

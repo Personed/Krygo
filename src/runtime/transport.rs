@@ -99,8 +99,12 @@ impl Connection {
                 stream.start = Instant::now();
                 stream.write_all(buf)?;
                 if rejected {
-                    Self::finish_rejection(stream.socket)?;
+                    return Self::finish_rejection(stream.socket);
                 }
+                // On Windows signal the end of the response before the
+                // final socket close, as on the secure transport.
+                #[cfg(windows)]
+                stream.socket.shutdown(std::net::Shutdown::Write)?;
                 Ok(())
             }
             #[cfg(feature = "krygo_tls")]
