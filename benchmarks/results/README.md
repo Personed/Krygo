@@ -2,6 +2,7 @@
 
 | Comparison | Workloads | Reports |
 | --- | --- | --- |
+| PR #13 vs 1.0.1 | Two runs of ten Rust programs, Vértice, list sizes, C11, native, project commands and clean builds | [Three platforms](pr-13/README.md) · [CSV](pr-13/comparison.csv) |
 | 1.0.1 vs 1.0.0 | Compiler size, clean builds, project checks, Rust, C11, native, Vértice and repeated list measurements | [Three platforms and raw samples](v1.0.1/README.md) |
 | 1.0.0 vs 0.9.2 | Rust, C11, direct native, Vértice, project tools and repeat Linux comparisons against 0.9.1 | [Three platforms and raw samples](v1.0/README.md) |
 | Build and execution time since 0.9.1 | Ten Rust programs, ten C11 programs, four direct native programs and eleven CLI commands | [Three platforms, verification and raw samples](builds-and-runtime/README.md) |

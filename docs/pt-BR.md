@@ -4,6 +4,10 @@ A Krygo compila arquivos `.kg` para executáveis nativos e WebAssembly. O compil
 
 Baixe a [versão estável mais recente](https://github.com/Personed/Krygo/releases/latest) para **Linux x86-64**, **Windows x86-64** ou **macOS ARM64**. Confira o ZIP com o `SHA256SUMS` da release, extraia o pacote e siga o `INSTALL.txt`. O `SHA256SUMS` dentro do ZIP permite conferir o executável. O destino padrão usa `rustc` e o linker para compilar programas.
 
+## Desempenho da main após a PR #13
+
+Em relação à v1.0.1, a redução mediana no tempo de compilação dos dez programas com o backend padrão foi de **12,4% no Linux, 10,9% no Windows e 7,5% no macOS**. Na execução, as reduções foram de 12,3%, 11,2% e 13,5%, respectivamente. O Vértice compilou em cerca de dois terços do tempo anterior. O campeonato e a atualização de listas grandes levaram mais tempo para executar. [Veja as duas rodadas, os tempos por programa e as amostras](../benchmarks/results/pr-13/README.md).
+
 ## Krygo 1.0.1
 
 [Baixe a 1.0.1](https://github.com/Personed/Krygo/releases/tag/v1.0.1) e recompile seus programas. Os projetos e as gravações da 1.0.0 continuam compatíveis. O compilador ocupa menos espaço e o backend Rust evita cópias de listas e buscas repetidas em mapas.

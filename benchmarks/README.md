@@ -51,7 +51,7 @@ These are end-to-end CLI measurements. They do not estimate steady-state JVM thr
 
 ## Compare two C11 builds
 
-[Krygo 1.0.1 compared with 1.0.0](results/v1.0.1/README.md) · [Krygo 1.0.0 compared with 0.9.2](results/v1.0/README.md) · [Rust, C11 and native builds compared with 0.9.1](results/builds-and-runtime/README.md) · [Incremental edits and compiler size since 0.9.0](results/incremental/README.md) · [Krygo 0.9.0 packages, editor and backend results](results/v0.9/README.md) · [Native execution after #6](results/native-runtime/README.md) · [Krygo 0.8.0 native and C11 results](results/v0.8/README.md) · [Builds, strings and GC](results/text-gc/README.md) · [Collection updates](results/collections/README.md) · [Results against 0.7.1](results/c11-builds/README.md) · [Earlier comparison with 0.7.0](results/c11/README.md) · [Comparison script](compare_host.py) · [Mixed UTF-8 workload](host/utf8.kg)
+[PR #13 compared with 1.0.1](results/pr-13/README.md) · [Krygo 1.0.1 compared with 1.0.0](results/v1.0.1/README.md) · [Krygo 1.0.0 compared with 0.9.2](results/v1.0/README.md) · [Rust, C11 and native builds compared with 0.9.1](results/builds-and-runtime/README.md) · [Incremental edits and compiler size since 0.9.0](results/incremental/README.md) · [Krygo 0.9.0 packages, editor and backend results](results/v0.9/README.md) · [Native execution after #6](results/native-runtime/README.md) · [Krygo 0.8.0 native and C11 results](results/v0.8/README.md) · [Builds, strings and GC](results/text-gc/README.md) · [Collection updates](results/collections/README.md) · [Results against 0.7.1](results/c11-builds/README.md) · [Earlier comparison with 0.7.0](results/c11/README.md) · [Comparison script](compare_host.py) · [Mixed UTF-8 workload](host/utf8.kg)
 
 Use Git, Python 3.12, Cargo, stable Rust and a C compiler in a clean checkout. Choose GCC on Linux, Apple Clang on macOS or MinGW-w64 GCC on Windows. The Linux x86-64 diagnostics require a GNU-compatible linker with `--wrap`. Use `python` in place of `python3` on Windows.
 
@@ -74,19 +74,20 @@ python3 -X utf8 benchmarks/compare_host.py --baseline ../krygo-092 --rust-cases 
 
 The 4,096-entry `inspect` and `list` cases can take less time than launching a process. The pull request workflow repeats those programs 120 times per compiler on a second runner for each platform. A separate 40-sample series uses 2,097,152 entries. Only the argument to `record` in the temporary source changes. The script computes both expected totals independently and checks every process. Keep the two lengths separate when interpreting changes.
 
-To compare a candidate checkout with 1.0.0, run these commands at the repository root. Each series alternates the order on the same machine and discards the warm-up. The last command measures the compiler itself, using a fresh Cargo output directory for each of four measured builds per revision.
+For the PR #13 comparison, start at the repository root of a clean checkout of `e4c1538` and use v1.0.1 as the baseline. To reproduce the earlier [1.0.1 report](results/v1.0.1/README.md), use `c9a4cf7` as the candidate and `v1.0.0` in the worktree command, skipping the ten-program repeat. Each series alternates the order on the same machine and discards the warm-up. The last command measures the compiler itself, using a fresh Cargo output directory for each of four measured builds per revision.
 
 ```sh
-git worktree add --detach ../krygo-100 v1.0.0
+git worktree add --detach ../krygo-101 v1.0.1
 cargo fetch --locked
-cargo fetch --locked --manifest-path ../krygo-100/Cargo.toml
-python3 -X utf8 benchmarks/compare_host.py --baseline ../krygo-100 --with-rust --with-vertice
-python3 -X utf8 benchmarks/compare_host.py --baseline ../krygo-100 --rust-cases inspect list --samples 120 --out target/focused/original
-python3 -X utf8 benchmarks/compare_host.py --baseline ../krygo-100 --large-lists --samples 40 --out target/focused/large
-python3 -X utf8 benchmarks/results/incremental/rebuild.py ../krygo-100 . > target/focused/rebuild.json
+cargo fetch --locked --manifest-path ../krygo-101/Cargo.toml
+python3 -X utf8 benchmarks/compare_host.py --baseline ../krygo-101 --with-rust --with-vertice
+python3 -X utf8 benchmarks/compare_host.py --baseline ../krygo-101 --rust-cases inspect list --samples 120 --out target/focused/original
+python3 -X utf8 benchmarks/compare_host.py --baseline ../krygo-101 --large-lists --samples 40 --out target/focused/large
+python3 -X utf8 benchmarks/compare_host.py --baseline ../krygo-101 --rust-cases race primes gc list inspect fib map strings utf8 laps --build-samples 8 --samples 40 --out target/focused/repeat
+python3 -X utf8 benchmarks/results/incremental/rebuild.py ../krygo-101 . > target/focused/rebuild.json
 ```
 
-Download `krygo-lists-<OS>-<ARCH>` for both sets of samples and the clean compiler timings. The baseline for a pull request is its base commit. Full-process timings include startup at both lengths. A difference smaller than the spread between runs is weak evidence, particularly for the short cases.
+Download `krygo-lists-<OS>-<ARCH>` for both list lengths, the second run of all ten Rust programs and clean compiler timings. The [PR #13 report](results/pr-13/README.md) keeps the main run and the repeat separate. The baseline for a pull request is its base commit. Full-process timings include startup at both lengths. A difference smaller than the spread between runs is weak evidence, particularly for the short cases.
 
 ### Additional comparisons
 
