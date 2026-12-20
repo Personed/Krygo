@@ -111,20 +111,21 @@ fn full_range(first: &Expr, end: &Expr, list: &str) -> bool {
         && matches!(&end.kind, Kind::Op(Op::Len,args) if binding(&args[0],list))
 }
 
+fn independent(e: &Expr, a: &str, b: &str) -> bool {
+    match &e.kind {
+        Kind::Int(_) | Kind::Bool(_) | Kind::Float(_) | Kind::Text(_) => true,
+        Kind::Var(n) => n != a && n != b,
+        Kind::Items(args) | Kind::Op(_, args) | Kind::Call(_, _, args) => {
+            args.iter().all(|arg| independent(arg, a, b))
+        }
+        Kind::Binary(l, _, r) => independent(l, a, b) && independent(r, a, b),
+        _ => false,
+    }
+}
+
 // Reject unknown uses conservatively, including inner blocks. An outer
 // variable could still be read by its parent or at the next loop iteration.
 fn dead_after(rest: &[Stmt], list: &str, saved: &str) -> bool {
-    fn independent(e: &Expr, a: &str, b: &str) -> bool {
-        match &e.kind {
-            Kind::Int(_) | Kind::Bool(_) | Kind::Float(_) | Kind::Text(_) => true,
-            Kind::Var(n) => n != a && n != b,
-            Kind::Op(_, args) | Kind::Call(_, _, args) => {
-                args.iter().all(|arg| independent(arg, a, b))
-            }
-            Kind::Binary(l, _, r) => independent(l, a, b) && independent(r, a, b),
-            _ => false,
-        }
-    }
     rest.iter().all(|s| match s {
         Stmt::Return(e) | Stmt::Eval(e) => independent(e, list, saved),
         _ => false,
@@ -181,5 +182,215 @@ pub(super) fn reduce(stmts: &Block, index: usize) -> Option<String> {
             }}
             folded.unwrap_or_else(|(line,col)|arithmetic_error(line,col))
         }};"
+    ))
+}
+
+// Recognize a pure trial-division loop. A small initial period bounds
+// unrolling. Every increment follows a successful square comparison, so
+// d <= sqrt(i64::MAX) and adding a positive i32 step cannot overflow.
+pub(super) fn divisors(prev: &Stmt, cond: &Expr, body: &[Stmt]) -> Option<String> {
+    fn binary<'a>(e: &'a Expr, op: &str) -> Option<(&'a Expr, &'a Expr)> {
+        match &e.kind {
+            Kind::Binary(x, tag, y) if tag == op => Some((x, y)),
+            _ => None,
+        }
+    }
+    let (Stmt::Let(d, true, initial), [Stmt::Set(dst, next)]) = (prev, body) else {
+        return None;
+    };
+    let (bound, test) = binary(cond, "&&")?;
+    let (square, limit) = binary(bound, "<=")?;
+    let (a, b) = binary(square, "*")?;
+    let (rem, zero) = binary(test, "!=")?;
+    let (value, divisor) = binary(rem, "%")?;
+    let (base, stride) = binary(next, "+")?;
+    let (Kind::Int(2..=8), Kind::Var(n), Kind::Int(1..=2_147_483_647)) =
+        (&initial.kind, &limit.kind, &stride.kind)
+    else {
+        return None;
+    };
+    if dst != d
+        || n == d
+        || !binding(value, n)
+        || !matches!(zero.kind, Kind::Int(0))
+        || ![a, b, divisor, base].iter().all(|e| binding(e, d))
+    {
+        return None;
+    }
+    Some(format!(
+        "v_{d}=divisor_scan(v_{n},v_{d},{},{},{});",
+        expr(stride),
+        square.at.line,
+        square.at.column
+    ))
+}
+
+// A fresh integer histogram with a bounded remainder key can accumulate
+// into slots and materialize its sorted map once. Include *both* signs:
+// Krygo's remainder follows the dividend. The bound caps scratch space
+// independently of the loop length. No input may observe the partial map.
+pub(super) fn dense(prev: &Stmt, stmt: &Stmt) -> Option<String> {
+    use super::lists::arithmetic;
+    let (Stmt::Let(name, true, empty), Stmt::For(i, lo, Some(hi), body)) = (prev, stmt) else {
+        return None;
+    };
+    if !matches!(&empty.kind,Kind::Map(xs) if xs.is_empty()) || !arithmetic(lo) || !arithmetic(hi) {
+        return None;
+    }
+    let (Stmt::Set(dst, update), locals) = body.split_last()? else {
+        return None;
+    };
+    let Kind::Op(Op::Put, args) = &update.kind else {
+        return None;
+    };
+    let (default, op, rhs) = map_update(name, args)?;
+    if dst != name || !binding(&args[0], name) || !arithmetic(default) || !arithmetic(rhs) {
+        return None;
+    }
+    let mut bound = None;
+    let mut defs = String::new();
+    for stmt in locals {
+        let Stmt::Let(n, false, e) = stmt else {
+            return None;
+        };
+        if !arithmetic(e) {
+            return None;
+        }
+        if binding(&args[1], n) {
+            let Kind::Binary(_, op, m) = &e.kind else {
+                return None;
+            };
+            let Kind::Int(width @ 1..=4096) = m.kind else {
+                return None;
+            };
+            if op != "%" {
+                return None;
+            }
+            bound = Some(width - 1);
+        }
+        writeln!(defs, "let v_{n}={};", expr(e)).unwrap();
+    }
+    let offset = bound?;
+    let at = args[2].at;
+    Some(format!(
+        "{{
+        let mut bins=vec![None; {}];
+        for v_{i} in ({})..({}) {{
+            {defs}
+            let k=({} + {offset}) as usize;
+            let fallback={};
+            let rhs={};
+            let slot=bins[k].get_or_insert(fallback);
+            *slot=integer(slot.checked_{}(rhs),{},{});
+        }}
+        for (i,entry) in bins.into_iter().enumerate() {{
+            if let Some(value)=entry {{v_{name}.insert(i as i64 - {offset}, value);}}
+        }}
+    }}",
+        2 * offset + 1,
+        expr(lo),
+        expr(hi),
+        expr(&args[1]),
+        expr(default),
+        expr(rhs),
+        checked_op(op),
+        at.line,
+        at.column
+    ))
+}
+
+// Consume a split once, without allocating a Vec or copying unused
+// fields. Only fuse consecutive, in-order reads with literal fallbacks.
+// Unknown uses, including an escaping list, keep the ordinary split.
+pub(super) fn columns(name: &str, init: &Expr, rest: &[Stmt]) -> Option<(usize, String)> {
+    let Kind::Op(Op::Split, args) = &init.kind else {
+        return None;
+    };
+    let Kind::Text(separator) = &args[1].kind else {
+        return None;
+    };
+    if rest.len() > 16 {
+        return None;
+    }
+    let input = match &args[0].kind {
+        Kind::Var(n) => format!("v_{n}"),
+        Kind::Op(Op::Trim, x) if matches!(x[0].kind, Kind::Var(_)) => {
+            format!("({}).trim()", super::place(&x[0]))
+        }
+        _ => return None,
+    };
+    let sep = match separator.chars().next() {
+        Some(c) if c.len_utf8() == separator.len() => format!("{c:?}"),
+        _ => format!("{separator:?}"),
+    };
+    let mut code = format!("let mut fields={input}.split({sep});\n");
+    let mut count = 0;
+    for stmt in rest {
+        let Stmt::Let(n, false, e) = stmt else { break };
+        let (field, action) = match &e.kind {
+            Kind::Op(Op::Standard(op @ ("text_upper" | "text_lower")), x) => (&x[0], *op),
+            Kind::Op(Op::UnwrapOr, x) if matches!(x[1].kind, Kind::Int(_)) => {
+                let Kind::Op(Op::ParseInt, parse) = &x[0].kind else {
+                    break;
+                };
+                (&parse[0], "parse")
+            }
+            _ => (e, "copy"),
+        };
+        let Kind::Op(Op::UnwrapOr, reads) = &field.kind else {
+            break;
+        };
+        let (Kind::Op(Op::Get, get), Kind::Text(default)) = (&reads[0].kind, &reads[1].kind) else {
+            break;
+        };
+        if !binding(&get[0], name) || !matches!(get[1].kind,Kind::Int(i) if i == count as i64) {
+            break;
+        }
+        let read = format!("fields.next().unwrap_or({default:?})");
+        let value = match action {
+            "parse" => {
+                let Kind::Op(_, x) = &e.kind else {
+                    unreachable!()
+                };
+                format!("{read}.parse::<i64>().unwrap_or({})", expr(&x[1]))
+            }
+            "copy" => format!("{read}.to_owned()"),
+            _ => format!("rt.{action}({read})"),
+        };
+        writeln!(code, "let v_{n}={value};").unwrap();
+        count += 1;
+    }
+    fn done(rest: &[Stmt], name: &str) -> bool {
+        rest.iter().all(|s| match s {
+            Stmt::Let(_, _, e) | Stmt::Eval(e) | Stmt::Return(e) => independent(e, name, name),
+            Stmt::If(c, a, b) => independent(c, name, name) && done(a, name) && done(b, name),
+            _ => false,
+        })
+    }
+    (count != 0 && done(&rest[count..], name)).then_some((count, code))
+}
+
+// The trimmed result must be the only use of the temporary. A literal
+// list evaluates each element once, in order, before the separator.
+pub(super) fn trimmed_join(name: &str, init: &Expr, rest: &[Stmt]) -> Option<String> {
+    let Kind::Op(Op::Standard("text_join"), join) = &init.kind else {
+        return None;
+    };
+    let [Stmt::Return(ret)] = rest else {
+        return None;
+    };
+    let Kind::Op(Op::Trim, args) = &ret.kind else {
+        return None;
+    };
+    let Kind::Items(xs) = &join[0].kind else {
+        return None;
+    };
+    if xs.len() < 2 || !binding(&args[0], name) {
+        return None;
+    }
+    let parts = xs.iter().map(super::borrow).collect::<Vec<_>>().join(",");
+    Some(format!(
+        "trimmed_join(&mut [{parts}],{})",
+        super::borrow(&join[1])
     ))
 }

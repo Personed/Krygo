@@ -97,7 +97,7 @@ struct Frame {
 /// Parse and format one UTF-8 Krygo module without loading its imports.
 pub fn format_source(source: &str) -> Result<String> {
     let mut comments = vec![];
-    let tokens = lex::scan(source, 0, |at, s| comments.push((at.line, s)))?;
+    let tokens = lex::scan(source, 0, &mut |at, s| comments.push((at.line, s)))?;
     let marks = parse::layout(&tokens)?;
     let mut comments = comments.into_iter().peekable();
     let mut frames = Vec::<Frame>::new();

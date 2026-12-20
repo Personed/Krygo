@@ -4,6 +4,20 @@ fn join_strings(parts: &[&str], sep: &str) -> String {
     parts.join(sep)
 }
 
+// Trimming before joining saves a second allocation. A whitespace-only
+// edge can expose the separator, so fall back to trimming the full text.
+fn trimmed_join(parts: &mut [&str], sep: &str) -> String {
+    let last = parts.len() - 1;
+    let left = parts[0].trim_start();
+    let right = parts[last].trim_end();
+    if left.is_empty() || right.is_empty() {
+        return parts.join(sep).trim().to_owned();
+    }
+    parts[0] = left;
+    parts[last] = right;
+    parts.join(sep)
+}
+
 impl Runtime {
     fn text_upper(&self, s: &str) -> String {
         s.to_uppercase()

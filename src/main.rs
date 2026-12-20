@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 mod direct;
+mod embedded;
 mod format_cli;
 mod incremental;
 mod manifest;
@@ -116,6 +117,12 @@ impl Scratch {
             cmd.args([
                 "-C",
                 "opt-level=2",
+                // This is a standalone binary. Skip rustc's implicit local
+                // ThinLTO and the bitcode payload it would otherwise need.
+                "-C",
+                "lto=off",
+                "-C",
+                "embed-bitcode=no",
                 "-C",
                 "panic=abort",
                 "-C",
@@ -140,9 +147,13 @@ impl Scratch {
     // Compile the generated application with a fixed dependency graph. Keep
     // Cargo manifests out of the user's project and credentials out of builds.
     fn tls_build(&self, release: bool) -> Result<PathBuf> {
+        let lock = embedded::unpack(include_bytes!(concat!(
+            env!("OUT_DIR"),
+            "/Cargo.lock.packed"
+        )));
         for (name, contents) in [
             ("Cargo.toml", include_str!("../support/tls/Cargo.toml.in")),
-            ("Cargo.lock", include_str!("../support/tls/Cargo.lock")),
+            ("Cargo.lock", lock.as_str()),
         ] {
             let path = self.0.join(name);
             fs::write(&path, contents).map_err(|e| path_error(&path, e))?;

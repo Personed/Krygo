@@ -40,6 +40,37 @@ fn integer(v: Option<i64>, line: usize, column: usize) -> i64 {
     v.unwrap_or_else(|| arithmetic_error(line, column))
 }
 
+#[inline(always)]
+fn small_rem(value: i64, modulus: i64) -> i64 {
+    match u32::try_from(value) {
+        Ok(n) => (n % modulus as u32) as i64,
+        Err(_) => value % modulus,
+    }
+}
+
+// The first failed trial rules out all of its multiples. Every 'first'
+// steps we reach one. Still test the square at those positions: the
+// caller can observe the first out-of-range value and its overflow site.
+#[inline(always)]
+fn divisor_scan(n: i64, first: i64, step: i64, line: usize, col: usize) -> i64 {
+    let mut d = first;
+    if d * d > n || n % d == 0 {
+        return d;
+    }
+    loop {
+        for _ in 1..first {
+            d += step;
+            if integer(d.checked_mul(d), line, col) > n || n % d == 0 {
+                return d;
+            }
+        }
+        d += step;
+        if integer(d.checked_mul(d), line, col) > n {
+            return d;
+        }
+    }
+}
+
 fn check(ok: bool, line: usize, column: usize) {
     if !ok {
         fail(format_args!("{line}:{column} assertion failed"))

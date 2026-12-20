@@ -291,3 +291,111 @@ fn ordered_map_reduction_respects_key_order_and_fallback_effects() {
     );
     assert_eq!(success(built(&p)), "1\n2\n4\n");
 }
+
+#[test]
+fn bounded_integer_paths_keep_sign_boundaries_and_final_loop_value() {
+    let p = Project::new(
+        r#"
+        fn scan(n:Int)->Int {
+            var d=3
+            while d*d<=n && n%d!=0 {d=d+2}
+            return d
+        }
+        fn stride(n:Int)->Int {
+            var d=4
+            while d*d<=n && n%d!=0 {d=d+6}
+            return d
+        }
+        fn positive(n:Int)->Int {return n%4294967295}
+        fn main() uses Console {
+            for n in -2..300 {
+                print(scan(n))
+                print(stride(n))
+            }
+            print(positive(-9223372036854775808))
+            print(positive(4294967295))
+            print(positive(4294967296))
+            print(positive(9223372036854775807))
+            print(-19%7)
+            print(19%4294967296)
+        }"#,
+    );
+    let out = success(built(&p));
+    assert_eq!(out, p.ok(&["run", "--target", "host"]));
+    assert!(out.ends_with("-2147483648\n0\n1\n2147483647\n-5\n19\n"));
+}
+
+#[test]
+fn failed_checks_in_fused_loops_preserve_the_operator_location() {
+    // Reach an overflowing square on the skipped multiple in two steps.
+    for (src,op) in [
+        ("fn main(){let n=9223372036854775807\nvar d=2\nwhile d*d<=n && n%d!=0 {d=d+2000000000}}",'*'),
+        ("fn main(){var m:Map<Int,Int>={}\nfor i in 0..2 {let k=i%1\nm=put(m,k,m[k].unwrap_or(9223372036854775806)+1)}}",'+'),
+        ("fn main(){\nlet x=1\nlet y=x%0}",'%'),
+        ("fn main(){\nlet x=-9223372036854775808\nlet y=x%(-1)}",'%'),
+    ] {
+        let column=src.lines().nth(2).unwrap().find(op).unwrap()+1;
+        failed(built(&Project::new(src)),&format!("3:{column} integer overflow or division by zero"));
+    }
+}
+
+#[test]
+fn bounded_map_and_record_moves_preserve_snapshots_and_out_of_bounds_fallbacks() {
+    let p = Project::new(
+        r#"
+        struct Entry {items:List<Int>}
+        fn row(i:Int)->Entry {return Entry(items:[i,i+1])}
+        fn main() uses Console {
+            var m:Map<Int,Int>={}
+            for i in -22..22 {
+                let k=i%7
+                let delta=i*3
+                m=put(m,k,m[k].unwrap_or(i)-delta)
+            }
+            for k in m { print(k) print(m[k].unwrap_or(0)) }
+            var xs=[row(1),row(2)]
+            let old=xs
+            var total=0
+            for i in -1..4 {
+                let item=row(i+10)
+                xs=set(xs,i,item).unwrap_or(xs)
+                let current=xs[i].unwrap_or(item)
+                total=total+current.items[1].unwrap_or(0)+item.items[0].unwrap_or(0)
+            }
+            assert_eq(old,[row(1),row(2)])
+            assert_eq(xs,[row(10),row(11)])
+            assert_eq(total,115)
+            print(total)
+        }"#,
+    );
+    assert_eq!(success(built(&p)), p.ok(&["run", "--target", "host"]));
+}
+
+#[test]
+fn borrowed_columns_and_trimmed_joins_keep_empty_fields_and_unicode_edges() {
+    let p = Project::new(
+        r#"
+        import std::text
+        fn read(s:String)->String {
+            let parts=split(trim(s),"🚗")
+            let first=text::upper(parts[0].unwrap_or("absent"))
+            let second=parse_int(parts[1].unwrap_or("17")).unwrap_or(21)
+            let third=parts[2].unwrap_or("missing")
+            return first+str(second)+third
+        }
+        fn join(a:String,b:String,sep:String)->String {
+            let all=text::join([a,b],sep)
+            return trim(all)
+        }
+        fn main() {
+            assert_eq(read("  ß🚗13🚗Á🚗tail  "),"SS13Á")
+            assert_eq(read("🚗🚗"),"21")
+            assert_eq(read(""),"17missing")
+            assert_eq(join("　 A "," B　"," → "),"A  →  B")
+            assert_eq(join("  ","　"," → "),"→")
+            assert_eq(join("","  x ","  "),"x")
+            assert_eq(join(" y  ","","  "),"y")
+        }"#,
+    );
+    assert_eq!(success(built(&p)), "");
+}

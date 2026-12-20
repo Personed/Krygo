@@ -178,6 +178,11 @@ jobs:
           python -X utf8 benchmarks/compare_host.py --baseline target/base --rust-cases inspect list --samples 120 --out target/focused/original
           python -X utf8 benchmarks/compare_host.py --baseline target/base --large-lists --samples 40 --out target/focused/large
           cat target/focused/{original,large}/summary.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Repeat default backend measurements on a second runner
+        shell: bash
+        run: |
+          python -X utf8 benchmarks/compare_host.py --baseline target/base --rust-cases race primes gc list inspect fib map strings utf8 laps --build-samples 8 --samples 40 --out target/focused/repeat
+          cat target/focused/repeat/summary.md >> "$GITHUB_STEP_SUMMARY"
       - name: Compare clean compiler builds in alternating order
         shell: bash
         run: python -X utf8 benchmarks/results/incremental/rebuild.py target/base . > target/focused/rebuild.json

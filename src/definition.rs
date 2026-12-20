@@ -238,6 +238,6 @@ pub fn project_symbols(
             kind: "test",
         });
     }
-    symbols.sort_by_key(|s| (s.at.file, s.at.line, s.at.column));
+    symbols.sort_unstable_by_key(|s| (s.at.file, s.at.line, s.at.column));
     Ok(symbols)
 }

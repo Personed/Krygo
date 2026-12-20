@@ -19,14 +19,14 @@ pub struct Token<'a> {
 }
 
 pub fn tokens(source: &str, file: usize) -> Result<Vec<Token<'_>>> {
-    scan(source, file, |_, _| {})
+    scan(source, file, &mut |_, _| {})
 }
 
-pub(crate) fn scan(
-    source: &str,
+pub(crate) fn scan<'a>(
+    source: &'a str,
     file: usize,
-    mut comment: impl FnMut(Pos, String),
-) -> Result<Vec<Token<'_>>> {
+    comment: &mut dyn FnMut(Pos, &'a str),
+) -> Result<Vec<Token<'a>>> {
     let bytes = source.as_bytes();
     let mut tokens = Vec::with_capacity((source.len() / 3).min(4096));
     let mut pos = Pos {
@@ -65,7 +65,7 @@ pub(crate) fn scan(
                 let line = rest.split_once('\n').map_or(rest, |(s, _)| s);
                 i = offset + line.len();
                 pos.column += line.chars().count();
-                comment(at, line.to_owned());
+                comment(at, line);
                 continue;
             }
             b'a'..=b'z' | b'A'..=b'Z' | b'_' => {
@@ -185,10 +185,10 @@ mod tests {
     fn unicode_columns_and_byte_offsets_survive_borrowing_and_escapes() {
         let mut comments = vec![];
         let source = "\"é🚗\"\u{a0}name //ação\r\n\u{2003}\"à\\t🚗\"";
-        let t = scan(source, 3, |p, s| comments.push((p.line, p.column, s))).unwrap();
+        let t = scan(source, 3, &mut |p, s| comments.push((p.line, p.column, s))).unwrap();
         assert!(matches!(t[0].value, Cow::Borrowed("é🚗")));
         assert_eq!((t[1].at.column, t[1].offset), (6, 10));
-        assert_eq!(comments, [(1, 11, "//ação\r".into())]);
+        assert_eq!(comments, [(1, 11, "//ação\r")]);
         assert_eq!((t[2].at.line, t[2].at.column), (2, 2));
         assert_eq!(t[2].value, "à\t🚗");
         assert_eq!((t[3].offset, t[3].at.column), (source.len(), 8));

@@ -209,6 +209,15 @@ fn expr(e: &Expr) -> String {
         Kind::Binary(left, op, right) if e.ty == Ty::Bool && left.ty == Ty::Text => {
             format!("(({}) {op} ({}))", borrow(left), borrow(right))
         }
+        Kind::Binary(left, op, right)
+            if op == "%"
+                && e.ty == Ty::Int
+                && matches!(right.kind, Kind::Int(1..=4_294_967_295)) =>
+        {
+            // A positive literal cannot trap, even for i64::MIN. Never
+            // narrow a negative dividend or lose its signed remainder.
+            format!("small_rem({}, {})", expr(left), expr(right))
+        }
         Kind::Binary(left, op, right) => {
             let l = expr(left);
             let r = expr(right);
@@ -461,7 +470,17 @@ fn block(stmts: &Block) -> String {
         match stmt {
             Stmt::Let(n, mutable, v) => {
                 if !mutable {
-                    if let Some(read) = lists::record_ref(v, &stmts[index + 1..]) {
+                    let rest = &stmts[index + 1..];
+                    if let Some(code) = fusion::trimmed_join(n, v, rest) {
+                        writeln!(out, "return {code};").unwrap();
+                        break;
+                    }
+                    if let Some((count, code)) = fusion::columns(n, v, rest) {
+                        writeln!(out, "{code}").unwrap();
+                        iter.nth(count - 1);
+                        continue;
+                    }
+                    if let Some(read) = lists::record_ref(v, rest) {
                         writeln!(out, "let v_{n}: &{} = {read};", ty(&v.ty)).unwrap();
                         continue;
                     }
@@ -469,7 +488,11 @@ fn block(stmts: &Block) -> String {
                 let prefix = if *mutable { "mut " } else { "" };
                 writeln!(out, "let {prefix}v_{n}: {} = {};", ty(&v.ty), expr(v))
             }
-            Stmt::Set(n, v) => writeln!(out, "{}", assignment(n, v)),
+            Stmt::Set(n, v) => {
+                let code = lists::move_record(stmts, index, n, v)
+                    .unwrap_or_else(|| assignment(n, v));
+                writeln!(out, "{code}")
+            }
             // A local declared in this block belongs to this invocation.
             // Parameters may be borrowed, so keep copying those at return.
             Stmt::Return(Expr {
@@ -489,8 +512,22 @@ fn block(stmts: &Block) -> String {
                     writeln!(out, "if {} {} else {}", expr(cond), block(a), block(b))
                 }
             }
-            Stmt::While(cond, b) => writeln!(out, "while {} {}", expr(cond), block(b)),
+            Stmt::While(cond, b) => {
+                if let Some(code) = index.checked_sub(1)
+                    .and_then(|i| fusion::divisors(&stmts[i], cond, b))
+                {
+                    writeln!(out, "{code}")
+                } else {
+                    writeln!(out, "while {} {}", expr(cond), block(b))
+                }
+            }
             Stmt::For(n, first, last, body) => {
+                if let Some(code) = index.checked_sub(1)
+                    .and_then(|i| fusion::dense(&stmts[i], stmt))
+                {
+                    writeln!(out, "{code}").unwrap();
+                    continue;
+                }
                 if let (Some(end), Some((dst, item))) = (last, lists::append(body)) {
                     writeln!(
                         out,
