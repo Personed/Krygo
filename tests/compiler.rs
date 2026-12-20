@@ -220,3 +220,111 @@ fn worker_trace_support_follows_transitive_task_imports() {
     }).unwrap();
     assert!(other.contains("const TASK_TRACES: bool = true;"));
 }
+
+#[test]
+fn last_element_scalar_replacement_requires_a_non_escaping_binding() {
+    let code = compile(
+        r#"
+        fn last(xs:List<Int>)->Int {return xs[len(xs)-1].unwrap_or(1)}
+        fn use_tail(n:Int)->Int {
+            var data:List<Int>=[]
+            for i in 0..n {data=push(data,last(data)+i)}
+            return last(data)
+        }
+        fn escape()->List<Int> {
+            var saved:List<Int>=[]
+            for i in 0..8 {saved=push(saved,i+1)}
+            return saved
+        }
+        fn main() {
+            var old:List<Int>=[]
+            old=push(old,4)
+            let snap=old
+            old=push(old,5)
+            assert_eq(last(snap),4)
+            assert_eq(last(old),5)
+        }
+        "#,
+        Target::Application,
+    )
+    .unwrap();
+    assert!(code.contains("let mut v_data: Option::<i64>"));
+    assert!(code.contains("let mut v_saved: Vec::<i64>"));
+    assert!(code.contains("let mut v_old: Vec::<i64>"));
+    assert!(code.contains("&mut v_saved, |v_i|"));
+    assert!(!code.contains("fn spawn_task"));
+}
+
+#[test]
+fn pointwise_fusion_rejects_cross_index_reads_and_observable_mutations() {
+    let app = include_str!("../benchmarks/host/list.kg");
+    let fused = |s: &str| {
+        compile(s, Target::Application)
+            .unwrap()
+            .contains("folded.and_then")
+    };
+    assert!(fused(app));
+    assert!(!fused(&app.replace(
+        "laps[i].unwrap_or(0) + 5",
+        "laps[i-1].unwrap_or(0) + 5"
+    )));
+    assert!(!fused(
+        &app.replace("print(total)", "print(total) print(len(original))")
+    ));
+    assert!(!fused(&app.replace(
+        "print(total)",
+        "print(total) print(laps[1].unwrap_or(0))"
+    )));
+    assert!(!fused(&app.replace("set(laps, i,", "set(laps, 0,")));
+    assert!(!fused(
+        &app.replace("let adjusted =", "print(i) let adjusted =")
+    ));
+}
+
+#[test]
+fn colliding_names_keep_their_original_spelling_and_visibility() {
+    let load = |path: &str| {
+        Ok(match path {
+            "one" => "pub struct Item { n:Int } fn _helper() {}",
+            "two" => "struct Item { n:Int } pub fn _helper() {}",
+            _ => panic!("unexpected module {path}"),
+        }
+        .to_owned())
+    };
+    let imports = "import one as a import two as b";
+    let symbols = krygo::project_symbols("", imports, &[], load).unwrap();
+    let names: Vec<_> = symbols
+        .iter()
+        .map(|s| (s.at.file, s.name.as_str(), s.public))
+        .collect();
+    assert_eq!(
+        names,
+        [
+            (1, "Item", true),
+            (1, "_helper", false),
+            (2, "Item", false),
+            (2, "_helper", true)
+        ]
+    );
+    let check =
+        |body: &str| krygo::compile_project("", &format!("{imports} {body}"), Target::Check, load);
+    check("fn use_it(x:a::Item){ b::_helper() }").unwrap();
+    for body in ["fn f(x:b::Item) {}", "fn f(){ a::_helper() }"] {
+        assert_eq!(check(body).err().unwrap().code, "E082");
+    }
+}
+
+#[test]
+fn map_iteration_only_reuses_a_known_current_entry() {
+    let paired = |rhs: &str| {
+        let src = format!("fn main() {{ var m={{1:9,2:7}} var x=0 for k in m {{ {rhs} }} }}");
+        compile(&src, Target::Application)
+            .unwrap()
+            .contains("in v_m.iter()")
+    };
+    assert!(paired("x=x*10 + m[k].unwrap_or(x)"));
+    assert!(!paired("x=x + m[k+1].unwrap_or(1)"));
+    assert!(!paired("x=x + m[k].unwrap_or(1/0)"));
+    assert!(!paired("m=remove(m,k)"));
+    assert!(!paired("m=remove(m,k) x=x+m[k].unwrap_or(0)"));
+}

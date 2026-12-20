@@ -95,6 +95,63 @@ fn fingerprint(hash: &mut Sha256, path: &Path) {
     }
 }
 
+#[path = "src/embedded.rs"]
+mod embedded;
+
+// Literal runs (1..128 bytes) alternate with non-overlapping back-references
+// (4..131 bytes, 16-bit distance). Keep one candidate per four-byte prefix.
+fn pack(source: &[u8]) -> Vec<u8> {
+    let mut slots = vec![usize::MAX; 1 << 16];
+    let mut out = Vec::new();
+    let mut i = 0;
+    let mut start = 0;
+    while i + 4 <= source.len() {
+        let key = u32::from_le_bytes(source[i..i + 4].try_into().unwrap());
+        let slot = (key.wrapping_mul(0x9e37_79b1) >> 16) as usize;
+        let prev = std::mem::replace(&mut slots[slot], i);
+        let distance = i.saturating_sub(prev);
+        let mut len = 0;
+        if (4..=65535).contains(&distance) {
+            let limit = distance.min(131).min(source.len() - i);
+            while len < limit && source[prev + len] == source[i + len] {
+                len += 1;
+            }
+        }
+        if len < 4 {
+            i += 1;
+            continue;
+        }
+        literals(&mut out, &source[start..i]);
+        out.push(128 + (len - 4) as u8);
+        out.extend_from_slice(&(distance as u16).to_le_bytes());
+        i += len;
+        start = i;
+    }
+    literals(&mut out, &source[start..]);
+    out
+}
+
+fn literals(out: &mut Vec<u8>, source: &[u8]) {
+    for chunk in source.chunks(128) {
+        out.push((chunk.len() - 1) as u8);
+        out.extend_from_slice(chunk);
+    }
+}
+
+fn embed(out: &Path, path: &Path) {
+    let input = fs::read_to_string(path).unwrap();
+    let packed = pack(input.as_bytes());
+    assert_eq!(embedded::unpack(&packed), input, "{}", path.display());
+    fs::write(
+        out.join(format!(
+            "{}.packed",
+            path.file_name().unwrap().to_str().unwrap()
+        )),
+        packed,
+    )
+    .unwrap();
+}
+
 fn main() {
     let mut hash = Sha256::new();
     for path in ["build.rs", "Cargo.toml", "Cargo.lock", "src", "support"] {
@@ -113,6 +170,15 @@ fn main() {
     }
     println!("cargo:rustc-env=KRYGO_CHECK_ID={:x}", hash.finalize());
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
+    embed(&out, Path::new("src/runtime.rs"));
+    for (dir, suffix) in [("src/runtime", "rs"), ("src/backend/host", "h")] {
+        for entry in fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().is_some_and(|ext| ext == suffix) {
+                embed(&out, &path);
+            }
+        }
+    }
     table(&out, true);
     table(&out, false);
 }

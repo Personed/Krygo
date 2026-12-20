@@ -128,3 +128,166 @@ fn conditional_increments_keep_short_circuiting_and_check_only_the_selected_oper
         "0\n1\n-1\n2\n-2\n9223372036854775807\n0\n"
     );
 }
+
+#[test]
+fn last_element_keeps_empty_state_branches_and_snapshots() {
+    let p = Project::new(
+        r#"
+        fn tail(xs:List<Int>)->Int { return xs[len(xs)-1].unwrap_or(17) }
+        fn step(n:Int)->Int {
+            var xs:List<Int>=[]
+            var acc=tail(xs)
+            for i in 0..n {
+                if i % 2 == 0 {xs=push(xs,tail(xs)+i)}
+                acc=acc+xs[len(xs)-1].unwrap_or(33)
+            }
+            return acc
+        }
+        fn main() uses Console {
+            assert_eq(step(0),17)
+            assert_eq(step(4),89)
+            var xs:List<Int>=[]
+            for i in 0..8193 {xs=push(xs,i*2)}
+            let old=xs
+            xs=push(xs,tail(xs)+1)
+            assert_eq(len(xs),8194)
+            assert_eq(tail(old),16384)
+            assert_eq(tail(xs),16385)
+            for i in 2..0 {xs=push(xs,123)}
+            for i in -3..2 {xs=push(xs,i)}
+            assert_eq(len(xs),8199)
+            assert_eq(xs[8194],Some(0-3))
+            print(tail(xs))
+        }"#,
+    );
+    assert_eq!(success(built(&p)), "1\n");
+}
+
+#[test]
+fn range_append_does_not_preallocate_an_entire_untrusted_range() {
+    let p = Project::new(
+        "fn main(){\nvar xs:List<Int>=[]\nfor i in 0..9223372036854775807 {xs=push(xs,1/i)}\n}",
+    );
+    failed(built(&p), "integer overflow or division by zero");
+}
+
+#[test]
+fn borrowed_access_preserves_snapshots_and_text_ownership() {
+    let p = Project::new(
+        r#"
+        import std::text
+        import std::task
+        struct Entry { items: List<Int> }
+        fn echo(s:String)->String {return s}
+        fn parts(s:String, delimiter:String)->List<String> {return split(s,delimiter)}
+        fn mark(s:String)->String uses Console {print(s) return s}
+        fn main() uses Console {
+            var xs=[Entry(items:[12])]
+            var fallback=Entry(items:[22])
+            let first=xs[0].unwrap_or(fallback)
+            let absent=xs[4].unwrap_or(fallback)
+            xs=set(xs,0,fallback).unwrap_or(xs)
+            fallback=Entry(items:[33])
+            assert_eq(first.items,[12])
+            assert_eq(absent.items,[22])
+            let names=parts("Rio|東京","|")
+            let saved=echo(names[1].unwrap_or(mark("eager")))
+            assert_eq(saved,"東京")
+            assert_eq(echo(parts("ab,c",",")[0].unwrap_or("")),"ab")
+            assert_eq(text::upper(names[0-1].unwrap_or("ok")),"OK")
+            let job=task::spawn(echo(saved))
+            assert_eq(task::join(job),"東京")
+            assert_eq(task::map(names,echo),names)
+        }"#,
+    );
+    assert_eq!(success(built(&p)), "eager\n");
+}
+
+#[test]
+fn fused_list_reductions_keep_the_original_error_order() {
+    // A failure in the second update takes precedence over the earlier
+    // iteration's failed reduction. With a valid update, report the fold.
+    let src = r#"fn main() uses Console {
+        var items=[1,9223372036854775807]
+        let old=items
+        for i in 0..len(items) {
+            let next=items[i].unwrap_or(0)+1
+            items=set(items,i,next).unwrap_or(items)
+        }
+        var count=9223372036854775807
+        for j in 0..len(items) {
+            count=count+old[j].unwrap_or(3)+items[j].unwrap_or(0)
+        }
+        print(count)
+    }"#;
+    let f = |source: &str, line: usize| {
+        let col = source.lines().nth(line - 1).unwrap().find('+').unwrap() + 1;
+        failed(
+            built(&Project::new(source)),
+            &format!("{line}:{col} integer overflow"),
+        );
+    };
+    f(src, 5);
+    f(&src.replace("[1,9223372036854775807]", "[1,2]"), 10);
+}
+
+#[test]
+fn only_fuse_independent_updates_and_dead_snapshots() {
+    let p = Project::new(
+        r#"
+        fn points(input:List<Int>)->Int {
+            var values=input
+            let before=values
+            for i in 0..len(values) {
+                let next=values[i].unwrap_or(0)+i
+                values=set(values,i,next*3).unwrap_or(values)
+            }
+            var total=5
+            for j in 0..len(values) {
+                total=total-before[j].unwrap_or(7)+values[j].unwrap_or(1)
+            }
+            return total
+        }
+        fn main() uses Console {
+            print(points([]))
+            print(points([2,4,8]))
+            var xs=[1,2,3]
+            let old=xs
+            for i in 0..len(xs) {
+                xs=set(xs,i,xs[i-1].unwrap_or(1)+2).unwrap_or(xs)
+            }
+            var acc=0
+            for i in 0..len(xs) {acc=acc+old[i].unwrap_or(1)+xs[i].unwrap_or(1)}
+            print(acc)
+            print(old[1].unwrap_or(0))
+            print(xs[2].unwrap_or(0))
+        }
+    "#,
+    );
+    assert_eq!(success(built(&p)), "5\n42\n21\n2\n7\n");
+}
+
+#[test]
+fn ordered_map_reduction_respects_key_order_and_fallback_effects() {
+    let p = Project::new(
+        r#"
+        fn digits(m:Map<Int,Int>)->Int {
+            var n=0
+            for k in m { n=n*10+m[k].unwrap_or(99) }
+            return n
+        }
+        fn stamp(k:Int)->Int uses Console { print(k) return 99 }
+        fn main() uses Console {
+            var m={4:5, 1:3, 2:7}
+            assert_eq(digits(m),375)
+            assert_eq(digits({}),0)
+            var n=0
+            for k in m { n=n+m[k].unwrap_or(stamp(k)) }
+            assert_eq(n,15)
+            for k in m { m=remove(m,k) }
+            assert_eq(digits(m),0)
+        }
+    "#,
+    );
+    assert_eq!(success(built(&p)), "1\n2\n4\n");
+}

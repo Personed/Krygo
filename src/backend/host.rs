@@ -83,13 +83,13 @@ pub(crate) fn emit(p: &Program, target: Target) -> Result<String> {
     if features.json || features.float {
         code.push_str("#define KG_MATH\n");
     }
-    code.push_str(include_str!("host/values.h"));
+    code.push_str(&source!("values.h"));
     if text {
-        code.push_str(include_str!("host/text.h"));
+        code.push_str(&source!("text.h"));
     }
     code.push_str(&declarations);
     if features.upper || features.lower {
-        code.push_str(include_str!("host/case.h"));
+        code.push_str(&source!("case.h"));
         if features.upper {
             code.push_str(include_str!(concat!(env!("OUT_DIR"), "/upper.h")));
             case_data(
@@ -108,10 +108,10 @@ pub(crate) fn emit(p: &Program, target: Target) -> Result<String> {
         }
     }
     if features.json {
-        code.push_str(include_str!("host/json.h"));
+        code.push_str(&source!("json.h"));
     }
     if features.files {
-        code.push_str(include_str!("host/files.h"));
+        code.push_str(&source!("files.h"));
     } else {
         code.push_str("static void startup(int n, char **args) { init_io(); if(n!=1) die(\"no file grants expected\"); }\n");
     }

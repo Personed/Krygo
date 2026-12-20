@@ -4,10 +4,29 @@ use crate::{
     Result,
 };
 
-pub(crate) const RESERVED: &[&str] = &[
-    "fn", "uses", "let", "var", "if", "else", "while", "for", "in", "return", "true", "false",
-    "struct", "test", "enum", "match", "import", "pub", "extern",
-];
+pub(crate) fn reserved(word: &str) -> bool {
+    matches!(
+        word,
+        "fn" | "uses"
+            | "let"
+            | "var"
+            | "if"
+            | "else"
+            | "while"
+            | "for"
+            | "in"
+            | "return"
+            | "true"
+            | "false"
+            | "struct"
+            | "test"
+            | "enum"
+            | "match"
+            | "import"
+            | "pub"
+            | "extern"
+    )
+}
 
 pub fn module(tokens: Vec<Token>) -> Result<Module> {
     parse(tokens, None, None)
@@ -67,9 +86,6 @@ pub(crate) fn parse(
         }
         if foreign || p.take("fn") {
             let name = p.name()?;
-            if exported {
-                module.exports.push(name.clone());
-            }
             let generics = p.generics()?;
             p.expect("(")?;
             let params = p.fields(")")?;
@@ -102,9 +118,6 @@ pub(crate) fn parse(
         } else if p.is("struct") || p.is("enum") {
             let is_enum = p.bump().value == "enum";
             let name = p.name()?;
-            if exported {
-                module.exports.push(name.clone());
-            }
             let params = p.generics()?;
             p.mark(|m| m.record = true);
             p.expect("{")?;
@@ -135,7 +148,12 @@ pub(crate) fn parse(
             } else {
                 Definition::Record(p.fields("}")?)
             };
-            module.data.push(Data { name, params, body });
+            module.data.push(Data {
+                exported,
+                name,
+                params,
+                body,
+            });
         } else if !exported && p.take("test") {
             if p.here().tag != Tag::Text || p.here().value.trim().is_empty() {
                 return Err(p
@@ -174,6 +192,7 @@ impl<'a> Parser<'a> {
             f(&mut items[self.i])
         }
     }
+    #[inline(always)]
     fn here(&self) -> &Token<'a> {
         &self.tokens[self.i]
     }
@@ -189,15 +208,19 @@ impl<'a> Parser<'a> {
             value: std::mem::take(&mut token.value),
         }
     }
+    #[inline(always)]
     fn is(&self, text: &str) -> bool {
         let t = self.here();
         matches!(t.tag, Tag::Word | Tag::Symbol) && t.value == text
     }
+    #[inline(always)]
     fn take(&mut self, text: &str) -> bool {
         if !self.is(text) {
             return false;
         }
-        self.bump();
+        // is() accepts only a word or symbol. Neither can own text or
+        // be the end marker, so there is no token to move or drop here.
+        self.i += 1;
         true
     }
     fn expect(&mut self, text: &str) -> Result<()> {
@@ -214,7 +237,7 @@ impl<'a> Parser<'a> {
     }
     fn name(&mut self) -> Result<Name> {
         let t = self.here();
-        if t.tag != Tag::Word || RESERVED.contains(&t.value.as_ref()) {
+        if t.tag != Tag::Word || reserved(&t.value) {
             return Err(t.at.error("E012", "expected an identifier"));
         }
         let t = self.bump();
@@ -224,7 +247,7 @@ impl<'a> Parser<'a> {
         })
     }
     fn fields(&mut self, close: &str) -> Result<Fields> {
-        let mut fields = Vec::new();
+        let mut fields = Vec::with_capacity(usize::from(!self.is(close)));
         while !self.take(close) {
             let name = self.name()?;
             self.expect(":")?;
@@ -258,7 +281,7 @@ impl<'a> Parser<'a> {
         self.enter()?;
         self.mark(|m| m.block = true);
         self.expect("{")?;
-        let mut stmts = Vec::new();
+        let mut stmts = Vec::with_capacity(usize::from(!self.is("}")));
         while !self.take("}") {
             if self.here().tag == Tag::End {
                 return Err(self.here().at.error("E011", "expected '}'"));

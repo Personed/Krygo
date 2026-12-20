@@ -66,12 +66,15 @@ The direct tests use Node.js and, on Linux x86-64, `cc` and `ar`. The [compariso
 | [incremental.rs](src/incremental.rs) | Check and persist function code for an explicit cache directory |
 | [direct.rs](src/direct.rs) | Select targets, link C inputs and run direct programs |
 | [emit.rs](src/emit.rs) | Lower the typed program to Rust source |
+| [lists.rs](src/emit/lists.rs) | Prove that append-only integer lists need only their last value and identify bounded range appends and borrowed reads |
+| [fusion.rs](src/emit/fusion.rs) | Combine list updates with reductions and reuse current map entries while preserving error order |
+| [embedded.rs](src/embedded.rs) | Expand embedded source fragments verified at build time by [build.rs](build.rs) |
 | [runtime.rs](src/runtime.rs) | Implement checked operations and the trace protocol in generated programs |
 | [main.rs](src/main.rs) | Drive the CLI, backend, temporary directory and executable installation |
 
 The public `krygo::compile` function takes source text and a `Target`. For multiple modules, use `compile_project` with a root name, source, target and a logical-path loader. Use `compile_package` to supply local package aliases. Check mode returns an empty string after validation and skips the emitter. Application and test modes return Rust source. Use `compile_binary` with a `Backend` and a `CodeCache` implementation (or `&mut ()` to disable caching) to generate direct targets. Use `compile_native` to receive an ELF, PE or Mach-O executable or C11 source after one validation pass. The CLI owns external processes and file I/O.
 
-Add a positive case and a diagnostic case in [compiler tests](tests/compiler.rs), [0.2 diagnostics](tests/v02.rs) or [0.3 diagnostics](tests/v03.rs) for syntax or type-system changes. Cover observable behavior in [CLI tests](tests/cli.rs). The runtime is embedded as text, so format it separately. Keep all source strings escaped at the backend boundary. For changes to the runtime protocol, test recording, successful replay, an intentional mismatch and truncated input.
+Add a positive case and a diagnostic case in [compiler tests](tests/compiler.rs), [0.2 diagnostics](tests/v02.rs) or [0.3 diagnostics](tests/v03.rs) for syntax or type-system changes. Cover observable behavior in [CLI tests](tests/cli.rs). The build script packs runtime text and checks every fragment against its source. Format the embedded Rust files separately. Keep all source strings escaped at the backend boundary. For changes to the runtime protocol, test recording, successful replay, an intentional mismatch and truncated input.
 
 Use synthetic data in tests and examples. Recordings and local executables belong outside Git.
 

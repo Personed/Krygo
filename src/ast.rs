@@ -21,7 +21,6 @@ pub struct Module {
     pub functions: Vec<Function>,
     pub tests: Vec<(Name, Block)>,
     pub imports: Vec<Import>,
-    pub exports: Vec<Name>,
 }
 
 pub struct Import {
@@ -35,6 +34,7 @@ pub struct Generic {
 }
 
 pub struct Data {
+    pub exported: bool,
     pub name: Name,
     pub params: Vec<Generic>,
     pub body: Definition,

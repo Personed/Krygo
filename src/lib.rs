@@ -2,6 +2,19 @@
 //! Compiling a source string does not touch disk, spawn a process or run the program.
 #![forbid(unsafe_code)]
 
+mod embedded;
+
+macro_rules! source {
+    ($name:literal) => {
+        crate::embedded::unpack(include_bytes!(concat!(
+            env!("OUT_DIR"),
+            "/",
+            $name,
+            ".packed"
+        )))
+    };
+}
+
 mod ast;
 mod backend;
 pub use backend::{Backend, Binary, CodeCache};
@@ -77,7 +90,7 @@ pub enum Target {
 pub fn is_identifier(s: &str) -> bool {
     matches!(s.as_bytes().first(), Some(b'a'..=b'z' | b'A'..=b'Z' | b'_'))
         && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
-        && !parse::RESERVED.contains(&s)
+        && !parse::reserved(s)
 }
 
 /// Validate the full module. Check mode allows modules without an entry point.
@@ -120,7 +133,7 @@ pub fn compile_package(
             "C functions require --target object or --target native with --link",
         ));
     }
-    Ok(emit::rust(&program, target, sources))
+    Ok(emit::rust(program, target, sources))
 }
 
 /// Check a complete project and emit a binary directly from the typed IR.

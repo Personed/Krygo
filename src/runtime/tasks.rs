@@ -88,25 +88,12 @@ impl<T> Work<T> {
 fn spawn_task<T: Send + 'static>(
     work: impl FnOnce(&Runtime) -> T + Send + 'static,
 ) -> Data_Task<T> {
-    let result = schedule(move || work(&Runtime::worker()));
+    let result = schedule(move || work(&Runtime::live()));
     Data_Task(Arc::new(TaskState {
         work: Mutex::new(Some(result)),
     }))
 }
 impl Runtime {
-    // Workers have no live capabilities and never read the parent event stream.
-    fn worker() -> Self {
-        Self {
-            trace: RefCell::new(Trace::Live),
-            index: Cell::new(0),
-            read_root: None,
-            write_root: None,
-            origins: vec![],
-            listeners: vec![],
-            transport: Transport::Off,
-            recording: None,
-        }
-    }
     fn task_join<T: Clone>(&self, task: Data_Task<T>) -> T {
         let mut slot = task.0.work.lock().unwrap();
         let result = slot.take().unwrap().wait();
@@ -130,7 +117,7 @@ fn parallel_map<T: Send + 'static, U: Clone + Send + 'static>(
             chunk.into_iter().map(|v| worker(rt, v)).collect::<Vec<U>>()
         }));
     }
-    let rt = Runtime::worker();
+    let rt = Runtime::live();
     let mut output = Vec::with_capacity(size);
     for job in jobs {
         output.extend(rt.task_join(job))
@@ -140,7 +127,7 @@ fn parallel_map<T: Send + 'static, U: Clone + Send + 'static>(
 
 impl Runtime {
     fn batch_worker(&self) -> Runtime {
-        let mut child = Runtime::worker();
+        let mut child = Runtime::live();
         child.read_root = self.read_root.clone();
         child.origins = self.origins.clone();
         child.recording = self.recording.clone();

@@ -70,7 +70,27 @@ For a standalone rerun of selected Rust programs, use `--rust-cases`. The comman
 python3 -X utf8 benchmarks/compare_host.py --baseline ../krygo-092 --rust-cases fib map --samples 60 --out target/focused
 ```
 
-On pull requests a second Linux runner repeats these cases against the PR base. Both Linux runners also check them against the exact 0.9.1 commit from before the slowdown. The CPU model is captured in each report. Download `krygo-regressions-linux-x64` and the `reference/` folder of `krygo-benchmarks-linux-x64` for the additional samples.
+### Check list processing and compiler builds
+
+The 4,096-entry `inspect` and `list` cases can take less time than launching a process. The pull request workflow repeats those programs 120 times per compiler on a second runner for each platform. A separate 40-sample series uses 2,097,152 entries. Only the argument to `record` in the temporary source changes. The script computes both expected totals independently and checks every process. Keep the two lengths separate when interpreting changes.
+
+To compare a candidate checkout with 1.0.0, run these commands at the repository root. Each series alternates the order on the same machine and discards the warm-up. The last command measures the compiler itself, using a fresh Cargo output directory for each of four measured builds per revision.
+
+```sh
+git worktree add --detach ../krygo-100 v1.0.0
+cargo fetch --locked
+cargo fetch --locked --manifest-path ../krygo-100/Cargo.toml
+python3 -X utf8 benchmarks/compare_host.py --baseline ../krygo-100 --with-rust --with-vertice
+python3 -X utf8 benchmarks/compare_host.py --baseline ../krygo-100 --rust-cases inspect list --samples 120 --out target/focused/original
+python3 -X utf8 benchmarks/compare_host.py --baseline ../krygo-100 --large-lists --samples 40 --out target/focused/large
+python3 -X utf8 benchmarks/results/incremental/rebuild.py ../krygo-100 . > target/focused/rebuild.json
+```
+
+Download `krygo-lists-<OS>-<ARCH>` for both sets of samples and the clean compiler timings. The baseline for a pull request is its base commit. Full-process timings include startup at both lengths. A difference smaller than the spread between runs is weak evidence, particularly for the short cases.
+
+### Additional comparisons
+
+On pull requests a second Linux runner repeats Fibonacci and Map against the PR base. Both Linux runners also check them against the exact 0.9.1 commit from before the slowdown. The CPU model is captured in each report. Download `krygo-regressions-linux-x64` and the `reference/` folder of `krygo-benchmarks-linux-x64` for the additional samples.
 
 Each compiler builds ten programs with `--target host`. The four cases above are joined by six additional workloads. The [reference tests](test_compare_host.py) independently calculate the collection, text and telemetry checksums.
 

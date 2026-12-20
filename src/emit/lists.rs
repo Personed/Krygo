@@ -1,0 +1,210 @@
+//! Replace a non-escaping append-only list with its last value. Validate
+//! every use before rewriting any of them. The empty state is still None.
+use crate::ir::*;
+
+pub(super) fn binding(e: &Expr, name: &str) -> bool {
+    matches!(&e.kind, Kind::Var(n) if n == name)
+}
+
+// len(xs) - 1 is -1 for an empty list, hence the same None as last().
+// Both occurrences must be reads of the same binding, never calls.
+pub(super) fn last(args: &[Expr]) -> bool {
+    let (Kind::Var(name), Kind::Binary(a, op, b)) = (&args[0].kind, &args[1].kind) else {
+        return false;
+    };
+    matches!(args[0].ty, Ty::List(_) | Ty::Array(..))
+        && op == "-"
+        && matches!(b.kind, Kind::Int(1))
+        && matches!(&a.kind, Kind::Op(Op::Len, xs) if binding(&xs[0], name))
+}
+
+// Small accessors are an abstraction boundary, not an escape. Only inline
+// one pure read with an integer literal as its eager default.
+fn accessor(f: &Function) -> Option<(String, i64)> {
+    let [(name, _)] = f.sig.params.as_slice() else {
+        return None;
+    };
+    let [Stmt::Return(ret)] = f.body.as_slice() else {
+        return None;
+    };
+    let Kind::Op(Op::UnwrapOr, args) = &ret.kind else {
+        return None;
+    };
+    let (Kind::Op(Op::Get, get), Kind::Int(default)) = (&args[0].kind, &args[1].kind) else {
+        return None;
+    };
+    (f.sig.generics.is_empty() && f.sig.effects.is_empty() && last(get) && binding(&get[0], name))
+        .then(|| (f.sig.name.clone(), *default))
+}
+
+struct Tail<'a> {
+    name: &'a str,
+    accessors: &'a [(String, i64)],
+    apply: bool,
+}
+
+impl Tail<'_> {
+    fn expr(&self, e: &mut Expr) -> bool {
+        match &mut e.kind {
+            Kind::Var(n) => n != self.name,
+            Kind::Int(_) | Kind::Float(_) | Kind::Bool(_) | Kind::Text(_) => true,
+            Kind::Binary(a, _, b) => self.expr(a) && self.expr(b),
+            Kind::Unary(_, v) | Kind::Try(v) => self.expr(v),
+            Kind::Op(Op::Get, args) if last(args) && binding(&args[0], self.name) => {
+                if self.apply {
+                    e.kind = Kind::Var(self.name.into());
+                }
+                true
+            }
+            Kind::Call(n, _, args) if args.len() == 1 && binding(&args[0], self.name) => {
+                let Some((_, default)) = self.accessors.iter().find(|(key, _)| key == n) else {
+                    return false;
+                };
+                if self.apply {
+                    let at = e.at;
+                    let input = Expr {
+                        at,
+                        ty: Ty::option(Ty::Int),
+                        kind: Kind::Var(self.name.into()),
+                    };
+                    let fallback = Expr {
+                        at,
+                        ty: Ty::Int,
+                        kind: Kind::Int(*default),
+                    };
+                    e.kind = Kind::Op(Op::UnwrapOr, vec![input, fallback]);
+                }
+                true
+            }
+            Kind::Call(_, _, args) | Kind::Op(_, args) => args.iter_mut().all(|x| self.expr(x)),
+            // This includes match arms with additional bindings or writes.
+            _ => false,
+        }
+    }
+
+    fn block(&self, rest: &mut [Stmt]) -> bool {
+        rest.iter_mut().all(|stmt| match stmt {
+            Stmt::Set(n, rhs) if n == self.name => {
+                let Kind::Op(Op::Push, args) = &mut rhs.kind else {
+                    return false;
+                };
+                if !binding(&args[0], self.name) || !self.expr(&mut args[1]) {
+                    return false;
+                }
+                if self.apply {
+                    let item = args.pop().unwrap();
+                    rhs.kind = Kind::Variant("Some".into(), vec![item]);
+                    rhs.ty = Ty::option(Ty::Int);
+                }
+                true
+            }
+            Stmt::Let(n, _, rhs) => n != self.name && self.expr(rhs),
+            Stmt::Set(_, rhs) | Stmt::Eval(rhs) | Stmt::Return(rhs) => self.expr(rhs),
+            Stmt::If(cond, a, b) => self.expr(cond) && self.block(a) && self.block(b),
+            Stmt::While(cond, b) => self.expr(cond) && self.block(b),
+            Stmt::For(n, start, end, b) => {
+                n != self.name
+                    && self.expr(start)
+                    && end.as_mut().map_or(true, |e| self.expr(e))
+                    && self.block(b)
+            }
+        })
+    }
+}
+
+pub(super) fn optimize(program: &mut Program) {
+    let accessors: Vec<_> = program.functions.iter().filter_map(accessor).collect();
+    for f in &mut program.functions {
+        // Bound the analysis work even on generated functions with many
+        // local collections. Additional lists keep the ordinary Vec lowering.
+        let mut budget = 8;
+        for i in 0..f.body.len() {
+            let (stmt, rest) = f.body[i..].split_first_mut().unwrap();
+            if let Stmt::Let(name, true, init) = stmt {
+                if !matches!(&init.ty, Ty::List(t) if **t == Ty::Int)
+                    || !matches!(&init.kind, Kind::Items(xs) if xs.is_empty())
+                {
+                    continue;
+                }
+                let mut candidate = Tail {
+                    name,
+                    accessors: &accessors,
+                    apply: false,
+                };
+                if candidate.block(rest) {
+                    candidate.apply = true;
+                    candidate.block(rest);
+                    init.ty = Ty::option(Ty::Int);
+                    init.kind = Kind::Variant("None".into(), vec![]);
+                }
+                budget -= 1;
+                if budget == 0 {
+                    break;
+                }
+            }
+        }
+    }
+}
+
+// A numeric expression cannot change any other bindings. Exclude calls,
+// control flow and references to the growing list itself. In particular a
+// question mark must propagate from the original function, not a closure.
+fn arithmetic(e: &Expr) -> bool {
+    e.ty == Ty::Int
+        && match &e.kind {
+            Kind::Int(_) | Kind::Var(_) => true,
+            Kind::Binary(a, _, b) => arithmetic(a) && arithmetic(b),
+            Kind::Unary(_, v) => arithmetic(v),
+            _ => false,
+        }
+}
+
+pub(super) fn append(body: &Block) -> Option<(&str, &Expr)> {
+    let [Stmt::Set(name, v)] = body.as_slice() else {
+        return None;
+    };
+    let Kind::Op(Op::Push, args) = &v.kind else {
+        return None;
+    };
+    (binding(&args[0], name) && arithmetic(&args[1])).then_some((name, &args[1]))
+}
+
+// Borrow a record read through an index while its owners stay unchanged.
+// Limit the proof to straight-line, value-producing tails. A return needs
+// an owned result, and nested blocks can change either binding.
+pub(super) fn record_ref(v: &Expr, rest: &[Stmt]) -> Option<String> {
+    if !matches!(v.ty, Ty::Named(..)) {
+        return None;
+    }
+    let Kind::Op(Op::UnwrapOr, args) = &v.kind else {
+        return None;
+    };
+    let (Kind::Op(Op::Get, get), Kind::Var(fallback)) = (&args[0].kind, &args[1].kind) else {
+        return None;
+    };
+    let Kind::Var(owner) = &get[0].kind else {
+        return None;
+    };
+    if get[0].ty.item().is_none() || rest.len() > 12 {
+        return None;
+    }
+    fn value(e: &Expr) -> bool {
+        match &e.kind {
+            Kind::Int(_) | Kind::Bool(_) | Kind::Var(_) | Kind::Text(_) | Kind::Float(_) => true,
+            Kind::Field(a, _) | Kind::Unary(_, a) => value(a),
+            Kind::Binary(a, _, b) => value(a) && value(b),
+            Kind::Op(_, args) | Kind::Call(_, _, args) => args.iter().all(value),
+            _ => false,
+        }
+    }
+    if !rest.iter().all(|stmt| match stmt {
+        Stmt::Set(n, rhs) | Stmt::Let(n, _, rhs) => n != owner && n != fallback && value(rhs),
+        _ => false,
+    }) {
+        return None;
+    }
+    Some(format!(
+        "sequence_ref(&v_{owner},{}).unwrap_or(&v_{fallback})",
+        super::expr(&get[1])
+    ))
+}

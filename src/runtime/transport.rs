@@ -7,7 +7,7 @@ const REQUEST_TIME: Duration = Duration::from_secs(10);
 enum Transport {
     Off,
     #[cfg(feature = "krygo_tls")]
-    Tls(Arc<rustls::ServerConfig>),
+    Tls(std::sync::Arc<rustls::ServerConfig>),
 }
 impl Transport {
     fn configure(cert: Option<PathBuf>, key: Option<PathBuf>, replay: bool) -> Self {
@@ -39,7 +39,7 @@ impl Transport {
                     .with_single_cert(chain, key)
                     .unwrap_or_else(|_| fail("invalid TLS certificate or mismatched key"));
             cfg.alpn_protocols = vec![b"http/1.1".to_vec()];
-            Self::Tls(Arc::new(cfg))
+            Self::Tls(std::sync::Arc::new(cfg))
         }
     }
     fn scheme(&self) -> &'static str {

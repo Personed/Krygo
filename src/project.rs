@@ -6,10 +6,14 @@ use crate::{
 };
 use std::collections::{HashMap, HashSet};
 
+struct Declaration {
+    internal: String,
+    public: bool,
+}
+
 #[derive(Default)]
 struct Scope {
-    names: HashMap<String, String>,
-    public: HashSet<String>,
+    names: HashMap<String, Declaration>,
     // 0.2 imports open public names. An explicit alias only binds the namespace.
     modules: HashMap<String, usize>,
     open: Vec<usize>,
@@ -17,7 +21,7 @@ struct Scope {
 }
 #[derive(Default)]
 pub(crate) struct Access {
-    owners: HashMap<String, usize>,
+    owners: HashMap<String, (usize, bool)>,
     scopes: Vec<Scope>,
 }
 fn private(at: Pos, name: &str) -> crate::Diagnostic {
@@ -34,16 +38,13 @@ impl Access {
             .any(|scope| scope.standard.values().any(|m| m == module))
     }
 
-    pub fn is_public(&self, at: Pos, name: &str) -> bool {
-        self.scopes[at.file].public.contains(name)
-    }
     pub fn module(&self, at: Pos, alias: &str) -> Option<usize> {
         self.scopes[at.file].modules.get(alias).copied()
     }
 
     // Only explicitly opened enums contribute unqualified constructors.
     pub fn open_enum(&self, at: Pos, symbol: &str) -> bool {
-        let Some(&owner) = self.owners.get(symbol) else {
+        let Some(&(owner, _)) = self.owners.get(symbol) else {
             return symbol != "Json";
         };
         at.file == owner
@@ -64,8 +65,8 @@ impl Access {
             if let Some(&id) = local.modules.get(prefix) {
                 let scope = &self.scopes[id];
                 if !member.contains("::") {
-                    if scope.public.contains(member) {
-                        return Ok(scope.names[member].clone());
+                    if let Some(decl) = scope.names.get(member).filter(|d| d.public) {
+                        return Ok(decl.internal.clone());
                     }
                     return Err(private(at, name));
                 }
@@ -74,18 +75,18 @@ impl Access {
             return Ok(name.into());
         }
         if let Some(symbol) = local.names.get(name) {
-            return Ok(symbol.clone());
+            return Ok(symbol.internal.clone());
         }
         let mut matches = local
             .open
             .iter()
-            .map(|&i| &self.scopes[i])
-            .filter(|s| s.public.contains(name));
-        if let Some(scope) = matches.next() {
+            .filter_map(|&i| self.scopes[i].names.get(name))
+            .filter(|decl| decl.public);
+        if let Some(decl) = matches.next() {
             if matches.next().is_some() {
                 return Err(at.error("E083", format!("ambiguous '{name}'. Use a module alias")));
             }
-            return Ok(scope.names[name].clone());
+            return Ok(decl.internal.clone());
         }
         if self.owners.contains_key(name) {
             return Err(private(at, name));
@@ -94,13 +95,9 @@ impl Access {
     }
     /// A field or a pattern consists of an already resolved type and a member.
     pub fn check(&self, at: Pos, name: &str) -> Result<()> {
-        if let Some(&owner) = self.owners.get(name) {
+        if let Some(&(owner, public)) = self.owners.get(name) {
             let here = &self.scopes[at.file];
-            let scope = &self.scopes[owner];
-            if at.file != owner
-                && (!here.modules.values().any(|i| *i == owner)
-                    || !scope.public.iter().any(|key| scope.names[key] == name))
-            {
+            if at.file != owner && (!public || !here.modules.values().any(|i| *i == owner)) {
                 return Err(private(at, name));
             }
         }
@@ -158,30 +155,41 @@ impl Project {
         self.active.insert(id);
         let mut m = read(id, path, at)?;
         let mut scope = Scope::default();
-        for name in m.exports {
-            scope.public.insert(name.text);
-        }
-        for n in m
+        scope.names.reserve(m.data.len() + m.functions.len());
+        self.access.owners.reserve(m.data.len() + m.functions.len());
+        let mut prefix = None;
+        for (n, public) in m
             .data
             .iter_mut()
-            .map(|d| &mut d.name)
-            .chain(m.functions.iter_mut().map(|f| &mut f.name))
+            .map(|d| (&mut d.name, d.exported))
+            .chain(m.functions.iter_mut().map(|f| (&mut f.name, f.exported)))
         {
-            let original = n.text.clone();
-            if original.starts_with("__kg_mod_") || scope.names.contains_key(&original) {
+            if n.text.starts_with("__kg_mod_") || scope.names.contains_key(&n.text) {
                 return Err(n.at.error(
                     "E020",
-                    format!("duplicate or reserved declaration '{original}'"),
+                    format!("duplicate or reserved declaration '{}'", n.text),
                 ));
             }
-            if original == "main" && id != 0 {
+            if n.text == "main" && id != 0 {
                 return Err(n.at.error("E024", "main belongs in the root"));
             }
-            if self.access.owners.contains_key(&original) {
-                n.text = format!("__kg_mod_{id}_{original}");
-            }
-            self.access.owners.insert(n.text.clone(), id);
-            scope.names.insert(original, n.text.clone());
+            let original = if self.access.owners.contains_key(&n.text) {
+                let prefix = prefix.get_or_insert_with(|| format!("__kg_mod_{id}_"));
+                let mut internal = String::with_capacity(prefix.len() + n.text.len());
+                internal.push_str(prefix);
+                internal.push_str(&n.text);
+                std::mem::replace(&mut n.text, internal)
+            } else {
+                n.text.clone()
+            };
+            self.access.owners.insert(n.text.clone(), (id, public));
+            scope.names.insert(
+                original,
+                Declaration {
+                    internal: n.text.clone(),
+                    public,
+                },
+            );
         }
         self.access.scopes.push(scope);
         let mut seen = HashSet::new();
