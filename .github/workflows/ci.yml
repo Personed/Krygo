@@ -368,13 +368,6 @@ jobs:
           python -X utf8 benchmarks/edits.py "$old" "$new" target/scenarios/edits.json
           python -X utf8 benchmarks/api/run.py "$old" "$new" target/scenarios/api.json
           python benchmarks/regressions.py target/scenarios
-          # Keep the original measurements separate from the larger confirmation sample.
-          python -X utf8 benchmarks/api/run.py "$old" "$new" target/scenarios/confirmation/api.json --rounds 12 --samples 200
-          python benchmarks/regressions.py target/scenarios/confirmation
-          if [[ "$RUNNER_OS" == "Windows" ]]; then
-            python -X utf8 benchmarks/api/run.py "$old" "$old" target/scenarios/control/api.json --rounds 12 --samples 200
-            python benchmarks/regressions.py target/scenarios/control
-          fi
       - uses: actions/upload-artifact@v4
         if: github.event_name == 'pull_request'
         with:

@@ -33,7 +33,7 @@ def check_series(series, count):
     assert len(series) == count and all(type(n) is int and n > 0 for n in series)
 
 
-def load():
+def load(include_local=True):
     # suite: (expected workload results, launches and builds per compiler)
     large = host.list_answers(2**21)
     suites = {
@@ -107,7 +107,8 @@ def load():
             result[system][suite] = rows
         result[system]["cache"] = json.loads((root / "tools/samples.json").read_bytes())["cache_bytes"]
         result[system]["edits"], result[system]["api"] = scenarios(root, os_name, machine)
-    result["local"] = dict(zip(("edits", "api"), scenarios(HERE / "linux/local", "Linux", "x86_64", local=True)))
+    if include_local:
+        result["local"] = dict(zip(("edits", "api"), scenarios(HERE / "linux/local", "Linux", "x86_64", local=True)))
     return result
 
 
@@ -117,14 +118,14 @@ def values(row, metric):
         yield item if isinstance(item, list) else [item]
 
 
-def provenance():
+def provenance(include_local=True):
     manifest = json.loads((HERE / "sources.json").read_bytes())
     assert (manifest["run"], manifest["head"]) == (RUN, HEAD)
     assert len(manifest["archives"]) == 13
     assert len({item["id"] for item in manifest["archives"].values()}) == 13
     files = {f.relative_to(HERE).as_posix() for platform in SYSTEMS
              for f in (HERE / platform).rglob("*") if f.is_file()}
-    assert len(files) == 76 and files == manifest["files"].keys()
+    assert len(files) == (76 if include_local else 74) and files == manifest["files"].keys()
     for filename, meta in manifest["files"].items():
         assert hashlib.sha256((HERE / filename).read_bytes()).hexdigest() == meta["sha256"], filename
         if filename.startswith("linux/local/"):
@@ -137,8 +138,7 @@ def provenance():
 def scenarios(path, system, machine, local=False):
     edits = json.loads((path / "edits.json").read_bytes())
     api = json.loads((path / "api.json").read_bytes())
-    for item in (edits, api):
-        assert (item["system"], item["machine"]) == (system, machine)
+    assert (edits["system"], edits["machine"]) == (system, machine)
     assert (edits["teams"], edits["functions"], edits["edited_module"]) == (24, 2304, 1936)
     assert edits["module_sha256"] == "7e4d522f5f6ae3607399e1a74a43ca7b9227cb73348be8f2619967504f6498f9"
     assert edits["samples"] == 60
@@ -147,12 +147,19 @@ def scenarios(path, system, machine, local=False):
         for side in SIDES:
             check_series(row[side], 60)
         assert math.isclose(row["delta_pct"], 100 * change(row, None), abs_tol=1e-10)
+    validate_api(api, system, machine, local)
+    return edits, api
+
+
+def validate_api(api, system, machine, local=False, rounds=4, count=200, control=False):
+    assert (api["system"], api["machine"]) == (system, machine)
     assert api["source_sha256"] == "0e147ddc94ab95d329d556b5a10676e07ee8bd2bfbc70ac154dd03391dcca589"
-    assert [api["versions"][s] for s in SIDES] == ["krygo 1.0.2", "krygo 1.1.0"]
+    candidate = "krygo 1.0.2" if control else "krygo 1.1.0"
+    assert [api["versions"][s] for s in SIDES] == ["krygo 1.0.2", candidate]
     names = [*SIDES, "rust", "node", "python"] + ([] if local else ["go"])
     assert api["versions"].keys() == api["startups_ns"].keys() == set(names)
     for name in names:
-        check_series(api["startups_ns"][name], 4)
+        check_series(api["startups_ns"][name], rounds)
     payloads = {
         "/health": (31, "960c1f1f4c431c7d039c70e0e37743c2704c9bfb72f894d4b8965529e84f962a"),
         "/profile": (260, "afa1152619f4b2f5a4c17278869706808ef01b2a3126872d106a2fbce2145994"),
@@ -161,7 +168,7 @@ def scenarios(path, system, machine, local=False):
         for side in SIDES:
             check_series(api["allocations"][side][route], 16)
     expected = {(name, route, clients, i) for name in names for route in payloads
-                if name in SIDES or route == "/health" for clients in (1, 8) for i in range(4)}
+                if name in SIDES or route == "/health" for clients in (1, 8) for i in range(rounds)}
     for row in api["rows"]:
         key = tuple(row[k] for k in ("name", "route", "clients", "round"))
         assert key in expected
@@ -169,12 +176,11 @@ def scenarios(path, system, machine, local=False):
         assert (row["payload_bytes"], row["payload_sha256"]) == payloads[row["route"]]
         check_series([row[k] for k in ("wall_ns", "rss_before", "rss_after")], 3)
         times = row["samples_ns"]
-        check_series(times, 200)
-        assert math.isclose(row["requests_per_second"], 200e9 / row["wall_ns"])
+        check_series(times, count)
+        assert math.isclose(row["requests_per_second"], count * 1e9 / row["wall_ns"])
         for p in (50, 95, 99):
-            assert sorted(times)[2*p-1] == row[f"p{p}_ns"]
+            assert sorted(times)[math.ceil(count*p/100)-1] == row[f"p{p}_ns"]
     assert not expected
-    return edits, api
 
 
 def change(row, metric="run_ns"):
