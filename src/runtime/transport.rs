@@ -50,10 +50,6 @@ impl Transport {
         }
     }
     fn wrap(&self, stream: TcpStream) -> Result<Connection, String> {
-        // Send short writes promptly on Windows, including the final TLS
-        // alert. This is a latency hint. Keep the original I/O deadlines.
-        #[cfg(windows)]
-        let _ = stream.set_nodelay(true);
         let io = Deadline {
             socket: stream,
             start: Instant::now(),
@@ -117,22 +113,23 @@ impl Connection {
             Self::Secure(stream) => stream.read(buf),
         }
     }
-    fn send(&mut self, buf: &[u8]) -> io::Result<()> {
-        let socket = match self {
-            Self::Plain(stream) => {
+    // Each connection serves exactly one frame. Consume the stream so
+    // the ordinary response closes it immediately after the last write.
+    // TLS additionally requires an explicit close notification and flush.
+    fn send(self, buf: &[u8]) -> io::Result<()> {
+        match self {
+            Self::Plain(mut stream) => {
                 stream.start = Instant::now();
-                stream.write_all(buf)?;
-                &stream.socket
+                stream.write_all(buf)
             }
             #[cfg(feature = "krygo_tls")]
-            Self::Secure(stream) => {
+            Self::Secure(mut stream) => {
                 stream.sock.start = Instant::now();
                 stream.write_all(buf)?;
                 stream.conn.send_close_notify();
                 stream.flush()?;
-                &stream.sock.socket
+                stream.sock.socket.shutdown(std::net::Shutdown::Write)
             }
-        };
-        socket.shutdown(std::net::Shutdown::Write)
+        }
     }
 }

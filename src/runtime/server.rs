@@ -298,7 +298,7 @@ impl Runtime {
             });
             // A disconnected client cannot stop a long-running listener.
             let _delivery = self.exchange("server.reply", &[&wire], || {
-                let stream = connection.as_mut().unwrap();
+                let stream = connection.take().unwrap();
                 stream.send(wire.as_bytes()).map_err(|e| e.to_string())?;
                 Ok(String::new())
             });
