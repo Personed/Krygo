@@ -90,7 +90,6 @@ const CORE: &[&str] = &[
     "Task",
 ];
 
-#[derive(serde::Serialize, serde::Deserialize)]
 pub(crate) struct Symbols {
     pub data: Vec<Data>,
     pub functions: Vec<Signature>,

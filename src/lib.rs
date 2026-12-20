@@ -20,7 +20,7 @@ mod backend;
 pub use backend::{Backend, Binary, CodeCache};
 mod check;
 mod definition;
-pub use definition::{definition_at, project_symbols, Symbol};
+pub use definition::{declaration_headers, definition_at, project_symbols, Symbol};
 mod emit;
 mod format;
 pub use format::format_source;

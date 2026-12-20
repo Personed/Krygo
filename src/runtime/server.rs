@@ -75,8 +75,12 @@ fn request_head(head: &str) -> Result<(Data_HttpRequest, usize), u16> {
     ))
 }
 
-fn receive_frame(stream: &mut Connection) -> Result<String, u16> {
-    let mut buf = Vec::new();
+fn receive_frame(
+    stream: &mut Connection,
+    spare: String,
+) -> Result<(String, Data_HttpRequest), u16> {
+    let mut buf = spare.into_bytes();
+    buf.clear();
     let mut required = None;
     loop {
         let mut chunk = [0u8; 4096];
@@ -96,17 +100,20 @@ fn receive_frame(stream: &mut Connection) -> Result<String, u16> {
                     return Err(431);
                 }
                 let head = std::str::from_utf8(&buf[..end]).map_err(|_| 400u16)?;
-                let (_, length) = request_head(head)?;
-                required = Some(end + 4 + length);
+                let (req, length) = request_head(head)?;
+                required = Some((req, end + 4, end + 4 + length));
             } else if buf.len() >= HEADER_LIMIT {
                 return Err(431);
             }
         }
-        if let Some(size) = required {
+        if let Some((mut req, start, size)) = required {
             if buf.len() >= size {
                 buf.truncate(size);
-                return String::from_utf8(buf).map_err(|_| 400);
+                let data = String::from_utf8(buf).map_err(|_| 400u16)?;
+                req.field_body = data[start..].to_owned();
+                return Ok((data, req));
             }
+            required = Some((req, start, size));
         }
     }
 }
@@ -163,25 +170,43 @@ fn reason(code: i64) -> &'static str {
         _ => "Response",
     }
 }
-fn wire_reply(resp: Data_HttpReply, head: bool) -> Option<String> {
+fn wire_reply(out: &mut String, resp: Data_HttpReply, head: bool) -> Option<()> {
     let status = resp.field_status;
     if !(200..=599).contains(&status) || resp.field_body.len() > MAX_BYTES {
         return None;
     }
+    // A single header cannot collide with another spelling of itself.
+    // Still reject transport-controlled names and invalid bytes on every path.
+    let multiple = resp.field_headers.len() > 1;
     let mut seen = std::collections::BTreeSet::new();
-    let mut out = format!(
+    let empty = matches!(status, 204 | 304);
+    let payload = if empty || head {
+        0
+    } else {
+        resp.field_body.len()
+    };
+    // Clear the previous request or a partially formatted invalid reply.
+    out.clear();
+    out.reserve(128 + payload);
+    write!(
+        out,
         "HTTP/1.1 {status} {}\r\nConnection: close\r\n",
         reason(status)
-    );
+    )
+    .unwrap();
     for (name, value) in resp.field_headers {
-        let key = name.to_ascii_lowercase();
         if !http_token(&name)
             || !header_value(&value)
-            || matches!(
-                key.as_str(),
-                "connection" | "content-length" | "transfer-encoding" | "trailer" | "upgrade"
-            )
-            || !seen.insert(key)
+            || [
+                "connection",
+                "content-length",
+                "transfer-encoding",
+                "trailer",
+                "upgrade",
+            ]
+            .iter()
+            .any(|reserved| name.eq_ignore_ascii_case(reserved))
+            || (multiple && !seen.insert(name.to_ascii_lowercase()))
         {
             return None;
         }
@@ -190,7 +215,6 @@ fn wire_reply(resp: Data_HttpReply, head: bool) -> Option<String> {
             return None;
         }
     }
-    let empty = matches!(status, 204 | 304);
     if !empty {
         write!(out, "Content-Length: {}\r\n", resp.field_body.len()).unwrap()
     }
@@ -201,7 +225,7 @@ fn wire_reply(resp: Data_HttpReply, head: bool) -> Option<String> {
     if !empty && !head {
         out.push_str(&resp.field_body)
     }
-    Some(out)
+    Some(())
 }
 
 impl Runtime {
@@ -235,9 +259,13 @@ impl Runtime {
             socket = Some(listener);
             Ok(String::new())
         })?;
+        // The handler owns its fields. Once the request has been recorded,
+        // its allocation is free for the reply and then the next connection.
+        let mut wire = String::new();
         let mut served = 0;
         while limit == 0 || served < limit {
             let mut connection = None;
+            let mut parsed = None;
             let frame = self.exchange("server.request", &[], || {
                 let (stream, _) = socket
                     .as_ref()
@@ -245,13 +273,24 @@ impl Runtime {
                     .accept()
                     .map_err(|e| format!("accept: {e}"))?;
                 let mut stream = self.transport.wrap(stream)?;
-                let result = receive_frame(&mut stream);
+                let result = receive_frame(&mut stream, std::mem::take(&mut wire));
                 connection = Some(stream);
-                result.map_err(|code| code.to_string())
+                result
+                    .map(|(data, req)| {
+                        parsed = Some(req);
+                        data
+                    })
+                    .map_err(|code| code.to_string())
             });
+            let rejected = frame.is_err();
             let (response, head) = match frame {
                 Ok(data) => {
-                    let request = parse_frame(&data)?;
+                    // Replay skips the exchange closure. Only traces need parsing here.
+                    let request = match parsed {
+                        Some(req) => req,
+                        None => parse_frame(&data)?,
+                    };
+                    wire = data;
                     let head = request.field_method == "HEAD";
                     (handler(self, request), head)
                 }
@@ -265,15 +304,21 @@ impl Runtime {
                     (self.http_text(code, reason(code).into()), false)
                 }
             };
-            let wire = wire_reply(response, head).unwrap_or_else(|| {
-                wire_reply(self.http_text(500, reason(500).into()), head).unwrap()
-            });
+            if wire_reply(&mut wire, response, head).is_none() {
+                wire_reply(&mut wire, self.http_text(500, reason(500).into()), head).unwrap();
+            }
             // A disconnected client cannot stop a long-running listener.
             let _delivery = self.exchange("server.reply", &[&wire], || {
-                let stream = connection.as_mut().unwrap();
-                stream.send(wire.as_bytes()).map_err(|e| e.to_string())?;
+                let stream = connection.take().unwrap();
+                stream
+                    .send(wire.as_bytes(), rejected)
+                    .map_err(|e| e.to_string())?;
                 Ok(String::new())
             });
+            // An exceptional upload must not pin a large buffer while idle.
+            if wire.capacity() > HEADER_LIMIT {
+                wire = String::new();
+            }
             served += 1;
         }
         Ok(served)

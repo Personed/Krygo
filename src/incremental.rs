@@ -181,14 +181,14 @@ impl Cache {
 
 // Keep failures separate from the last successful table. Re-resolve every
 // logical import first, including package roots and symlink boundaries.
-#[derive(serde::Serialize, serde::Deserialize)]
-pub struct Failure {
-    inputs: Vec<(String, PathBuf, [u8; 32])>,
-    output: String,
-}
-fn digest(text: &str) -> [u8; 32] {
+// Store logical import names followed by a digest of the resolved paths
+// and source texts. No absolute paths need to be decoded from the cache.
+fn observe(hash: &mut sha2::Sha256, path: &Path, text: &str) {
     use sha2::Digest;
-    sha2::Sha256::digest(text.as_bytes()).into()
+    for data in [path.as_os_str().as_encoded_bytes(), text.as_bytes()] {
+        hash.update((data.len() as u64).to_le_bytes());
+        hash.update(data);
+    }
 }
 impl Cache {
     pub fn diagnostic(
@@ -197,21 +197,22 @@ impl Cache {
         project: &super::manifest::Project,
         source: &str,
     ) -> Option<String> {
+        use sha2::Digest;
         let data = self.read(key)?;
-        let entry: Failure = bincode::deserialize(&data).ok()?;
-        let (_, path, old) = entry.inputs.first()?;
-        if path != &project.entry || digest(source) != *old {
-            return None;
-        }
-        for (name, path, old) in entry.inputs.iter().skip(1) {
-            if !name.split("::").all(krygo::is_identifier)
-                || &project.module(name).ok()? != path
-                || digest(&fs::read_to_string(path).ok()?) != *old
-            {
+        let saved = data.get(..32)?;
+        let (names, output) = std::str::from_utf8(data.get(32..)?)
+            .ok()?
+            .split_once('\0')?;
+        let mut digest = sha2::Sha256::new();
+        observe(&mut digest, &project.entry, source);
+        for name in names.lines() {
+            if !name.split("::").all(krygo::is_identifier) {
                 return None;
             }
+            let path = project.module(name).ok()?;
+            observe(&mut digest, &path, &fs::read_to_string(&path).ok()?);
         }
-        Some(entry.output)
+        (digest.finalize()[..] == *saved).then(|| output.to_owned())
     }
     pub fn remember(
         &mut self,
@@ -222,18 +223,16 @@ impl Cache {
         imports: &[(PathBuf, String)],
         output: &str,
     ) {
-        let mut inputs = vec![(String::new(), file.to_owned(), digest(source))];
-        inputs.extend(
-            names
-                .into_iter()
-                .zip(imports)
-                .map(|(n, (p, s))| (n, p.clone(), digest(s))),
-        );
-        if let Ok(data) = bincode::serialize(&Failure {
-            inputs,
-            output: output.to_owned(),
-        }) {
-            self.write(key, &data)
+        use sha2::Digest;
+        let mut digest = sha2::Sha256::new();
+        observe(&mut digest, file, source);
+        for (path, text) in imports {
+            observe(&mut digest, path, text);
         }
+        let mut data = digest.finalize().to_vec();
+        data.extend_from_slice(names.join("\n").as_bytes());
+        data.push(0);
+        data.extend_from_slice(output.as_bytes());
+        self.write(key, &data);
     }
 }

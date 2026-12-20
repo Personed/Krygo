@@ -16,7 +16,6 @@ import sys
 from tempfile import TemporaryDirectory
 from time import perf_counter_ns
 
-import psutil
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
@@ -107,6 +106,7 @@ def season(port, work):
 
 
 def measure(proc, port, route, expected, concurrency, count):
+    import psutil
     memory = psutil.Process(proc.pid)
 
     def request(_):
@@ -149,6 +149,18 @@ def allocations(command, work):
         return rows
 
 
+def balanced_order(servers, index):
+    """Even-sized Williams design. Balance position and immediate predecessor."""
+    n = len(servers)
+    if not n or n % 2:
+        raise ValueError("Balanced order needs an even number of servers")
+    offsets = [0]
+    for step in range(1, n // 2):
+        offsets.extend((step, -step))
+    offsets.append(n // 2)
+    return [servers[(index + offset) % n] for offset in offsets]
+
+
 def main(args):
     compilers = {'before': args.baseline.resolve(), 'after': args.candidate.resolve()}
     versions = {k: subprocess.check_output([cli, '--version'], text=True).strip() for k,cli in compilers.items()}
@@ -164,8 +176,13 @@ def main(args):
         work=Path(tmp)
         servers, data['source_sha256']=build(work,compilers,languages)
         reference = None
-        order = [*compilers, *languages]
+        names = [*compilers, *languages]
+        if args.balanced and (len(names) % 2 or args.rounds % len(names)):
+            raise ValueError("Use complete balanced cycles with an even number of servers")
         for round_number in range(args.rounds):
+            order = names if round_number % 2 == 0 else names[::-1]
+            if args.balanced:
+                order = balanced_order(names, round_number)
             for name in order:
                 with start(servers[name], work) as (proc, port, startup):
                     data['startups_ns'].setdefault(name, []).append(startup)
@@ -180,7 +197,6 @@ def main(args):
                         for clients in [1, 8]:
                             row = measure(proc, port, route, expected, clients, args.samples)
                             data['rows'].append(dict(name=name, round=round_number, **row))
-            order.reverse()
         for name in compilers:
             data['allocations'][name] = allocations(servers[name+'-meter'],work)
     for name, values in data['startups_ns'].items():
@@ -195,6 +211,7 @@ if __name__=='__main__':
     parser.add_argument('candidate',type=Path)
     parser.add_argument('out',type=Path)
     parser.add_argument('--skip-go',action='store_true', help='local smoke tests only')
+    parser.add_argument('--balanced', action='store_true', help='balance all positions in a separate confirmation')
     parser.add_argument('--rounds',type=int,default=4)
     parser.add_argument('--samples',type=int,default=200)
     main(parser.parse_args())

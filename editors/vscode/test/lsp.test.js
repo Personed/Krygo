@@ -68,6 +68,8 @@ test('stdio server accepts fragmented frames, incremental UTF-16 edits and effec
         child.stdin.write('Content-Length: ');
         child.stdin.write(Buffer.byteLength(data)+'\r\n\r\n'+data);
     }
+    send('shutdown',null,0);
+    assert.equal((await next()).error.code,-32002);
     send('initialize',{rootUri:pathToFileURL(root).href},1);
     assert.equal((await next()).result.capabilities.textDocumentSync.change,2);
     const uri=pathToFileURL(path.join(root,'main.kg')).href;
@@ -79,7 +81,18 @@ test('stdio server accepts fragmented frames, incremental UTF-16 edits and effec
     const edit=(await next()).result[0].edit.changes[uri][0];
     assert.equal(edit.newText,' uses Console ');
     send('textDocument/didChange',{textDocument:{uri,version:2},contentChanges:[{range:edit.range,text:edit.newText}]});
-    assert.deepEqual((await next()).params.diagnostics,[]);
+    // A stale change, then an invalid second edit, must not replace the fixed buffer.
+    send('textDocument/didChange',{textDocument:{uri,version:1},contentChanges:[{text}]});
+    send('textDocument/didChange',{textDocument:{uri,version:3},contentChanges:[
+        {text},{range:{start:{line:0,character:2},end:{line:0,character:1}},text:'x'}
+    ]});
+    const fixed=(await next()).params;
+    assert.equal(fixed.version,2);
+    assert.deepEqual(fixed.diagnostics,[]);
+    send('textDocument/didChange',{textDocument:{uri,version:3},contentChanges:[{text}]});
+    const changed=(await next()).params;
+    assert.equal(changed.version,3);
+    assert.equal(changed.diagnostics[0].code,'E040');
     send('shutdown',null,3);
     assert.equal((await next()).result,null);
     send('exit');

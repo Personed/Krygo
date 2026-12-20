@@ -1,6 +1,48 @@
 use super::*;
 use ast::Kind as A;
 
+fn binary_type(op: &str, ty: &Ty) -> Option<Ty> {
+    match (op, ty) {
+        ("==" | "!=", t) if t != &Ty::Unit => Some(Ty::Bool),
+        ("&&" | "||", Ty::Bool) | ("<" | ">" | "<=" | ">=", Ty::Int | Ty::Float | Ty::Text) => {
+            Some(Ty::Bool)
+        }
+        ("+", Ty::Text) | ("+" | "-" | "*" | "/" | "%", Ty::Int | Ty::Float) => Some(ty.clone()),
+        _ => None,
+    }
+}
+
+// A single return over parameters and literals needs neither scope maps
+// nor an owned IR tree in check mode. Only accept an exact type match.
+// Anything involving resolution, interpolation or an error takes the full
+// path, preserving its diagnostics and all backend checks.
+pub(super) fn scalar_return(sig: &Signature, body: &ast::Block) -> bool {
+    fn infer(e: &ast::Expr, sig: &Signature) -> Option<Ty> {
+        match &e.kind {
+            A::Int(_) => Some(Ty::Int),
+            A::Float(_) => Some(Ty::Float),
+            A::Bool(_) => Some(Ty::Bool),
+            A::Text(s) if !s.contains(['{', '}']) => Some(Ty::Text),
+            A::Var(n) => sig
+                .params
+                .iter()
+                .find(|(p, _)| p == &n.text)
+                .map(|(_, t)| t)
+                .filter(|t| t.scalar())
+                .cloned(),
+            A::Binary(l, op, r) => {
+                let left = infer(l, sig)?;
+                if left != infer(r, sig)? {
+                    return None;
+                }
+                binary_type(op, &left)
+            }
+            _ => None,
+        }
+    }
+    matches!(body.as_slice(), [ast::Stmt::Return(_, e)] if infer(e, sig).as_ref() == Some(&sig.result))
+}
+
 impl Context<'_> {
     pub(super) fn expr(&mut self, e: &ast::Expr, hint: Option<&Ty>) -> Result<Expr> {
         let at = e.at;
@@ -30,20 +72,12 @@ impl Context<'_> {
             A::Binary(l, op, r) => {
                 let left = self.expr(l, None)?;
                 let right = self.expr(r, Some(&left.ty))?;
-                let ty = match (op.as_str(), &left.ty) {
-                    ("==" | "!=", t) if t != &Ty::Unit => Ty::Bool,
-                    ("&&" | "||", Ty::Bool)
-                    | ("<" | ">" | "<=" | ">=", Ty::Int | Ty::Float | Ty::Text) => Ty::Bool,
-                    ("+", Ty::Text) | ("+" | "-" | "*" | "/" | "%", Ty::Int | Ty::Float) => {
-                        left.ty.clone()
-                    }
-                    _ => {
-                        return Err(at.error(
-                            "E051",
-                            format!("operator '{op}' is unavailable on {}", left.ty),
-                        ))
-                    }
-                };
+                let ty = binary_type(op, &left.ty).ok_or_else(|| {
+                    at.error(
+                        "E051",
+                        format!("operator '{op}' is unavailable on {}", left.ty),
+                    )
+                })?;
                 (
                     ty,
                     Kind::Binary(Box::new(left), op.clone(), Box::new(right)),

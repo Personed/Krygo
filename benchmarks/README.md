@@ -51,7 +51,7 @@ These are end-to-end CLI measurements. They do not estimate steady-state JVM thr
 
 ## Compare two C11 builds
 
-[PR #14 against PR #13 and 1.0.1](results/pr-14/README.md) · [PR #13 compared with 1.0.1](results/pr-13/README.md) · [Krygo 1.0.1 compared with 1.0.0](results/v1.0.1/README.md) · [Krygo 1.0.0 compared with 0.9.2](results/v1.0/README.md) · [Rust, C11 and native builds compared with 0.9.1](results/builds-and-runtime/README.md) · [Incremental edits and compiler size since 0.9.0](results/incremental/README.md) · [Krygo 0.9.0 packages, editor and backend results](results/v0.9/README.md) · [Native execution after #6](results/native-runtime/README.md) · [Krygo 0.8.0 native and C11 results](results/v0.8/README.md) · [Builds, strings and GC](results/text-gc/README.md) · [Collection updates](results/collections/README.md) · [Results against 0.7.1](results/c11-builds/README.md) · [Earlier comparison with 0.7.0](results/c11/README.md) · [Comparison script](compare_host.py) · [Mixed UTF-8 workload](host/utf8.kg)
+[1.1.0 candidate against 1.0.2](results/v1.1.0-perf/README.md) · [PR #14 against PR #13 and 1.0.1](results/pr-14/README.md) · [PR #13 compared with 1.0.1](results/pr-13/README.md) · [Krygo 1.0.1 compared with 1.0.0](results/v1.0.1/README.md) · [Krygo 1.0.0 compared with 0.9.2](results/v1.0/README.md) · [Rust, C11 and native builds compared with 0.9.1](results/builds-and-runtime/README.md) · [Incremental edits and compiler size since 0.9.0](results/incremental/README.md) · [Krygo 0.9.0 packages, editor and backend results](results/v0.9/README.md) · [Native execution after #6](results/native-runtime/README.md) · [Krygo 0.8.0 native and C11 results](results/v0.8/README.md) · [Builds, strings and GC](results/text-gc/README.md) · [Collection updates](results/collections/README.md) · [Results against 0.7.1](results/c11-builds/README.md) · [Earlier comparison with 0.7.0](results/c11/README.md) · [Comparison script](compare_host.py) · [Mixed UTF-8 workload](host/utf8.kg)
 
 Use Git, Python 3.12, Cargo, stable Rust and a C compiler in a clean checkout. Choose GCC on Linux, Apple Clang on macOS or MinGW-w64 GCC on Windows. The Linux x86-64 diagnostics require a GNU-compatible linker with `--wrap`. Use `python` in place of `python3` on Windows.
 
@@ -87,7 +87,7 @@ python3 -X utf8 benchmarks/compare_host.py --baseline ../krygo-101 --rust-cases 
 python3 -X utf8 benchmarks/results/incremental/rebuild.py ../krygo-101 . > target/focused/rebuild.json
 ```
 
-Download `krygo-lists-<OS>-<ARCH>` for both list lengths, the second run of all ten Rust programs and clean compiler timings. The [PR #13 report](results/pr-13/README.md) keeps the main run and the repeat separate. The default comparison uses the pull request base. The `stable/` directory also includes two 40-pair comparisons against v1.0.1. One runs the large lists. The other selects `--rust-cases race fib vertice` with the same championship input and expected transcript as `--with-vertice`. See [PR #14 measurements and commands](results/pr-14/README.md#reproduction). Full-process timings include startup at both lengths. A difference smaller than the spread between runs is weak evidence, particularly for the short cases.
+Download `krygo-lists-<OS>-<ARCH>` for both list lengths, the second run of all ten Rust programs and clean compiler timings. The [PR #13 report](results/pr-13/README.md) keeps the main run and the repeat separate. Most comparisons use the pull request base. Stacked PRs targeting `feat/1.1.0` compare against v1.0.2. The `stable/` directory contains two extra 40-pair comparisons against the pinned stable version (v1.0.1 in PR #14 and v1.0.2 for the 1.1 candidate). One runs the large lists. The other selects `--rust-cases race fib vertice` with the same championship input and expected transcript as `--with-vertice`. See [PR #14 measurements and commands](results/pr-14/README.md#reproduction). Full-process timings include startup at both lengths. A difference smaller than the spread between runs is weak evidence, particularly for the short cases.
 
 ### Additional comparisons
 
@@ -129,6 +129,26 @@ The paired runner also writes `tools/summary.md` and `tools/samples.json`. Use `
 Each compiler gets a separate cache. The runner times a full check without caching, a cold cache and a warm check with no changes. It alternates identical edits for both compilers, changing the first or last transitive module, the unsaved entry buffer, two leaves at once or a public function name. It checks the expected module counts and requires an invalid transitive edit to fail before timing begins. Network latency and editor UI work are outside the measurement.
 
 For a baseline without incremental checks the runner retains the [0.8.0 comparison](results/v0.9/README.md) format. The baseline runs a full check and only the candidate can run `symbols` and `tree`.
+
+## Diagnosing loopback stalls
+
+After the regular API comparison, Windows PR jobs run [a separate probe](api/phases.py).
+It starts a fresh Vértice server for each of 18 rounds per label and rotates all six
+orders three times. The control starts the same executable as the baseline. A single
+worker makes 16 warm-up requests and 200 measured requests to `/health` per round.
+Each request uses a new connection. The client records setup through connect, sending
+the request, waiting for and parsing headers, reading the body and cleanup. These are
+client-side intervals. They include scheduling and cannot isolate server CPU time.
+The 8 ms count describes long waits and does not change the regression detector.
+
+```sh
+python3 benchmarks/api/phases.py path/to/baseline path/to/candidate target/scenarios/phases
+python3 benchmarks/api/phases.py --summarize target/scenarios/phases
+```
+
+The Windows scenarios artifact includes the three JSON files under `phases/`.
+Each holds the measured server digest, execution order, elapsed times and all samples
+in nanoseconds. Compare the two baseline series before attributing a stall to code.
 
 ## Share a run
 

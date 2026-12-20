@@ -6,7 +6,7 @@ Krygo's goal is to keep effects visible as programs grow. For a proposed feature
 
 - [Check individual functions and use editor assistance](1.1.md) across a workspace.
 - Maintain Git catalogs and generate package documentation.
-- Compare Vértice HTTP performance and compiler hashes across independent runners. Publish the dependency inventory and signed checksum manifest with release artifacts.
+- [Compare Vértice HTTP performance and compiler hashes](../benchmarks/results/v1.1.0-perf/README.md) across independent runners. Publish the dependency inventory and signed checksum manifest with release artifacts.
 
 ## Implemented in 1.0.2
 

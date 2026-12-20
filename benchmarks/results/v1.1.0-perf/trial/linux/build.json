@@ -1,0 +1,7 @@
+{
+  "sha256": "6f83b6c165cf28e8c78c90611a880be6a2381522633d945968ee8da52b79bc2e",
+  "commit": "feb7ac470b077eed7401328eb5e6196b19dfce59",
+  "platform": "Linux-X64",
+  "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25)\nbinary: rustc\ncommit-hash: 20ddd01716a87c0fcf06ae4752d85a4abc15bcdf\ncommit-date: 2026-11-25\nhost: x86_64-unknown-linux-gnu\nrelease: 1.100.1\nLLVM version: 23.1.5",
+  "version": "krygo 1.1.0"
+}

@@ -1,0 +1,440 @@
+{
+  "archives": {
+    "krygo-benchmarks-linux-x64": {
+      "digest": "sha256:dc002fcc87eecbce14c66519cd8678f58e9794e038f992dbfc496f90ba7bd309",
+      "id": 17390247792
+    },
+    "krygo-c11-Windows-X64": {
+      "digest": "sha256:3dcbe159052d2d84f976ea4ba422c5aa0b767108129415cda52e1e3561d84d20",
+      "id": 17390512050
+    },
+    "krygo-c11-macOS-ARM64": {
+      "digest": "sha256:6f9e400490454cf9c38c70d40b392530cc630bb15e25ed665c864520df8456b4",
+      "id": 17390153390
+    },
+    "krygo-lists-Linux-X64": {
+      "digest": "sha256:fda34dbbe94ecd9933b3b45174dc48f920b809be90087514099ce33394bdd0e6",
+      "id": 17389834624
+    },
+    "krygo-lists-Windows-X64": {
+      "digest": "sha256:54f56ce50f3028ed9220a4bd1d1f5c8b609350d20ae731c87eff4823c2202fb1",
+      "id": 17391015633
+    },
+    "krygo-lists-macOS-ARM64": {
+      "digest": "sha256:c12f2bf54112a39a3d6e97cb7827618bc931ce9d5b07ebe79ce621b6bf00a0f8",
+      "id": 17391235511
+    },
+    "krygo-regressions-linux-x64": {
+      "digest": "sha256:f39bdbd5c8ab2ef5fef2aa606f8ef925700146abbf35e5e6514d0f90bd5b25d9",
+      "id": 17390168892
+    },
+    "replica-Linux-X64": {
+      "digest": "sha256:20b8b79e2d5fd63205b418f0eb5d41147b8906758b5c0dddf02150ebddd5d6a4",
+      "id": 17390560884
+    },
+    "replica-Windows-X64": {
+      "digest": "sha256:b398d66bbeb920c91f218e39a80dcfd602eef3d89f018fad2e7333518bdd6ff4",
+      "id": 17389944413
+    },
+    "replica-macOS-ARM64": {
+      "digest": "sha256:dc19e5b9a5903959853d6492bc0fb865585ff5d544a2443be96847fd7d9a2939",
+      "id": 17390701119
+    },
+    "scenarios-Linux-X64": {
+      "digest": "sha256:9c8c23ac4bac81ee4b6310a8103c144c8aca87dcc74a7fb8825d3c329f5578ef",
+      "id": 17390965003
+    },
+    "scenarios-Windows-X64": {
+      "digest": "sha256:ff339828d75b301d76506257c7dea9d433e94470dfa04dceab3d7b15114e5ebf",
+      "id": 17390268639
+    },
+    "scenarios-macOS-ARM64": {
+      "digest": "sha256:4cad64d31d66770bf8fea46cb11bfdb4d3ce3933ceac989f18ca5d5a4a71b91d",
+      "id": 17390386599
+    }
+  },
+  "files": {
+    "linux/api.json": {
+      "archive": "scenarios-Linux-X64",
+      "member": "api.json",
+      "sha256": "6f3f077230662875673de962020029ea4473713c6b0ba2e12e4bb0d454016f88"
+    },
+    "linux/build.json": {
+      "archive": "replica-Linux-X64",
+      "member": "build.json",
+      "sha256": "57c11a369434fa2540640c240c66e01323f9c27bfa4bc280a9eb2e7fd455af26"
+    },
+    "linux/edits.json": {
+      "archive": "scenarios-Linux-X64",
+      "member": "edits.json",
+      "sha256": "ee80cc29f16d0c3625cf1e6ba6efe22b2abb8d0f9e3ae491d68676c625ce0c64"
+    },
+    "linux/fib-map/samples.json": {
+      "archive": "krygo-regressions-linux-x64",
+      "member": "base/samples.json",
+      "sha256": "73759f5d0fc4b6f3f4d730dc78807a8312dc78de6eab7006c9f56c8869a8af78"
+    },
+    "linux/fib-map/summary.md": {
+      "archive": "krygo-regressions-linux-x64",
+      "member": "base/summary.md",
+      "sha256": "73dd8ccc60cc46809ae8125b539e09eb4547c809d62c2bac8366890c44e6bfa3"
+    },
+    "linux/host/samples.json": {
+      "archive": "krygo-benchmarks-linux-x64",
+      "member": "c11/samples.json",
+      "sha256": "7a0d2ef2710c631eb940aaf263027cd56f161f31edbee51d137f2cc1a8bebffa"
+    },
+    "linux/host/summary.md": {
+      "archive": "krygo-benchmarks-linux-x64",
+      "member": "c11/summary.md",
+      "sha256": "2f1bd9086ca43ae0b99d62de7a09aaa1873169ed66666402d75a0eb3ce7698b3"
+    },
+    "linux/large/samples.json": {
+      "archive": "krygo-lists-Linux-X64",
+      "member": "large/samples.json",
+      "sha256": "9131fa22cc72c9baecb70f3c8f07a139aed0c15d6830021904d538780b3b6063"
+    },
+    "linux/large/summary.md": {
+      "archive": "krygo-lists-Linux-X64",
+      "member": "large/summary.md",
+      "sha256": "8ce7e8020cd3b7bb7030222eedb33fbefde43c198c23cefd39ade89cd81b0d20"
+    },
+    "linux/local/api.json": {
+      "archive": "local",
+      "member": "api.json",
+      "sha256": "a28a507807c31cd47b31215302f020f57d10e46ed97d5c073581f935789b2120"
+    },
+    "linux/local/edits.json": {
+      "archive": "local",
+      "member": "edits.json",
+      "sha256": "983d5d0598b27519c29837277d1ea13ebda3df2e26d20b5907f7b33e66975ef0"
+    },
+    "linux/native/samples.json": {
+      "archive": "krygo-benchmarks-linux-x64",
+      "member": "c11/native/samples.json",
+      "sha256": "43e16a98c1e76050db458c46d80c5baf75bcd06271cc1941bcab176b3dcd33c6"
+    },
+    "linux/native/summary.md": {
+      "archive": "krygo-benchmarks-linux-x64",
+      "member": "c11/native/summary.md",
+      "sha256": "95d7626a541c5d999192d5942dd6634c4b33ce5bd2748799f38aac791635873d"
+    },
+    "linux/original/samples.json": {
+      "archive": "krygo-lists-Linux-X64",
+      "member": "original/samples.json",
+      "sha256": "b957292c977fd7719262e877b6ad8e77bc3cedfbe7714388dccb1fb0df0f8163"
+    },
+    "linux/original/summary.md": {
+      "archive": "krygo-lists-Linux-X64",
+      "member": "original/summary.md",
+      "sha256": "373669950d9172ea35197d1432354f2177f5c4f17ae6cf394aac240f85b44b6d"
+    },
+    "linux/rebuild.json": {
+      "archive": "krygo-lists-Linux-X64",
+      "member": "rebuild.json",
+      "sha256": "18efe5f3cba863c8739758aea50eea72e05d415478ad7f5cd836ce6fcfee58fa"
+    },
+    "linux/repeat/samples.json": {
+      "archive": "krygo-lists-Linux-X64",
+      "member": "repeat/samples.json",
+      "sha256": "c34dd5e38688f1accef18786b8d97e5e3997c7ef6f2431dacf7d7dece1496fa9"
+    },
+    "linux/repeat/summary.md": {
+      "archive": "krygo-lists-Linux-X64",
+      "member": "repeat/summary.md",
+      "sha256": "5fc3482b3b42a753c2c791fbd81194d9110bb3785c963b9e229be9a5cb36d50f"
+    },
+    "linux/rust/samples.json": {
+      "archive": "krygo-benchmarks-linux-x64",
+      "member": "c11/rust/samples.json",
+      "sha256": "0cb3628ad6c8742376b780a774c4220666559de2d8d845cd41a3cc2c662dd975"
+    },
+    "linux/rust/summary.md": {
+      "archive": "krygo-benchmarks-linux-x64",
+      "member": "c11/rust/summary.md",
+      "sha256": "8b40dbd2cf6c1a594311c452a482fcdae4107340f09f82726390b205bd5e8209"
+    },
+    "linux/stable/large/samples.json": {
+      "archive": "krygo-lists-Linux-X64",
+      "member": "stable/large/samples.json",
+      "sha256": "a830d581d8b86a536b8f6d761687061794f9e120b3c5fcee9975dfdb72b60369"
+    },
+    "linux/stable/large/summary.md": {
+      "archive": "krygo-lists-Linux-X64",
+      "member": "stable/large/summary.md",
+      "sha256": "bf5470a3d734bf04e12639099da10d17d3aa90bccce2ff018691b12ea3fdf5ad"
+    },
+    "linux/stable/programs/samples.json": {
+      "archive": "krygo-lists-Linux-X64",
+      "member": "stable/programs/samples.json",
+      "sha256": "b0d079afc88393a14089da9e7b84a2a84074a8678964889ec9b7bd7962931aff"
+    },
+    "linux/stable/programs/summary.md": {
+      "archive": "krygo-lists-Linux-X64",
+      "member": "stable/programs/summary.md",
+      "sha256": "499bc51c195cc40c03f1d28282833e2649093c4e40808e7efe84188e71a606b9"
+    },
+    "linux/tools/samples.json": {
+      "archive": "krygo-benchmarks-linux-x64",
+      "member": "c11/tools/samples.json",
+      "sha256": "939ac69fd5f14399150a766355ee2aaacba1e482df967d4bcb8458f9269f4701"
+    },
+    "linux/tools/summary.md": {
+      "archive": "krygo-benchmarks-linux-x64",
+      "member": "c11/tools/summary.md",
+      "sha256": "83d6ef8bbb26171a49b3e9cf8be667e4e77677d0061ce11aebae5d4debdfcb96"
+    },
+    "linux/vertice/samples.json": {
+      "archive": "krygo-benchmarks-linux-x64",
+      "member": "c11/vertice/samples.json",
+      "sha256": "cfad17ebb378813f4e46b2b1368c2e23e7d8c779b3a16f9bc2aa2fb97985a395"
+    },
+    "linux/vertice/summary.md": {
+      "archive": "krygo-benchmarks-linux-x64",
+      "member": "c11/vertice/summary.md",
+      "sha256": "244e920aea06966accac062df3e52e93057521ac2d6def32a3c7a9b47c491487"
+    },
+    "macos/api.json": {
+      "archive": "scenarios-macOS-ARM64",
+      "member": "api.json",
+      "sha256": "86b510a8bb72ec54db81d0b3aed8362b5e596e5ddd24223c6a1877b4977e179a"
+    },
+    "macos/build.json": {
+      "archive": "replica-macOS-ARM64",
+      "member": "build.json",
+      "sha256": "bab0b088a45e43f63fb7de7a5f625140496f55cff5b9f29e61d7328c72c34373"
+    },
+    "macos/edits.json": {
+      "archive": "scenarios-macOS-ARM64",
+      "member": "edits.json",
+      "sha256": "6e8449307926c89a15abbba64fd429b32cb7288876bdfbd69602ba32c99760ee"
+    },
+    "macos/host/samples.json": {
+      "archive": "krygo-c11-macOS-ARM64",
+      "member": "samples.json",
+      "sha256": "3dfb20ea5cd436ac34beb7521bacdb4803936e7988f660889839a3f0735a905a"
+    },
+    "macos/host/summary.md": {
+      "archive": "krygo-c11-macOS-ARM64",
+      "member": "summary.md",
+      "sha256": "1111774ade6ad3d4b5691001324ba42297cba8a77f9638327b899400a89f114d"
+    },
+    "macos/large/samples.json": {
+      "archive": "krygo-lists-macOS-ARM64",
+      "member": "large/samples.json",
+      "sha256": "9fcfea617ea84d558c51ee771eef8dd1dc57feeaa44b65c00958776a71199e62"
+    },
+    "macos/large/summary.md": {
+      "archive": "krygo-lists-macOS-ARM64",
+      "member": "large/summary.md",
+      "sha256": "84b3999b1dae3d7c498b17c29c5ea23d9534dd17f3a4a4459e8b1bc956a76385"
+    },
+    "macos/native/samples.json": {
+      "archive": "krygo-c11-macOS-ARM64",
+      "member": "native/samples.json",
+      "sha256": "ca6bfaf20054d85805a2a15abe63bf6297f5a4eda6639af0c7569eeff9df3755"
+    },
+    "macos/native/summary.md": {
+      "archive": "krygo-c11-macOS-ARM64",
+      "member": "native/summary.md",
+      "sha256": "4fe8926891457f5e4693baa61affd2c3c7e7ed046bd720771fffc14996d8b3db"
+    },
+    "macos/original/samples.json": {
+      "archive": "krygo-lists-macOS-ARM64",
+      "member": "original/samples.json",
+      "sha256": "3ebb634a47a9868f3cec05ccc9be892e74f67670300da71d821c7784ef34c69d"
+    },
+    "macos/original/summary.md": {
+      "archive": "krygo-lists-macOS-ARM64",
+      "member": "original/summary.md",
+      "sha256": "41614c80d11afeed3ff42131218e2508bb7c727f47a3a24b06b5a4d71abe017f"
+    },
+    "macos/rebuild.json": {
+      "archive": "krygo-lists-macOS-ARM64",
+      "member": "rebuild.json",
+      "sha256": "d6ffb068446e531b66d9221bbb820cc29335721fc170ef009c33143af65cae4e"
+    },
+    "macos/repeat/samples.json": {
+      "archive": "krygo-lists-macOS-ARM64",
+      "member": "repeat/samples.json",
+      "sha256": "60d5eb8ee23c6366c8206cd8674436d8bb9c35ecef9d753c636c84d283a91246"
+    },
+    "macos/repeat/summary.md": {
+      "archive": "krygo-lists-macOS-ARM64",
+      "member": "repeat/summary.md",
+      "sha256": "4a2e52efd59533aa55013511f194a7acb668a0b45a9b256d0cb88e394bfec2eb"
+    },
+    "macos/rust/samples.json": {
+      "archive": "krygo-c11-macOS-ARM64",
+      "member": "rust/samples.json",
+      "sha256": "ffa0b848c152b1636600f43419182be4e9f3c3e8f93a25b301985fcb07d9cce0"
+    },
+    "macos/rust/summary.md": {
+      "archive": "krygo-c11-macOS-ARM64",
+      "member": "rust/summary.md",
+      "sha256": "83975637c126aceef451a59f040113b9e356574e84e90c8344c4936004da9cec"
+    },
+    "macos/stable/large/samples.json": {
+      "archive": "krygo-lists-macOS-ARM64",
+      "member": "stable/large/samples.json",
+      "sha256": "d20a52f67e371e35f4272869084c50e7399d44b21ba5f8222f23de9925bd9e07"
+    },
+    "macos/stable/large/summary.md": {
+      "archive": "krygo-lists-macOS-ARM64",
+      "member": "stable/large/summary.md",
+      "sha256": "90539d7e026098e46d6dfe21a68f3d061a8403209b1a4e461c8652180c61d8db"
+    },
+    "macos/stable/programs/samples.json": {
+      "archive": "krygo-lists-macOS-ARM64",
+      "member": "stable/programs/samples.json",
+      "sha256": "bb179304519c0bab82e79c473c0b25fbfd8d1210a5448d9686e5dda0f0622426"
+    },
+    "macos/stable/programs/summary.md": {
+      "archive": "krygo-lists-macOS-ARM64",
+      "member": "stable/programs/summary.md",
+      "sha256": "d6ce2b4007619cca93b39f0656b1743b784c4f5aba23018a46c095a5f46ad38c"
+    },
+    "macos/tools/samples.json": {
+      "archive": "krygo-c11-macOS-ARM64",
+      "member": "tools/samples.json",
+      "sha256": "1d77a0816b80fbc4ef91dbc24bff838b6ba1dd0819cbe347c3abd5af647e4d6c"
+    },
+    "macos/tools/summary.md": {
+      "archive": "krygo-c11-macOS-ARM64",
+      "member": "tools/summary.md",
+      "sha256": "aaff579b7d1c3b23625eab010017a32b3a93b318f91cd1a3cce2d03d96ee4d58"
+    },
+    "macos/vertice/samples.json": {
+      "archive": "krygo-c11-macOS-ARM64",
+      "member": "vertice/samples.json",
+      "sha256": "ccf6118f0fff1b52fb9dcaf4e1d20d229b431fdeffe4e9f1079712d05df87c5b"
+    },
+    "macos/vertice/summary.md": {
+      "archive": "krygo-c11-macOS-ARM64",
+      "member": "vertice/summary.md",
+      "sha256": "a25a5a6a617d11cb91a7ba80da906c2c33ed38d7d51613e7572abf138778707b"
+    },
+    "windows/api.json": {
+      "archive": "scenarios-Windows-X64",
+      "member": "api.json",
+      "sha256": "34d3a26605add846e6bd4389cf93c4f23b271df882b45f6303caf6371a378edf"
+    },
+    "windows/build.json": {
+      "archive": "replica-Windows-X64",
+      "member": "build.json",
+      "sha256": "bcb997a54e8d7e7c1e28868c4a44270a25f9dc5d576bdcdf85672d8d7be29dcc"
+    },
+    "windows/edits.json": {
+      "archive": "scenarios-Windows-X64",
+      "member": "edits.json",
+      "sha256": "c0afd1a2e49b6a8d8187382f29efd1bc71594602eae6a94ca8cf1ccdb9113a0b"
+    },
+    "windows/host/samples.json": {
+      "archive": "krygo-c11-Windows-X64",
+      "member": "samples.json",
+      "sha256": "c3d19a4f06a2ed79085dc359c5f287fa7c56299dc92ab1430d35749130fe071c"
+    },
+    "windows/host/summary.md": {
+      "archive": "krygo-c11-Windows-X64",
+      "member": "summary.md",
+      "sha256": "fdc6299cd80a98d5ba7d79fa3a454e994d0061b30c544d486e41ece05f41eece"
+    },
+    "windows/large/samples.json": {
+      "archive": "krygo-lists-Windows-X64",
+      "member": "large/samples.json",
+      "sha256": "d9503ebfc8e2e0faa62fe9588197665f0143d1f82cbf54afae2f33937251d238"
+    },
+    "windows/large/summary.md": {
+      "archive": "krygo-lists-Windows-X64",
+      "member": "large/summary.md",
+      "sha256": "8eb711ef5302c262608935345e5ac77d56f43899eef8a7db2920438be3365e62"
+    },
+    "windows/native/samples.json": {
+      "archive": "krygo-c11-Windows-X64",
+      "member": "native/samples.json",
+      "sha256": "cf7ed88d037eb46656ad5903794a816c1f8fbb9cd783821f9ce7e46db2c8bd95"
+    },
+    "windows/native/summary.md": {
+      "archive": "krygo-c11-Windows-X64",
+      "member": "native/summary.md",
+      "sha256": "28cab5a10eb1794f7380490473847ce10b18ed2e9e4bd39d4f593d0a585c810a"
+    },
+    "windows/original/samples.json": {
+      "archive": "krygo-lists-Windows-X64",
+      "member": "original/samples.json",
+      "sha256": "0dab65c8b13f1262c6025870152956149d384d5129bf1795e6798649e3ca3a6c"
+    },
+    "windows/original/summary.md": {
+      "archive": "krygo-lists-Windows-X64",
+      "member": "original/summary.md",
+      "sha256": "d62360e5f8e2027a6ad400283ba5a4f4e8c12cb9e8cf62e955f39ed8df1e93db"
+    },
+    "windows/rebuild.json": {
+      "archive": "krygo-lists-Windows-X64",
+      "member": "rebuild.json",
+      "sha256": "147b6a9e936ab009c86e45199b924eb5a26335e2e570884016a3ecd39f1abd71"
+    },
+    "windows/repeat/samples.json": {
+      "archive": "krygo-lists-Windows-X64",
+      "member": "repeat/samples.json",
+      "sha256": "5ccfd3d67bc710920e9ae86a1852fc485137b6e4c82cc1055b24d9c243ee020f"
+    },
+    "windows/repeat/summary.md": {
+      "archive": "krygo-lists-Windows-X64",
+      "member": "repeat/summary.md",
+      "sha256": "8ddba123d55b3372497d0ed5db47f167ca67baa1ee9d60b8b7761eb578f6e046"
+    },
+    "windows/rust/samples.json": {
+      "archive": "krygo-c11-Windows-X64",
+      "member": "rust/samples.json",
+      "sha256": "0107802dfc60aa99709f555081319c6a1db90a08173358e123427df83ce58fd9"
+    },
+    "windows/rust/summary.md": {
+      "archive": "krygo-c11-Windows-X64",
+      "member": "rust/summary.md",
+      "sha256": "f453d6aba80b4dd8ef39f95df120a09a3aaebbd822f407cdcb32a4d79106c728"
+    },
+    "windows/stable/large/samples.json": {
+      "archive": "krygo-lists-Windows-X64",
+      "member": "stable/large/samples.json",
+      "sha256": "fd967101534086a3a42b9bc2158317dca56bde45fb239abb445fbad2fdeaae4c"
+    },
+    "windows/stable/large/summary.md": {
+      "archive": "krygo-lists-Windows-X64",
+      "member": "stable/large/summary.md",
+      "sha256": "645524efc6f709d26db6f828d0433a33e178cd088bd95c5c7c5cb6a03747db43"
+    },
+    "windows/stable/programs/samples.json": {
+      "archive": "krygo-lists-Windows-X64",
+      "member": "stable/programs/samples.json",
+      "sha256": "6206b89a6ae0125c512aeb022c1d431fa786daf9eb68a06b277be95eedf44674"
+    },
+    "windows/stable/programs/summary.md": {
+      "archive": "krygo-lists-Windows-X64",
+      "member": "stable/programs/summary.md",
+      "sha256": "3eeadc870f5aed1c299263e44ac0fdf6ed716bc17387e49c81c5590012e61679"
+    },
+    "windows/tools/samples.json": {
+      "archive": "krygo-c11-Windows-X64",
+      "member": "tools/samples.json",
+      "sha256": "6bde4164b298745becf43694d0f9663eccc8978842bde40f7b388babac9d78e7"
+    },
+    "windows/tools/summary.md": {
+      "archive": "krygo-c11-Windows-X64",
+      "member": "tools/summary.md",
+      "sha256": "dd3f7bb5a6c4ef25cfa5d5460fc44f175eb283853b014898d5c044bb84fc7ea1"
+    },
+    "windows/vertice/samples.json": {
+      "archive": "krygo-c11-Windows-X64",
+      "member": "vertice/samples.json",
+      "sha256": "f9fd9fb2c5842bdc05a7a349a875dfd3389d45264e5d389f7fcd3f988e20ec2a"
+    },
+    "windows/vertice/summary.md": {
+      "archive": "krygo-c11-Windows-X64",
+      "member": "vertice/summary.md",
+      "sha256": "9072b63c0d429aa93a2c85bad72d45f76d4541c795c1bc7ee9b97fb58f3b058d"
+    }
+  },
+  "head": "5dc627fc021d05fa3e9189125dee16c3c31b3161",
+  "run": 50686344465
+}

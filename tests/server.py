@@ -7,6 +7,7 @@ import shutil
 import socket
 import subprocess
 import tempfile
+import time
 
 CLI = Path("target/debug/krygo.exe" if os.name == "nt" else "target/debug/krygo").resolve()
 ADDR = "127.0.0.1:0"
@@ -14,7 +15,13 @@ ADDR = "127.0.0.1:0"
 
 def raw(port, message):
     with socket.create_connection(("127.0.0.1", port), timeout=5) as s:
-        s.sendall(message)
+        if isinstance(message, tuple):
+            for part in message:
+                s.sendall(part)
+                time.sleep(0.01)
+            message = b"".join(message)
+        else:
+            s.sendall(message)
         with s.makefile("rb") as stream:
             status = int(stream.readline().split()[1])
             headers = bytearray()
@@ -31,6 +38,9 @@ def raw(port, message):
                 length = 0
             body = stream.read(length)
             assert len(body) == length
+            # A reset can discard the error reply when the framing limit
+            # leaves part of the client's write unread in the socket.
+            assert stream.read(1) == b"", ("missing EOF", status)
             return status, bytes(headers) + body
 
 
@@ -63,11 +73,17 @@ fn route(req: HttpRequest) -> HttpReply {
     if req.path == "/injection" {
         return HttpReply(status: 200, headers: {"X-Bad": "a\r\nb"}, body: "unsafe")
     }
+    if req.path == "/framing" {
+        return HttpReply(status: 200, headers: {"cOnTeNt-LeNgTh": "0"}, body: "unsafe")
+    }
+    if req.path == "/duplicate" {
+        return HttpReply(status: 200, headers: {"Tag": "1", "tag": "2"}, body: "unsafe")
+    }
     let tag = req.headers["x-name"].unwrap_or("-")
     return HttpReply(status: 201, headers: {"X-Result": "ok"}, body: "{req.method}|{req.path}|{req.query}|{tag}|{req.body}")
 }
 fn main() uses Console, Listen {
-    match http::serve("127.0.0.1:0", 8, route) {
+    match http::serve("127.0.0.1:0", 15, route) {
         Ok(n) => { print(n) }
         Err(msg) => { print(msg) }
     }
@@ -83,19 +99,35 @@ fn main() uses Console, Listen {
         status, response = raw(address, line + b"X-Name: M\r\nContent-Length: 5\r\n\r\n" + body)
         assert status == 201 and response.endswith(b"POST|/cup|lap=2|M|" + body), response
         assert b"X-Result: ok" in response
+        # Split the frame delimiter and a multibyte code point across writes.
+        parts = (line + b"Content-Length: 5\r\n\r", b"\n" + body[:3], body[3:])
+        status, split = raw(address, parts)
+        assert status == 201 and split.endswith(b"POST|/cup|lap=2|-|" + body), split
         status, head = raw(address, b"HEAD / HTTP/1.1\r\nHost: test\r\n\r\n")
         assert status == 201 and head.endswith(b"\r\n\r\n")
         for data, expected in [
             (b"GET / HTTP/1.1\r\n\r\n", 400),
             (line + b"Content-Length: 0\r\nContent-Length: 2\r\n\r\n", 400),
+            (line + b"Content-Length: 1\r\n\r\n\xff", 400),
             (line + b"Transfer-Encoding: chunked\r\n\r\n", 400),
             (line + b"Content-Length: 1048577\r\n\r\n", 413),
+            (line + b"Content-Length: 1048577\r\n\r\n" + b"x" * 12288, 413),
             (line + b"X: " + b"x" * 16384 + b"\r\n\r\n", 431),
+            (b"GET /framing HTTP/1.1\r\nHost: test\r\n\r\n", 500),
+            (b"GET /duplicate HTTP/1.1\r\nHost: test\r\n\r\n", 500),
             (b"GET /injection HTTP/1.1\r\nHost: test\r\n\r\n", 500),
         ]:
             assert raw(address, data)[0] == expected, expected
+        # Reusing a frame after an invalid reply or an oversized allocation
+        # must not leak any previous headers or payload to a later client.
+        large = b"secret" * 4096
+        status, big = raw(address, line + b"Content-Length: 24576\r\n\r\n" + large)
+        assert status == 201 and big.endswith(large)
+        status, small = raw(address, b"GET /ok HTTP/1.1\r\nHost: test\r\n\r\n")
+        assert status == 201 and small.split(b"\r\n\r\n")[1] == b"GET|/ok||-|", small
+        assert b"secret" not in small and b"unsafe" not in small
         out, err = server.communicate(timeout=5)
-        assert server.returncode == 0 and out.strip() == b"8", (out, err)
+        assert server.returncode == 0 and out.strip() == b"15", (out, err)
     finally:
         if server.poll() is None:
             server.kill()

@@ -8,6 +8,8 @@ Baixe a [versão estável mais recente](https://github.com/Personed/Krygo/releas
 
 A [versão candidata](1.1.md) traz checagem por função, diagnósticos incrementais, servidor de linguagem e novos comandos para pacotes e monorepos. Compile a branch com `cargo build --release --locked`. Use `krygo lsp` com Node.js 20 ou superior. A extensão do VS Code já inclui o serviço de linguagem.
 
+Nos [testes com 60 pares de edições por sistema](../benchmarks/results/v1.1.0-perf/README.md), o tempo mediano para verificar uma alteração em um módulo de 1.936 funções caiu **74,9% no Linux, 42,2% no Windows e 45,9% no macOS** em relação à v1.0.2. O cache desse projeto caiu de 237.892 bytes na primeira candidata para 16.318 bytes. Na v1.0.2, ocupava 9.083 bytes. O relatório inclui o tamanho do compilador, o tempo de compilação, a repetição em máquinas independentes e a latência HTTP.
+
 ## Versão estável · Krygo 1.0.2
 
 [Linux x86-64](https://github.com/Personed/Krygo/releases/download/v1.0.2/krygo-1.0.2-linux-x86_64.zip) · [Windows x86-64](https://github.com/Personed/Krygo/releases/download/v1.0.2/krygo-1.0.2-windows-x86_64.zip) · [macOS ARM64](https://github.com/Personed/Krygo/releases/download/v1.0.2/krygo-1.0.2-macos-arm64.zip) · [VS Code](https://github.com/Personed/Krygo/releases/download/v1.0.2/krygo-1.0.2.vsix) · [SHA256SUMS](https://github.com/Personed/Krygo/releases/download/v1.0.2/SHA256SUMS)
