@@ -109,3 +109,68 @@ fn unchanged_bytes_do_not_bypass_import_path_checks() {
     std::os::unix::fs::symlink(other.0.join("main.kg"), &file).unwrap();
     assert!(compare(&p, None, None).contains("E080"));
 }
+
+#[test]
+fn simultaneous_edits_cover_row_and_column_crossings_and_resize() {
+    let p = Project::new("import scores fn main() uses Console {print(scores::f00())}");
+    let source = (0..90)
+        .map(|i| format!("pub fn f{i:02}()->Int{{return {i:02}}}\n"))
+        .collect::<String>();
+    p.write("scores.kg", &source);
+    compare(&p, None, Some("checked"));
+    let changed = source
+        .replace("return 00", "return 11")
+        .replace("return 11}", "return 18}");
+    p.write("scores.kg", &changed);
+    compare(&p, None, Some("checked 1, reused 1"));
+    for bad in [
+        "return 00",
+        "return 01",
+        "return 10",
+        "return 11",
+        "return 89",
+    ] {
+        let invalid = source.replace(bad, "return no");
+        p.write("scores.kg", &invalid);
+        assert!(compare(&p, None, None).contains("scores.kg"));
+    }
+    // Deletions, insertions, UTF-8 and braces in comments can move several boundaries.
+    let resized = source
+        .replace("return 01", "return 2")
+        .replace("return 89", "// } 🏁\n return 1000");
+    p.write("scores.kg", &resized);
+    compare(&p, None, Some("checked 1, reused 1"));
+    p.write("scores.kg", &source);
+    compare(&p, None, Some("checked 1, reused 1"));
+    p.write("scores.kg", &source.replace("return 50", "return false"));
+    compare(&p, None, None);
+    p.write("scores.kg", &source);
+    compare(&p, None, Some("reused"));
+}
+
+#[test]
+fn incremental_name_filter_keeps_ambiguity_aliases_private_names_and_effects() {
+    let root = "import a import b import c as alias fn main() uses Console {print(a::f(1))}";
+    let p = Project::new(root);
+    p.write("a.kg", "pub fn f(n:Int)->Int{return n}");
+    p.write(
+        "b.kg",
+        "pub fn f(n:Int)->Int{return n+2}\nfn hidden()->Int{return 1}",
+    );
+    p.write("c.kg", "pub fn next(n:Int)->Int{return n+1}");
+    compare(&p, None, Some("checked"));
+    let alias = root.replace("a::f(1)", "alias::next(10)");
+    compare(&p, Some(&alias), Some("checked 1, reused 3"));
+    for expr in [
+        "f(0)",
+        "b::hidden()",
+        "next(2)",
+        "alias::next(false)",
+        "alias::missing(1)",
+    ] {
+        compare(&p, Some(&root.replace("a::f(1)", expr)), None);
+    }
+    compare(&p, Some(&alias), Some("reused"));
+    p.write("a.kg", "pub fn f(n:Int)->Int{print(n) return n}");
+    assert!(compare(&p, Some(&alias), None).contains("E040"));
+}

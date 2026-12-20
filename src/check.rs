@@ -143,6 +143,9 @@ pub(crate) fn check_body(
     body: &ast::Block,
 ) -> Result<()> {
     let signature = index.map(|i| &table.functions[i]);
+    if signature.is_some_and(|sig| expression::scalar_return(sig, body)) {
+        return Ok(());
+    }
     let mut cx = Context::new(table, signature);
     if let Some(sig) = signature {
         // Symbols::collect has already validated the parameter declarations.

@@ -6,13 +6,13 @@ use crate::{
 };
 use std::collections::{HashMap, HashSet};
 
-#[derive(serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[derive(PartialEq, Eq)]
 struct Declaration {
     internal: String,
     public: bool,
 }
 
-#[derive(Default, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[derive(Default, PartialEq, Eq)]
 struct Scope {
     names: HashMap<String, Declaration>,
     // 0.2 imports open public names. An explicit alias only binds the namespace.
@@ -20,7 +20,7 @@ struct Scope {
     open: Vec<usize>,
     standard: HashMap<String, String>,
 }
-#[derive(Default, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[derive(Default, PartialEq, Eq)]
 pub(crate) struct Access {
     owners: HashMap<String, (usize, bool)>,
     scopes: Vec<Scope>,
@@ -191,7 +191,7 @@ impl Project {
             .map(|d| (&mut d.name, d.exported))
             .chain(m.functions.iter_mut().map(|f| (&mut f.name, f.exported)))
         {
-            if n.text.starts_with("__kg_mod_") || scope.names.contains_key(&n.text) {
+            if n.text.starts_with("__kg_mod_") {
                 return Err(n.at.error(
                     "E020",
                     format!("duplicate or reserved declaration '{}'", n.text),
@@ -200,23 +200,27 @@ impl Project {
             if n.text == "main" && id != 0 {
                 return Err(n.at.error("E024", "main belongs in the root"));
             }
-            let original = if self.access.owners.contains_key(&n.text) {
+            let slot = match scope.names.entry(n.text.clone()) {
+                std::collections::hash_map::Entry::Occupied(_) => {
+                    return Err(n.at.error(
+                        "E020",
+                        format!("duplicate or reserved declaration '{}'", n.text),
+                    ));
+                }
+                std::collections::hash_map::Entry::Vacant(slot) => slot,
+            };
+            if self.access.owners.contains_key(&n.text) {
                 let prefix = prefix.get_or_insert_with(|| format!("__kg_mod_{id}_"));
                 let mut internal = String::with_capacity(prefix.len() + n.text.len());
                 internal.push_str(prefix);
                 internal.push_str(&n.text);
-                std::mem::replace(&mut n.text, internal)
-            } else {
-                n.text.clone()
-            };
+                n.text = internal;
+            }
             self.access.owners.insert(n.text.clone(), (id, public));
-            scope.names.insert(
-                original,
-                Declaration {
-                    internal: n.text.clone(),
-                    public,
-                },
-            );
+            slot.insert(Declaration {
+                internal: n.text.clone(),
+                public,
+            });
         }
         self.access.scopes.push(scope);
         let mut seen = HashSet::new();

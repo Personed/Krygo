@@ -457,7 +457,7 @@ fn run(args: Vec<OsString>) -> Result<u8> {
     let mut imports: Vec<(PathBuf, String)> = Vec::new();
     let mut names = vec![];
     let failures = if cmd == "check" && json && cache.enabled() {
-        let key = format!("diagnostic-1 {file:?} {packages:?}");
+        let key = format!("diagnostic-2 {file:?} {packages:?}");
         if let Some(output) = cache.diagnostic(key.as_bytes(), &project, &src) {
             eprintln!("incremental check: reused diagnostic");
             println!("{output}");
@@ -488,7 +488,14 @@ fn run(args: Vec<OsString>) -> Result<u8> {
     if cmd == "symbols" {
         let symbols = krygo::project_symbols(root, &src, &packages, load)
             .map_err(|d| format!("{}: {}", d.code, d.message))?;
+        let mut quoted_paths = Vec::new();
         if json {
+            quoted_paths.push(json_string(&file.to_string_lossy()));
+            quoted_paths.extend(
+                imports
+                    .iter()
+                    .map(|(path, _)| json_string(&path.to_string_lossy())),
+            );
             print!("[");
         }
         for (i, s) in symbols.iter().enumerate() {
@@ -501,7 +508,7 @@ fn run(args: Vec<OsString>) -> Result<u8> {
             if json {
                 print!("{}{{\"file\":{},\"line\":{},\"column\":{},\"kind\":\"{}\",\"name\":{},\"public\":{}}}",
                     if i == 0 { "" } else { "," },
-                    json_string(&path.to_string_lossy()), pos.line, pos.column,
+                    quoted_paths[pos.file], pos.line, pos.column,
                     s.kind, json_string(&s.name), s.public
                 );
             } else {
@@ -542,7 +549,7 @@ fn run(args: Vec<OsString>) -> Result<u8> {
         return Ok(0);
     }
     let code = if cmd == "check" && cache.enabled() {
-        let key = format!("check-4 {file:?} {packages:?}");
+        let key = format!("check-5 {file:?} {packages:?}");
         let previous = cache.check_record(key.as_bytes(), |prefix| {
             krygo::check_unchanged(root, &src, prefix, |id, name| read(Some(id), name))
         });

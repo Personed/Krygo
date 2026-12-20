@@ -3,7 +3,7 @@
 use crate::Pos;
 use std::fmt;
 
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Ty {
     Int,
     Float,
@@ -69,7 +69,7 @@ impl Ty {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Generic {
     pub name: String,
     pub key: bool,
@@ -87,19 +87,19 @@ pub struct Program {
     pub functions: Vec<Function>,
     pub tests: Vec<(String, Block)>,
 }
-#[derive(Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Data {
     pub name: String,
     pub params: Vec<Generic>,
     pub shape: Shape,
 }
-#[derive(Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum Shape {
     Opaque,
     Record(Vec<(String, Ty)>),
     Enum(Vec<(String, Vec<Ty>)>),
 }
-#[derive(Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Signature {
     pub name: String,
     pub generics: Vec<Generic>,
@@ -107,7 +107,7 @@ pub struct Signature {
     pub result: Ty,
     pub effects: Vec<Effect>,
 }
-#[derive(Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Effect {
     Console,
     Clock,

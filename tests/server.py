@@ -7,6 +7,7 @@ import shutil
 import socket
 import subprocess
 import tempfile
+import time
 
 CLI = Path("target/debug/krygo.exe" if os.name == "nt" else "target/debug/krygo").resolve()
 ADDR = "127.0.0.1:0"
@@ -14,7 +15,13 @@ ADDR = "127.0.0.1:0"
 
 def raw(port, message):
     with socket.create_connection(("127.0.0.1", port), timeout=5) as s:
-        s.sendall(message)
+        if isinstance(message, tuple):
+            for part in message:
+                s.sendall(part)
+                time.sleep(0.01)
+            message = b"".join(message)
+        else:
+            s.sendall(message)
         with s.makefile("rb") as stream:
             status = int(stream.readline().split()[1])
             headers = bytearray()
@@ -67,7 +74,7 @@ fn route(req: HttpRequest) -> HttpReply {
     return HttpReply(status: 201, headers: {"X-Result": "ok"}, body: "{req.method}|{req.path}|{req.query}|{tag}|{req.body}")
 }
 fn main() uses Console, Listen {
-    match http::serve("127.0.0.1:0", 8, route) {
+    match http::serve("127.0.0.1:0", 10, route) {
         Ok(n) => { print(n) }
         Err(msg) => { print(msg) }
     }
@@ -83,11 +90,16 @@ fn main() uses Console, Listen {
         status, response = raw(address, line + b"X-Name: M\r\nContent-Length: 5\r\n\r\n" + body)
         assert status == 201 and response.endswith(b"POST|/cup|lap=2|M|" + body), response
         assert b"X-Result: ok" in response
+        # Split the frame delimiter and a multibyte code point across writes.
+        parts = (line + b"Content-Length: 5\r\n\r", b"\n" + body[:3], body[3:])
+        status, split = raw(address, parts)
+        assert status == 201 and split.endswith(b"POST|/cup|lap=2|-|" + body), split
         status, head = raw(address, b"HEAD / HTTP/1.1\r\nHost: test\r\n\r\n")
         assert status == 201 and head.endswith(b"\r\n\r\n")
         for data, expected in [
             (b"GET / HTTP/1.1\r\n\r\n", 400),
             (line + b"Content-Length: 0\r\nContent-Length: 2\r\n\r\n", 400),
+            (line + b"Content-Length: 1\r\n\r\n\xff", 400),
             (line + b"Transfer-Encoding: chunked\r\n\r\n", 400),
             (line + b"Content-Length: 1048577\r\n\r\n", 413),
             (line + b"X: " + b"x" * 16384 + b"\r\n\r\n", 431),
@@ -95,7 +107,7 @@ fn main() uses Console, Listen {
         ]:
             assert raw(address, data)[0] == expected, expected
         out, err = server.communicate(timeout=5)
-        assert server.returncode == 0 and out.strip() == b"8", (out, err)
+        assert server.returncode == 0 and out.strip() == b"10", (out, err)
     finally:
         if server.poll() is None:
             server.kill()

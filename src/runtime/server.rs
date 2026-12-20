@@ -75,7 +75,7 @@ fn request_head(head: &str) -> Result<(Data_HttpRequest, usize), u16> {
     ))
 }
 
-fn receive_frame(stream: &mut Connection) -> Result<String, u16> {
+fn receive_frame(stream: &mut Connection) -> Result<(String, Data_HttpRequest), u16> {
     let mut buf = Vec::new();
     let mut required = None;
     loop {
@@ -96,17 +96,20 @@ fn receive_frame(stream: &mut Connection) -> Result<String, u16> {
                     return Err(431);
                 }
                 let head = std::str::from_utf8(&buf[..end]).map_err(|_| 400u16)?;
-                let (_, length) = request_head(head)?;
-                required = Some(end + 4 + length);
+                let (req, length) = request_head(head)?;
+                required = Some((req, end + 4, end + 4 + length));
             } else if buf.len() >= HEADER_LIMIT {
                 return Err(431);
             }
         }
-        if let Some(size) = required {
+        if let Some((mut req, start, size)) = required {
             if buf.len() >= size {
                 buf.truncate(size);
-                return String::from_utf8(buf).map_err(|_| 400);
+                let data = String::from_utf8(buf).map_err(|_| 400u16)?;
+                req.field_body = data[start..].to_owned();
+                return Ok((data, req));
             }
+            required = Some((req, start, size));
         }
     }
 }
@@ -169,10 +172,19 @@ fn wire_reply(resp: Data_HttpReply, head: bool) -> Option<String> {
         return None;
     }
     let mut seen = std::collections::BTreeSet::new();
-    let mut out = format!(
+    let empty = matches!(status, 204 | 304);
+    let payload = if empty || head {
+        0
+    } else {
+        resp.field_body.len()
+    };
+    let mut out = String::with_capacity(128 + payload);
+    write!(
+        out,
         "HTTP/1.1 {status} {}\r\nConnection: close\r\n",
         reason(status)
-    );
+    )
+    .unwrap();
     for (name, value) in resp.field_headers {
         let key = name.to_ascii_lowercase();
         if !http_token(&name)
@@ -190,7 +202,6 @@ fn wire_reply(resp: Data_HttpReply, head: bool) -> Option<String> {
             return None;
         }
     }
-    let empty = matches!(status, 204 | 304);
     if !empty {
         write!(out, "Content-Length: {}\r\n", resp.field_body.len()).unwrap()
     }
@@ -238,6 +249,7 @@ impl Runtime {
         let mut served = 0;
         while limit == 0 || served < limit {
             let mut connection = None;
+            let mut parsed = None;
             let frame = self.exchange("server.request", &[], || {
                 let (stream, _) = socket
                     .as_ref()
@@ -247,11 +259,20 @@ impl Runtime {
                 let mut stream = self.transport.wrap(stream)?;
                 let result = receive_frame(&mut stream);
                 connection = Some(stream);
-                result.map_err(|code| code.to_string())
+                result
+                    .map(|(data, req)| {
+                        parsed = Some(req);
+                        data
+                    })
+                    .map_err(|code| code.to_string())
             });
             let (response, head) = match frame {
                 Ok(data) => {
-                    let request = parse_frame(&data)?;
+                    // Replay skips the exchange closure. Only traces need parsing here.
+                    let request = match parsed {
+                        Some(req) => req,
+                        None => parse_frame(&data)?,
+                    };
                     let head = request.field_method == "HEAD";
                     (handler(self, request), head)
                 }

@@ -118,7 +118,7 @@ fn workspace(mut args: &[&str]) -> Result<()> {
     let aggregate = selected.is_none()
         && args.contains(&"--json")
         && matches!(command, "check" | "outdated" | "bench");
-    let mut reports = BTreeMap::new();
+    let mut reports = Vec::new();
     for (name, dir) in members {
         if selected.is_some_and(|n| n != name) {
             continue;
@@ -138,22 +138,27 @@ fn workspace(mut args: &[&str]) -> Result<()> {
             .stderr(std::process::Stdio::inherit())
             .output()
             .map_err(|e| format!("{name}: {e}"))?;
-        let report = serde_json::from_slice::<serde_json::Value>(&output.stdout);
+        // Only the current executable produces these JSON values. Forward
+        // its complete document, keeping number precision and escaping intact.
+        let report = std::str::from_utf8(&output.stdout)
+            .map_err(|e| format!("{name}: {e}"))?
+            .trim();
+        let report = if report.is_empty() && !output.status.success() {
+            r#"{"ok":false}"#
+        } else {
+            report
+        };
+        if report.is_empty() {
+            return Err(format!("{name}: missing JSON output"));
+        }
+        reports.push(format!("{}:{report}", json_string(&name)));
         if !output.status.success() {
-            reports.insert(
-                name.clone(),
-                report.unwrap_or(serde_json::json!({"ok":false})),
-            );
-            println!("{}", serde_json::json!(reports));
+            println!("{{{}}}", reports.join(","));
             return Err(format!("{name}: command failed ({})", output.status));
         }
-        reports.insert(
-            name.clone(),
-            report.map_err(|e| format!("{name}: invalid JSON: {e}"))?,
-        );
     }
     if aggregate {
-        println!("{}", serde_json::json!(reports));
+        println!("{{{}}}", reports.join(","));
     }
     Ok(())
 }
@@ -364,8 +369,7 @@ fn bench(mut args: &[&str]) -> Result<()> {
     let p95 = sorted[(count * 95).div_ceil(100) - 1];
     if json {
         println!(
-            "{}",
-            serde_json::json!({"build_ns":build,"samples_ns":times,"median_ns":median,"p95_ns":p95})
+            r#"{{"build_ns":{build},"samples_ns":{times:?},"median_ns":{median},"p95_ns":{p95}}}"#
         )
     } else {
         println!("{count} runs, median {median} ns, p95 {p95} ns, build {build} ns")

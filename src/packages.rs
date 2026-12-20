@@ -427,14 +427,21 @@ pub fn outdated(json: bool) -> Result<()> {
         let (_temp, commit) = fetch_revision(&src, None)?;
         if commit != pin.commit {
             if json {
-                rows.push(serde_json::json!({"name":name,"locked":pin.commit,"available":commit,"source":pin.source}))
+                use super::json_string as quote;
+                rows.push(format!(
+                    r#"{{"name":{},"locked":{},"available":{},"source":{}}}"#,
+                    quote(&name),
+                    quote(&pin.commit),
+                    quote(&commit),
+                    quote(&pin.source)
+                ))
             } else {
                 println!("{}\t{}\t{}", name, pin.commit, commit)
             }
         }
     }
     if json {
-        println!("{}", serde_json::Value::Array(rows))
+        println!("[{}]", rows.join(","))
     }
     Ok(())
 }
