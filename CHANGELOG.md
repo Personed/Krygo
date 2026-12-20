@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.0.1 · December 20, 2026
+
+[PR #12](https://github.com/Personed/Krygo/pull/12) makes the compiler smaller and speeds up project checks and generated programs. Rebuild existing projects to use the optimizations. The source language, project files, lockfiles and recordings remain compatible with 1.0.0.
+
+- The compiler packs the Rust and C sources it embeds. It borrows unescaped string literals and avoids repeated lookups when checking types and indexing modules.
+- The default Rust backend can keep just the last value of an append-only integer list. It can combine a list update and a sum in one pass when later code needs neither snapshot. Checked arithmetic preserves the order and source locations of errors.
+- Read-only integer map reductions can use the value at the current key directly. Programs also copy fewer strings and records and omit worker scheduling code when they do not import tasks.
+
+Across ten programs using the default backend, median build time fell by **8.8% on Linux, 6.9% on Windows and 6.5% on macOS** relative to 1.0.0. Median process time fell by **9.5%, 1.9% and 4.9%**, respectively. The compiler executable shrank by 1.6% to 2.4%. Small programs can be sensitive to process startup. See the [paired measurements and exceptions](benchmarks/results/v1.0.1/README.md) and the [upgrade guide](docs/compatibility.md).
+
 ## 1.0.0 · December 20, 2026
 
 [PR #11](https://github.com/Personed/Krygo/pull/11) improves build times and generated programs while keeping the source, project and trace formats from 0.9.2. Follow the [upgrade guide](docs/compatibility.md) to rebuild and replay an existing application.

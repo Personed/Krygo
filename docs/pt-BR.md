@@ -4,6 +4,12 @@ A Krygo compila arquivos `.kg` para executáveis nativos e WebAssembly. O compil
 
 Baixe a [versão estável mais recente](https://github.com/Personed/Krygo/releases/latest) para **Linux x86-64**, **Windows x86-64** ou **macOS ARM64**. Confira o ZIP com o `SHA256SUMS` da release, extraia o pacote e siga o `INSTALL.txt`. O `SHA256SUMS` dentro do ZIP permite conferir o executável. O destino padrão usa `rustc` e o linker para compilar programas.
 
+## Krygo 1.0.1
+
+[Baixe a 1.0.1](https://github.com/Personed/Krygo/releases/tag/v1.0.1) e recompile seus programas. Os projetos e as gravações da 1.0.0 continuam compatíveis. O compilador ocupa menos espaço e o backend Rust evita cópias de listas e buscas repetidas em mapas.
+
+Na [comparação com a 1.0.0](../benchmarks/results/v1.0.1/README.md), a redução mediana do tempo de compilação dos dez programas foi de **8,8% no Linux, 6,9% no Windows e 6,5% no macOS**. Na execução, as reduções foram de 9,5%, 1,9% e 4,9%, respectivamente. O comando `krygo check` levou de 13,4% a 30,7% menos tempo em um projeto de 49 módulos.
+
 ## Krygo 1.0.0
 
 Recompile seus projetos da 0.9.2 para usar as otimizações. Os arquivos `.kg`, o manifesto, as versões travadas em `krygo.lock` e as gravações `krygo-trace 1` mantêm os formatos anteriores. Confira a [migração para a 1.0](compatibility.md) e reproduza uma sessão conhecida antes de trocar o executável em uso.
@@ -26,7 +32,7 @@ Em um projeto com 49 módulos, a verificação após editar uma função em uma 
 
 ## Pacotes e ferramentas da 0.9.0
 
-O [catálogo Git](projects.md#package-registry) permite buscar bibliotecas pelo nome ou pela descrição. Em um projeto novo, experimente os comandos abaixo. Para consultar o catálogo da versão 1.0.0, acrescente `--rev v1.0.0` a `search` e `add`.
+O [catálogo Git](projects.md#package-registry) permite buscar bibliotecas pelo nome ou pela descrição. Em um projeto novo, experimente os comandos abaixo. Para consultar o catálogo da versão 1.0.1, acrescente `--rev v1.0.1` a `search` e `add`.
 
 ```sh
 krygo search championship

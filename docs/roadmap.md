@@ -2,6 +2,11 @@
 
 Krygo's goal is to keep effects visible as programs grow. For a proposed feature, consider how it reads, how failures are diagnosed and what a recording must contain to replay it. Future milestones are proposals without release dates.
 
+## Implemented in 1.0.1
+
+- The compiler packs embedded sources, borrows string tokens and reduces repeated name and type lookups.
+- The Rust backend eliminates intermediate lists and redundant map lookups when the original ordering and values can be preserved. The [comparison with 1.0.0](../benchmarks/results/v1.0.1/README.md) covers both short programs and larger inputs.
+
 ## Implemented in 1.0.0
 
 - [Upgrading from 0.9.2](compatibility.md) preserves source, manifest, lockfile and trace formats. Pull requests check replay in both directions on the three release platforms.

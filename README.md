@@ -26,6 +26,12 @@ test "names keep their accents" {
 
 This is [a complete program](examples/session.kg). The greeting has no external effects. The compiler checks that every caller of an effectful function declares the effects it uses, including indirect calls.
 
+## Krygo 1.0.1
+
+[Download 1.0.1](https://github.com/Personed/Krygo/releases/tag/v1.0.1) and rebuild your programs. Existing 1.0.0 projects and recordings need no changes. The compiler uses less disk space, checks projects faster and avoids redundant list copies and map lookups in generated Rust.
+
+In the [comparison with 1.0.0](benchmarks/results/v1.0.1/README.md), the median time to compile ten programs fell by **8.8% on Linux, 6.9% on Windows and 6.5% on macOS**. Running `krygo check` on a project with 49 modules took 13.4% to 30.7% less time.
+
 ## Krygo 1.0.0
 
 Rebuild your 0.9.2 projects to use the new optimizations. Existing source files, package locks and version 1 recordings keep their formats. See [upgrading to 1.0](docs/compatibility.md) for a replay check you can run before replacing an executable.
