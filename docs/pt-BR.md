@@ -4,17 +4,19 @@ A Krygo compila arquivos `.kg` para executáveis nativos e WebAssembly. O compil
 
 Baixe a [versão estável mais recente](https://github.com/Personed/Krygo/releases/latest) para **Linux x86-64**, **Windows x86-64** ou **macOS ARM64**. Confira o ZIP com o `SHA256SUMS` da release, extraia o pacote e siga o `INSTALL.txt`. O `SHA256SUMS` dentro do ZIP permite conferir o executável. O destino padrão usa `rustc` e o linker para compilar programas.
 
-## Em desenvolvimento · Krygo 1.1.0
+## Krygo 1.1.0
 
-A [versão candidata](1.1.md) traz checagem por função, diagnósticos incrementais, servidor de linguagem e novos comandos para pacotes e monorepos. Compile a branch com `cargo build --release --locked`. Use `krygo lsp` com Node.js 20 ou superior. A extensão do VS Code já inclui o serviço de linguagem.
+[Linux x86-64](https://github.com/Personed/Krygo/releases/download/v1.1.0/krygo-1.1.0-linux-x86_64.zip) · [Windows x86-64](https://github.com/Personed/Krygo/releases/download/v1.1.0/krygo-1.1.0-windows-x86_64.zip) · [macOS ARM64](https://github.com/Personed/Krygo/releases/download/v1.1.0/krygo-1.1.0-macos-arm64.zip) · [VS Code](https://github.com/Personed/Krygo/releases/download/v1.1.0/krygo-1.1.0.vsix) · [SHA256SUMS](https://github.com/Personed/Krygo/releases/download/v1.1.0/SHA256SUMS) · [Sigstore](https://github.com/Personed/Krygo/releases/download/v1.1.0/SHA256SUMS.sigstore.json) · [SBOM](https://github.com/Personed/Krygo/releases/download/v1.1.0/krygo-1.1.0.spdx.json)
 
-Nos [testes com 60 pares de edições por sistema](../benchmarks/results/v1.1.0-perf/README.md), o tempo mediano para verificar uma alteração em um módulo de 1.936 funções caiu **74,9% no Linux, 42,2% no Windows e 45,9% no macOS** em relação à v1.0.2. O cache desse projeto caiu de 237.892 bytes na primeira candidata para 16.318 bytes. Na v1.0.2, ocupava 9.083 bytes. O relatório inclui o tamanho do compilador, o tempo de compilação, a repetição em máquinas independentes e a latência HTTP.
+[Veja as notas da versão](https://github.com/Personed/Krygo/releases/tag/v1.1.0), [confira a assinatura](1.1.md#reproduce-and-verify) e [recompile seus programas](compatibility.md). A versão 1.1 mantém os formatos de arquivos, pacotes e gravações da série 1.0.
 
-## Versão estável · Krygo 1.0.2
+O [guia da versão 1.1](1.1.md) cobre a checagem por função, os diagnósticos incrementais e os comandos para pacotes e monorepos. Use `krygo lsp` com Node.js 20 ou superior. A extensão do VS Code já inclui o serviço de linguagem.
 
-[Linux x86-64](https://github.com/Personed/Krygo/releases/download/v1.0.2/krygo-1.0.2-linux-x86_64.zip) · [Windows x86-64](https://github.com/Personed/Krygo/releases/download/v1.0.2/krygo-1.0.2-windows-x86_64.zip) · [macOS ARM64](https://github.com/Personed/Krygo/releases/download/v1.0.2/krygo-1.0.2-macos-arm64.zip) · [VS Code](https://github.com/Personed/Krygo/releases/download/v1.0.2/krygo-1.0.2.vsix) · [SHA256SUMS](https://github.com/Personed/Krygo/releases/download/v1.0.2/SHA256SUMS)
+Nos [testes com 60 pares de edições por sistema](../benchmarks/results/v1.1.0-perf/README.md) da revisão `5dc627f`, o tempo mediano para verificar uma alteração em um módulo de 1.936 funções caiu **74,9% no Linux, 42,2% no Windows e 45,9% no macOS** em relação à v1.0.2. O cache desse projeto caiu de 237.892 bytes na primeira candidata para 16.318 bytes. Na v1.0.2, ocupava 9.083 bytes. O relatório inclui o tamanho do compilador, o tempo de compilação, a repetição em máquinas independentes e a latência HTTP.
 
-[Veja as notas da versão](https://github.com/Personed/Krygo/releases/tag/v1.0.2) e [recompile seus programas](compatibility.md) para aproveitar as otimizações. Os projetos e as gravações da série 1.0 continuam compatíveis.
+## Krygo 1.0.2
+
+[Baixe a 1.0.2](https://github.com/Personed/Krygo/releases/tag/v1.0.2).
 
 Em relação à v1.0.1, a redução no tempo para atualizar e somar uma lista de 2.097.152 itens variou **de 22,5% a 65,9%** nos testes em Linux, Windows e macOS. O campeonato do Vértice com 720 corridas levou de 14,9% a 21,4% menos tempo. O tempo do `fib` caiu 11,2% no Linux e o do `race` caiu 41,3% no macOS ARM64. As medições usam o backend padrão e incluem a inicialização do processo. [Veja as comparações com a PR #13 e a v1.0.1, os custos de compilação e as amostras](../benchmarks/results/pr-14/README.md).
 
@@ -46,7 +48,7 @@ Em um projeto com 49 módulos, a verificação após editar uma função em uma 
 
 ## Pacotes e ferramentas da 0.9.0
 
-O [catálogo Git](projects.md#package-registry) permite buscar bibliotecas pelo nome ou pela descrição. Em um projeto novo, experimente os comandos abaixo. Para consultar o catálogo da versão 1.0.2, acrescente `--rev v1.0.2` a `search` e `add`.
+O [catálogo Git](projects.md#package-registry) permite buscar bibliotecas pelo nome ou pela descrição. Em um projeto novo, experimente os comandos abaixo. Para consultar o catálogo da versão 1.1.0, acrescente `--rev v1.1.0` a `search` e `add`.
 
 ```sh
 krygo search championship

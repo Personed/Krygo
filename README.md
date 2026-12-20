@@ -26,17 +26,19 @@ test "names keep their accents" {
 
 This is [a complete program](examples/session.kg). The greeting has no external effects. The compiler checks that every caller of an effectful function declares the effects it uses, including indirect calls.
 
-## Krygo 1.1.0 candidate
+## Krygo 1.1.0
 
-[Try the 1.1 workflow](docs/1.1.md) for function-level checks, the language server, project commands and reproducible builds. Build this branch from source or download its CI artifacts.
+[Linux x86-64](https://github.com/Personed/Krygo/releases/download/v1.1.0/krygo-1.1.0-linux-x86_64.zip) · [Windows x86-64](https://github.com/Personed/Krygo/releases/download/v1.1.0/krygo-1.1.0-windows-x86_64.zip) · [macOS ARM64](https://github.com/Personed/Krygo/releases/download/v1.1.0/krygo-1.1.0-macos-arm64.zip) · [VS Code](https://github.com/Personed/Krygo/releases/download/v1.1.0/krygo-1.1.0.vsix) · [SHA256SUMS](https://github.com/Personed/Krygo/releases/download/v1.1.0/SHA256SUMS) · [Sigstore](https://github.com/Personed/Krygo/releases/download/v1.1.0/SHA256SUMS.sigstore.json) · [SBOM](https://github.com/Personed/Krygo/releases/download/v1.1.0/krygo-1.1.0.spdx.json)
 
-In [60 paired edits per platform](benchmarks/results/v1.1.0-perf/README.md), checking one changed function in a 1,936-function module took **74.9% less time on Linux, 42.2% less on Windows and 45.9% less on macOS** than with 1.0.2. The cache for that project now occupies 16,318 bytes, down from 237,892 in the first candidate. The 1.0.2 cache used 9,083 bytes. The report covers compiler size, clean builds, independent repeats and HTTP latency.
+[Read the release notes](https://github.com/Personed/Krygo/releases/tag/v1.1.0), [verify the signature](docs/1.1.md#reproduce-and-verify) and [rebuild your programs](docs/compatibility.md). Krygo 1.1 preserves 1.0 source, package and recording formats.
 
-## Stable download · Krygo 1.0.2
+The [1.1 guide](docs/1.1.md) covers function-level checks, the language server, workspace commands and reproducible builds. Start `krygo lsp` with Node.js 20 or later, or install the VS Code extension with the built-in service.
 
-[Linux x86-64](https://github.com/Personed/Krygo/releases/download/v1.0.2/krygo-1.0.2-linux-x86_64.zip) · [Windows x86-64](https://github.com/Personed/Krygo/releases/download/v1.0.2/krygo-1.0.2-windows-x86_64.zip) · [macOS ARM64](https://github.com/Personed/Krygo/releases/download/v1.0.2/krygo-1.0.2-macos-arm64.zip) · [VS Code](https://github.com/Personed/Krygo/releases/download/v1.0.2/krygo-1.0.2.vsix) · [SHA256SUMS](https://github.com/Personed/Krygo/releases/download/v1.0.2/SHA256SUMS)
+In [60 paired edits per platform](benchmarks/results/v1.1.0-perf/README.md) on revision `5dc627f`, checking one changed function in a 1,936-function module took **74.9% less time on Linux, 42.2% less on Windows and 45.9% less on macOS** than with 1.0.2. The cache for that project now occupies 16,318 bytes, down from 237,892 in the first candidate. The 1.0.2 cache used 9,083 bytes. The report covers compiler size, clean builds, independent repeats and HTTP latency.
 
-[Read the release notes](https://github.com/Personed/Krygo/releases/tag/v1.0.2) and [rebuild your programs](docs/compatibility.md) to pick up the new optimizations. Existing 1.0 projects and recordings remain compatible.
+## Krygo 1.0.2
+
+[Download 1.0.2](https://github.com/Personed/Krygo/releases/tag/v1.0.2).
 
 Against [v1.0.1](https://github.com/Personed/Krygo/releases/tag/v1.0.1), updating and summing 2,097,152 list entries took **22.5% to 65.9% less time** across Linux, Windows and macOS. The 720-race Vértice championship took 14.9% to 21.4% less time. Fibonacci ran in 11.2% less time on Linux and Race in 41.3% less time on macOS ARM64. These default-backend measurements include process startup. [Compare both baselines, build costs and raw samples](benchmarks/results/pr-14/README.md).
 

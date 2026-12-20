@@ -1,12 +1,15 @@
 # Changelog
 
-## 1.1.0 · Unreleased
+## 1.1.0 · December 20, 2026
+
+Krygo 1.1.0 brings function-level checks, a language server and workspace commands to existing 1.0 projects. [Rebuild your programs](docs/compatibility.md) to pick up the runtime changes. Source files, manifests, lockfiles and recordings keep their existing formats.
 
 - Track changed functions with compact source ranges and grouped hashes. Revalidate affected imports and reuse diagnostics.
 - Use the [language server and VS Code extension](docs/1.1.md) for completions, signatures, hover documentation, references, rename and effect fixes.
 - Manage packages and workspaces with `publish`, `outdated`, `workspace`, `doc`, `clean` and `bench`.
 - Compare independent compiler builds, inventory dependencies and verify signed release manifests and build provenance.
-- Build the compiler without full LTO or runtime serialization dependencies. Reuse parsed HTTP headers during live requests and retain complete replay checks.
+- Build the compiler without full LTO or runtime serialization dependencies. Generated Rust programs include only the input and text or math helpers they use.
+- Reuse bounded HTTP frame buffers and parsed headers, preserve TLS shutdown and finish successful plain HTTP writes on Windows. Keep the existing replay checks and request limits.
 
 [Compare 1.1.0 with 1.0.2](benchmarks/results/v1.1.0-perf/README.md) across Linux, Windows and macOS, including raw measurements, cache costs and HTTP slowdown warnings.
 

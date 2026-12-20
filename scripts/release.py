@@ -80,13 +80,19 @@ def release_notes(version):
 
 ## Install
 
-Choose the Linux x86-64, Windows x86-64 or macOS ARM64 ZIP. Verify your download with
-`SHA256SUMS`, extract the archive and follow `INSTALL.txt`. Run `krygo --version` to
+Choose the Linux x86-64, Windows x86-64 or macOS ARM64 ZIP. Download
+`SHA256SUMS` and `SHA256SUMS.sigstore.json` alongside it. Follow the
+[verification guide]({tree}/docs/1.1.md#reproduce-and-verify) to check the signed
+manifest, your archive checksum and build provenance. The compiler dependency
+inventory is in `krygo-{version}.spdx.json`.
+
+Extract the archive and follow `INSTALL.txt`. Run `krygo --version` to
 check the installation. Scalar programs can use `--target native` with the compiler alone.
 For C11, install GCC or Clang on Linux or macOS, or MinGW-w64
 GCC on Windows. The default backend needs stable Rust and a linker.
 
 Install the VS Code extension with `code --install-extension krygo-{version}.vsix`.
+The standalone `krygo lsp` command requires Node.js 20 or later.
 The benchmarks ZIP contains the Linux comparison report and raw samples for this commit.
 
 [Getting started]({tree}/README.md#get-started) · [Português]({tree}/docs/pt-BR.md)

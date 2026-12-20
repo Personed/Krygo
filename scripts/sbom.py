@@ -1,6 +1,7 @@
 """Deterministic SPDX 2.3 inventory of the locked compiler dependency graph."""
 from datetime import datetime, timezone
 import json
+import re
 from pathlib import Path
 import subprocess
 import tomllib
@@ -14,7 +15,12 @@ def generate(commit):
     created = datetime.fromtimestamp(timestamp, timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
     base = 'https://github.com/Personed/Krygo'
     packages, links = [], []
-    ids = {(p['name'], p['version']): 'SPDXRef-'+p['name']+'-'+p['version'] for p in lock}
+    # SPDX 2.3 section 7.2 limits identifiers to letters, digits, dots and
+    # hyphens. Keep Cargo names and package URLs unchanged.
+    ids = {(p['name'], p['version']): re.sub(r'[^A-Za-z0-9.-]', '-', f"SPDXRef-{p['name']}-{p['version']}")
+           for p in lock}
+    if len(set(ids.values())) != len(lock):
+        raise ValueError('Ambiguous SPDX identifiers in compiler inventory')
     for p in lock:
         name, version = p['name'], p['version']
         ref = ids[name,version]

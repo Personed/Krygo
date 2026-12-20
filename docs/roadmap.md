@@ -2,7 +2,7 @@
 
 Krygo's goal is to keep effects visible as programs grow. For a proposed feature, consider how it reads, how failures are diagnosed and what a recording must contain to replay it. Future milestones are proposals without release dates.
 
-## 1.1.0 candidate
+## Implemented in 1.1.0
 
 - [Check individual functions and use editor assistance](1.1.md) across a workspace.
 - Maintain Git catalogs and generate package documentation.
