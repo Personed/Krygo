@@ -200,7 +200,8 @@ fn bounded_inlining_and_fused_lookups_are_selected_from_checked_ir() {
         Target::Application,
     )
     .unwrap();
-    assert!(code.contains("fn inline_3_tiny("));
+    assert!(code.contains("fn inline_5_tiny("));
+    assert!(!code.contains("fn inline_6_tiny("));
     assert!(!code.contains("inline_1_single"));
     assert!(!code.contains("inline_1_noisy"));
     assert_eq!(code.matches("v_m.entry(key)").count(), 1);
@@ -367,4 +368,69 @@ fn loop_specializations_require_a_proven_bound_and_no_other_effects() {
         &split.replace("fields[0]", "fields[1]"),
         "fields.next()"
     ));
+}
+
+#[test]
+fn stream_only_total_producers_and_dead_snapshots() {
+    let src = include_str!("../benchmarks/host/list.kg");
+    let streams = |s: &str| {
+        compile(s, Target::Application)
+            .unwrap()
+            .contains(".map(move |v_i|")
+    };
+    assert!(streams(src));
+    for replacement in ["i * 9223372036854775807 % 7", "i % 0", "i + n", "i - 1"] {
+        assert!(!streams(&src.replace("i * 7919 % 60001", replacement)));
+    }
+    assert!(!streams(
+        &src.replace("print(total)", "print(total) print(len(original))")
+    ));
+    assert!(!streams(&src.replace("record(4096)", "record(0)")));
+    assert!(!streams(&src.replace("record(4096)", "record(1+2)")));
+}
+
+#[test]
+fn range_proofs_exclude_reassigned_state_and_fallible_sums() {
+    let race = include_str!("../benchmarks/race/main.kg");
+    let narrow = |s: &str| {
+        compile(s, Target::Application)
+            .unwrap()
+            .contains("let mut ahead = (v_pace as u32")
+    };
+    assert!(narrow(race));
+    assert!(!narrow(
+        &race.replace("total = total + 3", "pace = pace + 3")
+    ));
+    assert!(!narrow(&race.replace("1000003", "4294967295")));
+    assert!(!narrow(&race.replace("37 + i", "65536 + i")));
+    assert!(!narrow(&race.replace("0..rounds", "1..rounds")));
+    let src = include_str!("../benchmarks/host/inspect.kg");
+    let carries = |s: &str| {
+        compile(s, Target::Application)
+            .unwrap()
+            .contains("let mut residue_")
+    };
+    assert!(carries(src));
+    assert!(!carries(&src.replace("7919", "9223372036854775807")));
+    assert!(!carries(&src.replace("60000 +", "9223372036854775807 +")));
+}
+
+#[test]
+fn moving_an_owned_payload_requires_its_last_use_in_the_same_arm() {
+    let src = r#"fn main() uses Console {
+        let result:Option<String>=Some("new")
+        var out="old"
+        match result {
+            Some(msg) => {out=msg print(out)}
+            None => {}
+        }
+    }"#;
+    let moves = |s: &str| {
+        compile(s, Target::Application)
+            .unwrap()
+            .contains("v_out = v_msg;")
+    };
+    assert!(moves(src));
+    assert!(!moves(&src.replace("print(out)", "print(msg)")));
+    assert!(!moves(&src.replace("out=msg", "for i in 0..2 {out=msg}")));
 }

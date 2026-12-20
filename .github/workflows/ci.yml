@@ -153,7 +153,7 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
         with:
@@ -183,6 +183,18 @@ jobs:
         run: |
           python -X utf8 benchmarks/compare_host.py --baseline target/base --rust-cases race primes gc list inspect fib map strings utf8 laps --build-samples 8 --samples 40 --out target/focused/repeat
           cat target/focused/repeat/summary.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/checkout@v4
+        with:
+          ref: 8effbd07b3a1e4e2b0913b816d2af47060ce81dc # v1.0.1
+          path: target/stable
+          persist-credentials: false
+      - name: Check runtime regressions against the stable release on the same runner
+        shell: bash
+        run: |
+          cargo fetch --locked --manifest-path target/stable/Cargo.toml
+          python -X utf8 benchmarks/compare_host.py --baseline target/stable --large-lists --samples 40 --out target/focused/stable/large
+          python -X utf8 benchmarks/compare_host.py --baseline target/stable --rust-cases race fib vertice --samples 40 --out target/focused/stable/programs
+          cat target/focused/stable/{large,programs}/summary.md >> "$GITHUB_STEP_SUMMARY"
       - name: Compare clean compiler builds in alternating order
         shell: bash
         run: python -X utf8 benchmarks/results/incremental/rebuild.py target/base . > target/focused/rebuild.json
