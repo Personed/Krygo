@@ -213,7 +213,7 @@ impl<'a> Parser<'a> {
         let t = self.here();
         matches!(t.tag, Tag::Word | Tag::Symbol) && t.value == text
     }
-    #[inline(always)]
+    #[inline]
     fn take(&mut self, text: &str) -> bool {
         if !self.is(text) {
             return false;
@@ -240,11 +240,14 @@ impl<'a> Parser<'a> {
         if t.tag != Tag::Word || reserved(&t.value) {
             return Err(t.at.error("E012", "expected an identifier"));
         }
-        let t = self.bump();
-        Ok(Name {
+        // A Word always borrows its spelling. Avoid taking and resetting
+        // a Cow just to turn this identifier into an owned name.
+        let name = Name {
             at: t.at,
-            text: t.value.into_owned(),
-        })
+            text: t.value.as_ref().to_owned(),
+        };
+        self.i += 1;
+        Ok(name)
     }
     fn fields(&mut self, close: &str) -> Result<Fields> {
         let mut fields = Vec::with_capacity(usize::from(!self.is(close)));

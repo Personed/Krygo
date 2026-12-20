@@ -20,14 +20,25 @@ fn table(out: &Path, upper: bool) {
     let mut bytes = Vec::new();
     let mut mapped = String::new();
     for c in '\u{80}'..=char::MAX {
+        // Almost all scalars map to themselves. Avoid encoding those
+        // twice and still keep every scalar of expanding mappings.
         mapped.clear();
         if upper {
-            mapped.extend(c.to_uppercase());
+            let mut chars = c.to_uppercase();
+            let first = chars.next().unwrap();
+            if first == c && chars.clone().next().is_none() {
+                continue;
+            }
+            mapped.push(first);
+            mapped.extend(chars);
         } else {
-            mapped.extend(c.to_lowercase());
-        }
-        if mapped.as_bytes() == c.encode_utf8(&mut [0; 4]).as_bytes() {
-            continue;
+            let mut chars = c.to_lowercase();
+            let first = chars.next().unwrap();
+            if first == c && chars.clone().next().is_none() {
+                continue;
+            }
+            mapped.push(first);
+            mapped.extend(chars);
         }
         let key = c as u32;
         let offset = bytes.len();
@@ -66,7 +77,7 @@ fn table(out: &Path, upper: bool) {
         writeln!(code, "{{{first},{last},{offset},{step},{width}}},").unwrap();
     }
     code.push_str("};\n");
-    fs::write(out.join(format!("{name}.h")), code).unwrap();
+    packed_file(out, &format!("{name}.h"), &code);
     // Keep the bytes compact in the compiler. The emitter escapes only the
     // directions requested by the application.
     fs::write(out.join(format!("{name}.bin")), bytes).unwrap();
@@ -98,34 +109,54 @@ fn fingerprint(hash: &mut Sha256, path: &Path) {
 #[path = "src/embedded.rs"]
 mod embedded;
 
-// Literal runs (1..128 bytes) alternate with non-overlapping back-references
-// (4..131 bytes, 16-bit distance). Keep one candidate per four-byte prefix.
+// Track a bounded chain per three-byte prefix, including positions
+// inside earlier matches. A short distance saves one byte per copy.
+// Every match is non-overlapping so decoding needs a single slice copy.
 fn pack(source: &[u8]) -> Vec<u8> {
-    let mut slots = vec![usize::MAX; 1 << 16];
+    let mut slots = vec![usize::MAX; 1 << 15];
+    let mut links = vec![usize::MAX; source.len()];
     let mut out = Vec::new();
-    let mut i = 0;
     let mut start = 0;
-    while i + 4 <= source.len() {
-        let key = u32::from_le_bytes(source[i..i + 4].try_into().unwrap());
-        let slot = (key.wrapping_mul(0x9e37_79b1) >> 16) as usize;
-        let prev = std::mem::replace(&mut slots[slot], i);
-        let distance = i.saturating_sub(prev);
-        let mut len = 0;
-        if (4..=65535).contains(&distance) {
-            let limit = distance.min(131).min(source.len() - i);
+    for (i, prefix) in source.windows(3).enumerate() {
+        let key = u32::from_le_bytes([prefix[0], prefix[1], prefix[2], 0]);
+        let slot = (key.wrapping_mul(0x9e37_79b1) >> 17) as usize;
+        links[i] = std::mem::replace(&mut slots[slot], i);
+        if i < start {
+            continue;
+        }
+        let mut prev = links[i];
+        let (mut best, mut distance) = (0, 0);
+        for _ in 0..16 {
+            if prev == usize::MAX || i - prev > 65535 {
+                break;
+            }
+            let d = i - prev;
+            let limit = d.min(67).min(source.len() - i);
+            let mut len = 0;
             while len < limit && source[prev + len] == source[i + len] {
                 len += 1;
             }
+            if len > best && (len >= 4 || (len == 3 && d <= 1024)) {
+                best = len;
+                distance = d;
+                if best == 67 {
+                    break;
+                }
+            }
+            prev = links[prev];
         }
-        if len < 4 {
-            i += 1;
+        if best == 0 {
             continue;
         }
         literals(&mut out, &source[start..i]);
-        out.push(128 + (len - 4) as u8);
-        out.extend_from_slice(&(distance as u16).to_le_bytes());
-        i += len;
-        start = i;
+        if distance <= 1024 && best <= 18 {
+            let packed = (((best - 3) as u16) << 10) | (distance - 1) as u16;
+            out.extend_from_slice(&(0x8000 | packed).to_be_bytes());
+        } else {
+            out.push(192 + (best - 4) as u8);
+            out.extend_from_slice(&(distance as u16).to_le_bytes());
+        }
+        start = i + best;
     }
     literals(&mut out, &source[start..]);
     out
@@ -138,18 +169,15 @@ fn literals(out: &mut Vec<u8>, source: &[u8]) {
     }
 }
 
+fn packed_file(out: &Path, name: &str, input: &str) {
+    let packed = pack(input.as_bytes());
+    assert_eq!(embedded::unpack(&packed), input, "{name}");
+    fs::write(out.join(format!("{name}.packed")), packed).unwrap();
+}
+
 fn embed(out: &Path, path: &Path) {
     let input = fs::read_to_string(path).unwrap();
-    let packed = pack(input.as_bytes());
-    assert_eq!(embedded::unpack(&packed), input, "{}", path.display());
-    fs::write(
-        out.join(format!(
-            "{}.packed",
-            path.file_name().unwrap().to_str().unwrap()
-        )),
-        packed,
-    )
-    .unwrap();
+    packed_file(out, path.file_name().unwrap().to_str().unwrap(), &input);
 }
 
 fn main() {
@@ -171,6 +199,7 @@ fn main() {
     println!("cargo:rustc-env=KRYGO_CHECK_ID={:x}", hash.finalize());
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
     embed(&out, Path::new("src/runtime.rs"));
+    embed(&out, Path::new("support/tls/Cargo.lock"));
     for (dir, suffix) in [("src/runtime", "rs"), ("src/backend/host", "h")] {
         for entry in fs::read_dir(dir).unwrap() {
             let path = entry.unwrap().path();

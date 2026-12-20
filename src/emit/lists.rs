@@ -149,7 +149,7 @@ pub(super) fn optimize(program: &mut Program) {
 // A numeric expression cannot change any other bindings. Exclude calls,
 // control flow and references to the growing list itself. In particular a
 // question mark must propagate from the original function, not a closure.
-fn arithmetic(e: &Expr) -> bool {
+pub(super) fn arithmetic(e: &Expr) -> bool {
     e.ty == Ty::Int
         && match &e.kind {
             Kind::Int(_) | Kind::Var(_) => true,
@@ -170,8 +170,8 @@ pub(super) fn append(body: &Block) -> Option<(&str, &Expr)> {
 }
 
 // Borrow a record read through an index while its owners stay unchanged.
-// Limit the proof to straight-line, value-producing tails. A return needs
-// an owned result, and nested blocks can change either binding.
+// A return needs an owned result. Restrict the proof to short tails
+// where all reads and writes are known.
 pub(super) fn record_ref(v: &Expr, rest: &[Stmt]) -> Option<String> {
     if !matches!(v.ty, Ty::Named(..)) {
         return None;
@@ -188,6 +188,48 @@ pub(super) fn record_ref(v: &Expr, rest: &[Stmt]) -> Option<String> {
     if get[0].ty.item().is_none() || rest.len() > 12 {
         return None;
     }
+    if !read_only(rest, owner, fallback) {
+        return None;
+    }
+    Some(format!(
+        "sequence_ref(&v_{owner},{}).unwrap_or(&v_{fallback})",
+        super::expr(&get[1])
+    ))
+}
+
+// A freshly owned record can move into its destination even when later
+// reads still need it. Reborrow the slot on success and the original
+// item on failure. Nothing in the remaining block can mutate either.
+pub(super) fn move_record(stmts: &[Stmt], index: usize, owner: &str, rhs: &Expr) -> Option<String> {
+    let Kind::Op(Op::UnwrapOr, args) = &rhs.kind else {
+        return None;
+    };
+    let Kind::Op(Op::Set, set) = &args[0].kind else {
+        return None;
+    };
+    let Stmt::Let(item, false, value) = stmts.get(index.checked_sub(1)?)? else {
+        return None;
+    };
+    let rest = &stmts[index + 1..];
+    if !matches!(value.ty, Ty::Named(..))
+        || !matches!(value.kind, Kind::Call(..) | Kind::Record(..))
+        || !binding(&args[1], owner)
+        || !binding(&set[0], owner)
+        || !binding(&set[2], item)
+        || rest.len() > 12
+        || !read_only(rest, owner, item)
+    {
+        return None;
+    }
+    Some(format!(
+        "let v_{item} = if let Some(i) = usize::try_from({}).ok().filter(|&i| i<v_{owner}.len()) {{
+        v_{owner}[i]=v_{item}; &v_{owner}[i]
+    }} else {{ &v_{item} }};",
+        super::expr(&set[1])
+    ))
+}
+
+fn read_only(rest: &[Stmt], owner: &str, item: &str) -> bool {
     fn value(e: &Expr) -> bool {
         match &e.kind {
             Kind::Int(_) | Kind::Bool(_) | Kind::Var(_) | Kind::Text(_) | Kind::Float(_) => true,
@@ -197,14 +239,11 @@ pub(super) fn record_ref(v: &Expr, rest: &[Stmt]) -> Option<String> {
             _ => false,
         }
     }
-    if !rest.iter().all(|stmt| match stmt {
-        Stmt::Set(n, rhs) | Stmt::Let(n, _, rhs) => n != owner && n != fallback && value(rhs),
+    rest.iter().all(|stmt| match stmt {
+        Stmt::Set(n, rhs) | Stmt::Let(n, _, rhs) => n != owner && n != item && value(rhs),
+        Stmt::If(cond, a, b) => {
+            value(cond) && read_only(a, owner, item) && read_only(b, owner, item)
+        }
         _ => false,
-    }) {
-        return None;
-    }
-    Some(format!(
-        "sequence_ref(&v_{owner},{}).unwrap_or(&v_{fallback})",
-        super::expr(&get[1])
-    ))
+    })
 }

@@ -328,3 +328,43 @@ fn map_iteration_only_reuses_a_known_current_entry() {
     assert!(!paired("m=remove(m,k)"));
     assert!(!paired("m=remove(m,k) x=x+m[k].unwrap_or(0)"));
 }
+
+#[test]
+fn loop_specializations_require_a_proven_bound_and_no_other_effects() {
+    let emits = |s: &str, pat: &str| compile(s, Target::Application).unwrap().contains(pat);
+    let scan = "fn f(n:Int)->Int {var d=3 while d*d<=n && n%d!=0 {d=d+2} return d} fn main(){}";
+    let optimized = "v_d=divisor_scan(";
+    assert!(emits(scan, optimized));
+    for changed in [
+        scan.replace("var d=3", "var d=0"),
+        scan.replace("d=d+2", "d=d-1"),
+        scan.replace("n%d", "d%n"),
+        scan.replace("d=d+2", "let x=1 d=d+2"),
+        scan.replace("n%d", "(n+1)%d"),
+    ] {
+        assert!(!emits(&changed, optimized));
+    }
+    let map="fn main(){var m:Map<Int,Int>={} for i in 0..30 {let k=i%5 m=put(m,k,m[k].unwrap_or(5)+i)}}";
+    assert!(emits(map, "let mut bins="));
+    for changed in [
+        map.replace("i%5", "i%50000"),
+        map.replace("+i", "+len(m)"),
+        map.replace("i%5", "i"),
+        map.replace("={}", "={1:7}"),
+    ] {
+        assert!(!emits(&changed, "let mut bins="));
+    }
+    let split = r#"fn main(){let line="a-b" let fields=split(line,"-") let first=fields[0].unwrap_or("") assert_eq(first,"a")}"#;
+    assert!(emits(split, "fields.next()"));
+    assert!(!emits(
+        &split.replace(
+            "assert_eq(first",
+            "assert_eq(len(fields),2) assert_eq(first"
+        ),
+        "fields.next()"
+    ));
+    assert!(!emits(
+        &split.replace("fields[0]", "fields[1]"),
+        "fields.next()"
+    ));
+}

@@ -122,6 +122,22 @@ impl Symbols {
         Ok(names.iter().map(generic).collect())
     }
     pub fn resolve(&self, spec: &ast::Spec, generics: &[Generic]) -> Result<Ty> {
+        // No argument, namespace rewrite or access check is needed for
+        // a primitive with no declaration of the same name in the graph.
+        if spec.args.is_empty() {
+            let primitive = match spec.name.text.as_str() {
+                "Int" => Some(Ty::Int),
+                "Float" => Some(Ty::Float),
+                "String" => Some(Ty::Text),
+                "Bool" => Some(Ty::Bool),
+                _ => None,
+            };
+            if let Some(ty) = primitive {
+                if !self.access.declares(&spec.name.text) {
+                    return Ok(ty);
+                }
+            }
+        }
         let at = spec.name.at;
         let parameter = generics.iter().find(|p| p.name == spec.name.text);
         let resolved = if parameter.is_some() {

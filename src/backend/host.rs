@@ -91,7 +91,7 @@ pub(crate) fn emit(p: &Program, target: Target) -> Result<String> {
     if features.upper || features.lower {
         code.push_str(&source!("case.h"));
         if features.upper {
-            code.push_str(include_str!(concat!(env!("OUT_DIR"), "/upper.h")));
+            code.push_str(&source!("upper.h"));
             case_data(
                 &mut code,
                 "upper",
@@ -99,7 +99,7 @@ pub(crate) fn emit(p: &Program, target: Target) -> Result<String> {
             );
         }
         if features.lower {
-            code.push_str(include_str!(concat!(env!("OUT_DIR"), "/lower.h")));
+            code.push_str(&source!("lower.h"));
             case_data(
                 &mut code,
                 "lower",

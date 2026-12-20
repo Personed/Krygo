@@ -31,6 +31,10 @@ fn private(at: Pos, name: &str) -> crate::Diagnostic {
     )
 }
 impl Access {
+    pub fn declares(&self, name: &str) -> bool {
+        self.owners.contains_key(name)
+    }
+
     // Use resolved module names, including aliases in transitive imports.
     pub fn imports_standard(&self, module: &str) -> bool {
         self.scopes
