@@ -2,6 +2,7 @@
 
 | Comparison | Workloads | Reports |
 | --- | --- | --- |
+| 1.0.0 vs 0.9.2 | Rust, C11, direct native, Vértice, project tools and repeat Linux comparisons against 0.9.1 | [Three platforms and raw samples](v1.0/README.md) |
 | Build and execution time since 0.9.1 | Ten Rust programs, ten C11 programs, four direct native programs and eleven CLI commands | [Three platforms, verification and raw samples](builds-and-runtime/README.md) |
 | Incremental checks and compiler size since 0.9.0 | Transitive edits, unsaved buffers, compiler rebuilds, C11 and native programs | [Three platforms, diagnostics and raw samples](incremental/README.md) |
 | Krygo 0.9.0 vs 0.8.0 | 24 packages, incremental checking, project symbols, ten C11 and four native cases | [Three systems, two baselines and raw samples](v0.9/README.md) |

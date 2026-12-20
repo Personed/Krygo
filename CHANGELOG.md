@@ -9,6 +9,8 @@
 - Plain optimized Rust builds use level 2 optimization and abort on internal Rust panics. Language errors still produce diagnostics. Programs share recording code and can omit nested worker trace handling when they do not import tasks.
 - The compiler builds with eight code generation units and full link-time optimization. CI checks recordings across versions on Linux, Windows and macOS. [Reproduce the paired comparisons](benchmarks/README.md#compare-two-c11-builds).
 
+For ten programs using the default Rust backend, the median reduction in build time was **15.8% on Linux, 14.2% on Windows and 14.5% on macOS**. The median reduction in process time was 21.1% on Linux, 10.1% on Windows and 17.4% on macOS. On the Linux Intel Xeon 6973P-C runner, Fibonacci took 57.1% less time and the map workload took 35.5% less than with 0.9.2. Both also finished faster than with 0.9.1 on that runner. [Read the paired results](benchmarks/results/v1.0/README.md) and [check the original CI run](https://github.com/Personed/Krygo/actions/runs/50600078014).
+
 ## 0.9.2 · December 20, 2026
 
 [PR #10](https://github.com/Personed/Krygo/pull/10) reduces build time and avoids copying collections in generated programs. Existing projects get the changes on their next build.

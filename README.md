@@ -32,6 +32,8 @@ Rebuild your 0.9.2 projects to use the new optimizations. Existing source files,
 
 The default backend inlines small recursive calls, combines map lookups with updates and reduces copying when working with strings and collections. Conditional increments keep their original overflow diagnostics. [Compare two compilers](benchmarks/README.md#compare-two-c11-builds) on the same machine.
 
+For ten programs using the default Rust backend, the median reduction in build time was **15.8% on Linux, 14.2% on Windows and 14.5% on macOS**. The median reduction in process time was 21.1% on Linux, 10.1% on Windows and 17.4% on macOS. On the Linux Intel Xeon 6973P-C runner, Fibonacci took 57.1% less time and the map workload took 35.5% less than with 0.9.2. Both also finished faster than with 0.9.1 on that runner. [Results and raw samples](benchmarks/results/v1.0/README.md).
+
 ## Krygo 0.9.2 · Faster builds and fewer copies
 
 The default Rust backend skips runtime modules that your project never imports. Functions can read lists, maps and records without copying them. Updating one list element can reuse storage while keeping earlier snapshots intact.

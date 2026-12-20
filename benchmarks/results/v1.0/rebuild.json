@@ -1,0 +1,40 @@
+{
+  "cargo": "cargo 1.100.0 (3acc79c0c 2026-11-05)",
+  "rustc": "rustc 1.100.0 (0ef1bc386 2026-11-09)",
+  "system": "Linux",
+  "machine": "x86_64",
+  "cpus": 9,
+  "before": {
+    "revision": "6d1c5e2dac30a3ddee35ce77fd29b22184edaf84",
+    "build_ns": [
+      10338299053,
+      10363119168,
+      10449347361,
+      10387339750
+    ],
+    "sizes": [
+      1174272,
+      1174272,
+      1174272,
+      1174272
+    ],
+    "source_commit": "4ad6f62369aa880a8036e6e896b21d0dbb7dc58c"
+  },
+  "after": {
+    "revision": "0653c1040b4ec618866ef9f6ec9403ab8ce400d3",
+    "build_ns": [
+      8164863614,
+      8262855638,
+      8431340961,
+      8077318438
+    ],
+    "sizes": [
+      1191600,
+      1191600,
+      1191600,
+      1191600
+    ],
+    "source_commit": "0e29e221434333f9d467e1a2147d6edca8bdf31a"
+  },
+  "revision_note": "revision identifies a local snapshot. source_commit identifies the public commit with matching compiler sources, manifests and build script."
+}

@@ -10,6 +10,8 @@ Recompile seus projetos da 0.9.2 para usar as otimizações. Os arquivos `.kg`, 
 
 O backend Rust expande chamadas recursivas pequenas, aproveita uma única busca para ler e atualizar uma entrada do mapa e evita cópias desnecessárias de textos e coleções. O diagnóstico de estouro de inteiro continua indicando a operação original.
 
+Nos dez programas com o backend padrão, a redução mediana do tempo de compilação foi de **15,8% no Linux, 14,2% no Windows e 14,5% no macOS**. Na execução, a redução mediana foi de 21,1% no Linux, 10,1% no Windows e 17,4% no macOS. No Linux com Intel Xeon 6973P-C, Fibonacci levou 57,1% menos tempo e Map, 35,5% menos. Veja os [tempos, as amostras e o método](../benchmarks/results/v1.0/README.md).
+
 ## Krygo 0.9.2 · Compilação mais rápida e menos cópias
 
 O backend Rust padrão ignora módulos de execução que o projeto não importa. As funções podem ler listas, mapas e registros sem copiá-los. Ao atualizar um item da lista, o programa pode reutilizar a memória e preservar cópias anteriores.
