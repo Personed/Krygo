@@ -368,6 +368,9 @@ jobs:
           python -X utf8 benchmarks/edits.py "$old" "$new" target/scenarios/edits.json
           python -X utf8 benchmarks/api/run.py "$old" "$new" target/scenarios/api.json
           python benchmarks/regressions.py target/scenarios
+          if [[ "$RUNNER_OS" == "Windows" ]]; then
+            python -X utf8 benchmarks/api/phases.py "$old" "$new" target/scenarios/phases
+          fi
       - uses: actions/upload-artifact@v4
         if: github.event_name == 'pull_request'
         with:

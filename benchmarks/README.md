@@ -130,6 +130,26 @@ Each compiler gets a separate cache. The runner times a full check without cachi
 
 For a baseline without incremental checks the runner retains the [0.8.0 comparison](results/v0.9/README.md) format. The baseline runs a full check and only the candidate can run `symbols` and `tree`.
 
+## Diagnosing loopback stalls
+
+After the regular API comparison, Windows PR jobs run [a separate probe](api/phases.py).
+It starts a fresh Vértice server for each of 18 rounds per label and rotates all six
+orders three times. The control starts the same executable as the baseline. A single
+worker makes 16 warm-up requests and 200 measured requests to `/health` per round.
+Each request uses a new connection. The client records setup through connect, sending
+the request, waiting for and parsing headers, reading the body and cleanup. These are
+client-side intervals. They include scheduling and cannot isolate server CPU time.
+The 8 ms count describes long waits and does not change the regression detector.
+
+```sh
+python3 benchmarks/api/phases.py path/to/baseline path/to/candidate target/scenarios/phases
+python3 benchmarks/api/phases.py --summarize target/scenarios/phases
+```
+
+The Windows scenarios artifact includes the three JSON files under `phases/`.
+Each holds the measured server digest, execution order, elapsed times and all samples
+in nanoseconds. Compare the two baseline series before attributing a stall to code.
+
 ## Share a run
 
 Include the source commit, both generated files, CPU and operating system, whether the host was virtualized, and any non-default flags or resource limits. Check the metadata for local details before posting. Use a [GitHub issue](https://github.com/Personed/Krygo/issues) for results or a pull request for a reproducible change. To propose a faster implementation, preserve the input, algorithm and expected output, then show both versions on the same host.
