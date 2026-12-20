@@ -1,13 +1,13 @@
-//! Fuse a pointwise list update followed by an ordered reduction over the
-//! old and new elements. No snapshot allocation or replacement list is
-//! necessary when neither list escapes the block after the reduction.
+//! Reuse elements already visited by an ordered loop. A list update and
+//! reduction can share a pass when neither snapshot escapes. Map reductions
+//! can use the value next to the current key without a second tree search.
 use super::{checked_op, expr, lists::binding};
 use crate::ir::*;
 use std::fmt::Write;
 
 struct Step<'a> {
     index: &'a str,
-    list: &'a str,
+    current: &'a str,
     saved: &'a str,
     reducing: bool,
 }
@@ -28,9 +28,9 @@ impl Step<'_> {
                 if !binding(&get[1], self.index) {
                     return None;
                 }
-                if binding(&get[0], self.list) && self.reducing {
+                if binding(&get[0], self.current) && self.reducing {
                     Some("updated".into())
-                } else if binding(&get[0], self.saved) || binding(&get[0], self.list) {
+                } else if binding(&get[0], self.saved) || binding(&get[0], self.current) {
                     Some("original".into())
                 } else {
                     None
@@ -63,7 +63,7 @@ impl Step<'_> {
         let Kind::Op(Op::Set, set) = &args[0].kind else {
             return None;
         };
-        if dst != self.list
+        if dst != self.current
             || !binding(&set[0], dst)
             || !binding(&set[1], self.index)
             || !binding(&args[1], dst)
@@ -80,6 +80,30 @@ impl Step<'_> {
         code.push_str(&self.value(&set[2])?);
         Some(code)
     }
+}
+
+// A single scalar assignment with checked arithmetic cannot replace or
+// mutate the map. The only permitted lookup is at the current key, which
+// is present by construction. Both names refer to the same unchanged map.
+pub(super) fn map_fold(key: &str, source: &Expr, body: &Block) -> Option<String> {
+    let (Kind::Var(name), Ty::Map(k, v), [Stmt::Set(dst, rhs)]) =
+        (&source.kind, &source.ty, body.as_slice())
+    else {
+        return None;
+    };
+    if **k != Ty::Int || **v != Ty::Int {
+        return None;
+    }
+    let value = Step {
+        index: key,
+        current: name,
+        saved: name,
+        reducing: false,
+    }
+    .value(rhs)?;
+    Some(format!(
+        "for (&v_{key}, &original) in v_{name}.iter() {{ v_{dst} = {value}; }}"
+    ))
 }
 
 fn full_range(first: &Expr, end: &Expr, list: &str) -> bool {
@@ -133,14 +157,14 @@ pub(super) fn reduce(stmts: &Block, index: usize) -> Option<String> {
     }
     let update = Step {
         index: i,
-        list,
+        current: list,
         saved,
         reducing: false,
     }
     .update(body)?;
     let combine = Step {
         index: j,
-        list,
+        current: list,
         saved,
         reducing: true,
     }

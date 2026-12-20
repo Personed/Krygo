@@ -502,6 +502,10 @@ fn block(stmts: &Block) -> String {
                 let iter = match last {
                     Some(end) => format!("({})..({})", expr(first), expr(end)),
                     None if matches!(first.ty, Ty::Map(..)) => {
+                        if let Some(code) = fusion::map_fold(n, first, body) {
+                            writeln!(out, "{code}").unwrap();
+                            continue;
+                        }
                         // Snapshot keys only. The loop may replace the map.
                         format!("({}).keys().cloned().collect::<Vec<_>>()", place(first))
                     }

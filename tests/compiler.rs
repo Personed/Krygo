@@ -313,3 +313,18 @@ fn colliding_names_keep_their_original_spelling_and_visibility() {
         assert_eq!(check(body).err().unwrap().code, "E082");
     }
 }
+
+#[test]
+fn map_iteration_only_reuses_a_known_current_entry() {
+    let paired = |rhs: &str| {
+        let src = format!("fn main() {{ var m={{1:9,2:7}} var x=0 for k in m {{ {rhs} }} }}");
+        compile(&src, Target::Application)
+            .unwrap()
+            .contains("in v_m.iter()")
+    };
+    assert!(paired("x=x*10 + m[k].unwrap_or(x)"));
+    assert!(!paired("x=x + m[k+1].unwrap_or(1)"));
+    assert!(!paired("x=x + m[k].unwrap_or(1/0)"));
+    assert!(!paired("m=remove(m,k)"));
+    assert!(!paired("m=remove(m,k) x=x+m[k].unwrap_or(0)"));
+}

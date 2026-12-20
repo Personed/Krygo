@@ -266,3 +266,28 @@ fn only_fuse_independent_updates_and_dead_snapshots() {
     );
     assert_eq!(success(built(&p)), "5\n42\n21\n2\n7\n");
 }
+
+#[test]
+fn ordered_map_reduction_respects_key_order_and_fallback_effects() {
+    let p = Project::new(
+        r#"
+        fn digits(m:Map<Int,Int>)->Int {
+            var n=0
+            for k in m { n=n*10+m[k].unwrap_or(99) }
+            return n
+        }
+        fn stamp(k:Int)->Int uses Console { print(k) return 99 }
+        fn main() uses Console {
+            var m={4:5, 1:3, 2:7}
+            assert_eq(digits(m),375)
+            assert_eq(digits({}),0)
+            var n=0
+            for k in m { n=n+m[k].unwrap_or(stamp(k)) }
+            assert_eq(n,15)
+            for k in m { m=remove(m,k) }
+            assert_eq(digits(m),0)
+        }
+    "#,
+    );
+    assert_eq!(success(built(&p)), "1\n2\n4\n");
+}

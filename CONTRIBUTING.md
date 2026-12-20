@@ -67,7 +67,7 @@ The direct tests use Node.js and, on Linux x86-64, `cc` and `ar`. The [compariso
 | [direct.rs](src/direct.rs) | Select targets, link C inputs and run direct programs |
 | [emit.rs](src/emit.rs) | Lower the typed program to Rust source |
 | [lists.rs](src/emit/lists.rs) | Prove that append-only integer lists need only their last value and identify bounded range appends and borrowed reads |
-| [fusion.rs](src/emit/fusion.rs) | Combine pointwise list updates and reductions while keeping the original order of errors |
+| [fusion.rs](src/emit/fusion.rs) | Combine list updates with reductions and reuse current map entries while preserving error order |
 | [embedded.rs](src/embedded.rs) | Expand embedded source fragments verified at build time by [build.rs](build.rs) |
 | [runtime.rs](src/runtime.rs) | Implement checked operations and the trace protocol in generated programs |
 | [main.rs](src/main.rs) | Drive the CLI, backend, temporary directory and executable installation |
