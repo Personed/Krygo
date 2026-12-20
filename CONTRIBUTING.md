@@ -4,7 +4,7 @@ Run from the repository root with Rust, Cargo, rustfmt, Clippy, curl, Python 3.1
 
 ```sh
 cargo fmt --check
-rustfmt --edition 2021 --check src/runtime.rs src/runtime/files.rs src/runtime/http.rs src/runtime/json.rs src/runtime/stdlib.rs src/runtime/tasks.rs src/runtime/server.rs src/runtime/transport.rs
+rustfmt --edition 2021 --check src/runtime.rs src/runtime/files.rs src/runtime/http.rs src/runtime/json.rs src/runtime/stdlib.rs src/runtime/tasks.rs src/runtime/server.rs src/runtime/tls.rs src/runtime/transport.rs
 cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
 cargo build --release --locked

@@ -160,6 +160,8 @@ fn rust_sources_follow_transitive_standard_imports() {
         "fn fs_read(",
         "fn http_transfer(",
         "fn serve(",
+        "struct Deadline",
+        "enum Connection",
     ] {
         assert!(!minimal.contains(symbol), "{symbol}");
     }
@@ -178,6 +180,8 @@ fn rust_sources_follow_transitive_standard_imports() {
         "fn fs_read(",
         "fn http_transfer(",
         "fn serve(",
+        "struct Deadline",
+        "enum Connection",
     ] {
         assert!(app.contains(symbol), "{symbol}");
     }

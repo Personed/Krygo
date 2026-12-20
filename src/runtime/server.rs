@@ -273,6 +273,7 @@ impl Runtime {
                     })
                     .map_err(|code| code.to_string())
             });
+            let rejected = frame.is_err();
             let (response, head) = match frame {
                 Ok(data) => {
                     // Replay skips the exchange closure. Only traces need parsing here.
@@ -299,7 +300,9 @@ impl Runtime {
             // A disconnected client cannot stop a long-running listener.
             let _delivery = self.exchange("server.reply", &[&wire], || {
                 let stream = connection.take().unwrap();
-                stream.send(wire.as_bytes()).map_err(|e| e.to_string())?;
+                stream
+                    .send(wire.as_bytes(), rejected)
+                    .map_err(|e| e.to_string())?;
                 Ok(String::new())
             });
             served += 1;

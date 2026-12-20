@@ -38,6 +38,9 @@ def raw(port, message):
                 length = 0
             body = stream.read(length)
             assert len(body) == length
+            # A reset can discard the error reply when the framing limit
+            # leaves part of the client's write unread in the socket.
+            assert stream.read(1) == b"", ("missing EOF", status)
             return status, bytes(headers) + body
 
 
@@ -80,7 +83,7 @@ fn route(req: HttpRequest) -> HttpReply {
     return HttpReply(status: 201, headers: {"X-Result": "ok"}, body: "{req.method}|{req.path}|{req.query}|{tag}|{req.body}")
 }
 fn main() uses Console, Listen {
-    match http::serve("127.0.0.1:0", 12, route) {
+    match http::serve("127.0.0.1:0", 13, route) {
         Ok(n) => { print(n) }
         Err(msg) => { print(msg) }
     }
@@ -108,6 +111,7 @@ fn main() uses Console, Listen {
             (line + b"Content-Length: 1\r\n\r\n\xff", 400),
             (line + b"Transfer-Encoding: chunked\r\n\r\n", 400),
             (line + b"Content-Length: 1048577\r\n\r\n", 413),
+            (line + b"Content-Length: 1048577\r\n\r\n" + b"x" * 12288, 413),
             (line + b"X: " + b"x" * 16384 + b"\r\n\r\n", 431),
             (b"GET /framing HTTP/1.1\r\nHost: test\r\n\r\n", 500),
             (b"GET /duplicate HTTP/1.1\r\nHost: test\r\n\r\n", 500),
@@ -115,7 +119,7 @@ fn main() uses Console, Listen {
         ]:
             assert raw(address, data)[0] == expected, expected
         out, err = server.communicate(timeout=5)
-        assert server.returncode == 0 and out.strip() == b"12", (out, err)
+        assert server.returncode == 0 and out.strip() == b"13", (out, err)
     finally:
         if server.poll() is None:
             server.kill()

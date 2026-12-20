@@ -1,47 +1,9 @@
-// Native TLS is an opt-in build. Neither a missing key nor an invalid
-// handshake can switch a TLS build to plaintext.
+// Socket I/O is only emitted for programs importing std::http.
 use std::net::TcpStream;
 use std::time::{Duration, Instant};
 
 const REQUEST_TIME: Duration = Duration::from_secs(10);
-enum Transport {
-    Off,
-    #[cfg(feature = "krygo_tls")]
-    Tls(std::sync::Arc<rustls::ServerConfig>),
-}
 impl Transport {
-    fn configure(cert: Option<PathBuf>, key: Option<PathBuf>, replay: bool) -> Self {
-        if replay {
-            return Self::Off;
-        }
-        #[cfg(not(feature = "krygo_tls"))]
-        {
-            if cert.is_some() || key.is_some() {
-                fail("TLS requires krygo build --tls")
-            }
-            Self::Off
-        }
-        #[cfg(feature = "krygo_tls")]
-        {
-            use rustls::pki_types::{pem::PemObject, CertificateDer, PrivateKeyDer};
-            let (Some(cert), Some(key)) = (cert, key) else {
-                fail("TLS requires --tls-cert CHAIN.pem and --tls-key KEY.pem")
-            };
-            let chain = CertificateDer::pem_file_iter(cert)
-                .unwrap_or_else(|_| fail("cannot read TLS certificate chain"))
-                .collect::<Result<Vec<_>, _>>()
-                .unwrap_or_else(|_| fail("invalid certificate PEM"));
-            let key = PrivateKeyDer::from_pem_file(key)
-                .unwrap_or_else(|_| fail("cannot read TLS private key PEM"));
-            let mut cfg =
-                rustls::ServerConfig::builder_with_protocol_versions(&[&rustls::version::TLS13])
-                    .with_no_client_auth()
-                    .with_single_cert(chain, key)
-                    .unwrap_or_else(|_| fail("invalid TLS certificate or mismatched key"));
-            cfg.alpn_protocols = vec![b"http/1.1".to_vec()];
-            Self::Tls(std::sync::Arc::new(cfg))
-        }
-    }
     fn scheme(&self) -> &'static str {
         match self {
             Self::Off => "http",
@@ -113,14 +75,33 @@ impl Connection {
             Self::Secure(stream) => stream.read(buf),
         }
     }
+    // Framing errors can leave queued bytes. Dropping a socket with unread
+    // input can reset it and discard the error reply. Half-close, then discard
+    // at most 16 KiB already available. Never wait for a rejected request.
+    #[cold]
+    fn finish_rejection(mut socket: TcpStream) -> io::Result<()> {
+        socket.shutdown(std::net::Shutdown::Write)?;
+        socket.set_nonblocking(true)?;
+        let mut scratch = [0u8; 4096];
+        for _ in 0..4 {
+            if !matches!(socket.read(&mut scratch), Ok(n) if n > 0) {
+                break;
+            }
+        }
+        Ok(())
+    }
     // Each connection serves exactly one frame. Consume the stream so
     // the ordinary response closes it immediately after the last write.
     // TLS additionally requires an explicit close notification and flush.
-    fn send(self, buf: &[u8]) -> io::Result<()> {
+    fn send(self, buf: &[u8], rejected: bool) -> io::Result<()> {
         match self {
             Self::Plain(mut stream) => {
                 stream.start = Instant::now();
-                stream.write_all(buf)
+                stream.write_all(buf)?;
+                if rejected {
+                    Self::finish_rejection(stream.socket)?;
+                }
+                Ok(())
             }
             #[cfg(feature = "krygo_tls")]
             Self::Secure(mut stream) => {

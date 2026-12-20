@@ -1,6 +1,7 @@
 """Locate single-client loopback stalls without changing the paired API runner."""
 import argparse
 from concurrent.futures import ThreadPoolExecutor
+from functools import partial
 from hashlib import sha256
 import http.client
 from itertools import permutations
@@ -13,7 +14,6 @@ import subprocess
 from tempfile import TemporaryDirectory
 from time import perf_counter_ns
 
-import run as api
 
 PHASES = ("connect", "request", "headers", "body", "close")
 ORDER = list(permutations(("before", "after", "control")))
@@ -27,7 +27,7 @@ class TimedConnection(http.client.HTTPConnection):
         self.connected = perf_counter_ns()
 
 
-def request(port):
+def request(port, expected):
     t0 = perf_counter_ns()
     client = TimedConnection("127.0.0.1", port, timeout=10)
     try:
@@ -37,7 +37,7 @@ def request(port):
         received = perf_counter_ns()
         payload = response.read()
         end = perf_counter_ns()
-        if response.status != 200 or payload != api.HEALTH:
+        if response.status != 200 or payload != expected:
             raise ValueError("Incorrect health response")
     finally:
         client.close()
@@ -45,16 +45,23 @@ def request(port):
             end - received, perf_counter_ns() - end]
 
 
-def measure(port):
+def measure(port, expected):
+    probe = partial(request, expected=expected)
     with ThreadPoolExecutor(1) as pool:
-        list(pool.map(request, [port] * 16))
+        list(pool.map(probe, [port] * 16))
         t0 = perf_counter_ns()
-        rows = list(pool.map(request, [port] * SAMPLES))
+        rows = list(pool.map(probe, [port] * SAMPLES))
         elapsed = perf_counter_ns() - t0
     return dict(wall_ns=elapsed, samples_ns=rows)
 
 
 def collect(before, after, dest):
+    # Offline summaries do not need the API runner's process metrics library.
+    if __package__:
+        from . import run as api
+    else:
+        import run as api
+
     dest.mkdir(parents=True, exist_ok=True)
     compilers = {"before": before.resolve(), "after": after.resolve()}
     versions = {k: subprocess.check_output([v, "--version"], text=True).strip() for k, v in compilers.items()}
@@ -80,7 +87,7 @@ def collect(before, after, dest):
             for position, label in enumerate(order):
                 with api.start(processes[label], work) as (_, port, _):
                     api.season(port, work)
-                    row = measure(port)
+                    row = measure(port, api.HEALTH)
                 dataset[label].append(dict(round=index, position=position, **row))
         for label, rows in dataset.items():
             data = dict(system=platform.system(), machine=platform.machine(), label=label,
@@ -112,7 +119,7 @@ def summarize(dest):
             if len(batch) != SAMPLES or any(len(r) != len(PHASES) or
                                            any(type(n) is not int or n < 0 for n in r) for r in batch):
                 raise ValueError("Invalid duration")
-            if row["wall_ns"] < sum(map(sum, batch)):
+            if type(row["wall_ns"]) is not int or row["wall_ns"] <= 0 or row["wall_ns"] < sum(map(sum, batch)):
                 raise ValueError("Invalid elapsed time")
             samples.extend(batch)
             times.append(row["wall_ns"])

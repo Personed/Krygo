@@ -589,7 +589,7 @@ fn scoped_block(stmts: &[Stmt], functions: &[Function], owned: &[String]) -> Str
 pub(crate) fn runtime_sources(access: &crate::project::Access) -> String {
     let mut out = source!("runtime.rs");
     out.push_str(&source!("stdlib.rs"));
-    out.push_str(&source!("transport.rs"));
+    out.push_str(&source!("tls.rs"));
     if access.imports_standard("task") {
         out.push_str("const TASK_TRACES: bool = true;\n");
         out.push_str(&source!("tasks.rs"));
@@ -607,6 +607,7 @@ pub(crate) fn runtime_sources(access: &crate::project::Access) -> String {
     }
     if access.imports_standard("http") {
         out.push_str("const NETWORK_GRANTS: bool = true;\n");
+        out.push_str(&source!("transport.rs"));
         out.push_str(&source!("http.rs"));
         out.push_str(&source!("server.rs"));
     } else {
