@@ -8,6 +8,22 @@ from unittest.mock import patch
 from api import phases
 
 
+class LaunchOrder(unittest.TestCase):
+    def test_every_position_and_directed_pair_is_balanced(self):
+        from api.run import balanced_order
+        from collections import Counter
+        from itertools import permutations
+
+        servers = ("before", "after", "rust", "node", "python", "go")
+        rounds = [balanced_order(servers, i) for i in range(12)]
+        for column in zip(*rounds):
+            self.assertEqual(Counter(column), Counter({name: 2 for name in servers}))
+        pairs = Counter(pair for row in rounds for pair in zip(row, row[1:]))
+        self.assertEqual(pairs, Counter({pair: 2 for pair in permutations(servers, 2)}))
+        with self.assertRaises(ValueError):
+            balanced_order(servers[:-1], 0)
+
+
 class PhaseSummary(unittest.TestCase):
     def setUp(self):
         tmp = TemporaryDirectory()

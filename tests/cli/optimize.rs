@@ -545,3 +545,43 @@ fn prelude_types_remain_available_without_standard_imports() {
     );
     assert_eq!(success(built(&p)), "");
 }
+
+#[test]
+fn borrowed_input_survives_nested_calls_escapes_and_replay() {
+    let source = r#"
+        fn field(line:String)->String {
+            let parts=split(line,",")
+            let first=parts[0].unwrap_or("missing")
+            return first
+        }
+        fn keep(line:String)->Map<String,String> {
+            let key=trim(line)
+            let parts=split(key,",")
+            let first=parts[0].unwrap_or("")
+            let empty:Map<String,String>={}
+            return put(empty,key,first)
+        }
+        fn pair(line:String)->String uses Console {
+            let other=field(input())
+            return line+"|"+other
+        }
+        fn main() uses Console {
+            print(pair(input()))
+            print(field(input()))
+            assert_eq(keep("key,rest"),{"key,rest":"key"})
+        }
+    "#;
+    let code = krygo::compile(source, krygo::Target::Application).unwrap();
+    assert!(code.contains("rt.with_input("));
+    assert!(code.contains("let v_first=fields.next().unwrap_or(\"missing\");"));
+    let p = Project::new(source);
+    let data = "one\r\nø,2\n🏁,last";
+    let expected = "one|ø\n🏁\n";
+    assert_eq!(success(p.run(&["run"], data)), expected);
+    assert_eq!(
+        success(p.run(&["run", "--record", "read.ktr"], data)),
+        expected
+    );
+    assert_eq!(p.ok(&["replay", "main.kg", "read.ktr"]), expected);
+    failed(p.run(&["run"], "one\n"), "unexpected end of input");
+}

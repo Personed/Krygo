@@ -415,25 +415,44 @@ impl Runtime {
         io_or_fail(writeln!(io::stdout().lock(), "{s}"));
     }
 
-    fn input(&self) -> String {
-        let read = || {
-            let mut s = String::new();
-            if io_or_fail(io::stdin().read_line(&mut s)) == 0 {
-                fail("unexpected end of input");
-            }
-            if s.ends_with('\n') {
+    fn read_line(mut s: String) -> String {
+        s.clear();
+        if io_or_fail(io::stdin().read_line(&mut s)) == 0 {
+            fail("unexpected end of input");
+        }
+        if s.ends_with('\n') {
+            s.pop();
+            if s.ends_with('\r') {
                 s.pop();
-                if s.ends_with('\r') {
-                    s.pop();
-                }
             }
-            s
-        };
+        }
+        s
+    }
+
+    fn input(&self) -> String {
+        let read = || Self::read_line(String::new());
         if matches!(*self.trace.borrow(), Trace::Live) {
             read()
         } else {
             self.event("in", read)
         }
+    }
+
+    // A borrowed call cannot retain the input slice. Take the allocation
+    // out of the slot before invoking user code so nested reads work too.
+    fn with_input<T>(&self, use_line: impl FnOnce(&str) -> T) -> T {
+        if !matches!(*self.trace.borrow(), Trace::Live) {
+            return use_line(&self.input());
+        }
+        thread_local! {
+            static LINE: Cell<String> = const { Cell::new(String::new()) };
+        }
+        let line = Self::read_line(LINE.take());
+        let result = use_line(&line);
+        if line.capacity() <= 16 * 1024 {
+            LINE.set(line);
+        }
+        result
     }
 
     fn now_ms(&self) -> i64 {

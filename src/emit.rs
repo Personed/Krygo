@@ -184,6 +184,11 @@ fn value(e: &Expr, moves: &[&str]) -> String {
         Kind::Float(n) => format!("({n:?}f64)"),
         Kind::Bool(b) => b.to_string(),
         Kind::Text(s) => format!("String::from({s:?})"),
+        // A fused split column is a slice. String::from moves owned
+        // strings and materializes borrowed columns only on escape.
+        Kind::Var(n) if moves.contains(&n.as_str()) && e.ty == Ty::Text => {
+            format!("String::from(v_{n})")
+        }
         Kind::Var(n) if moves.contains(&n.as_str()) => place(e),
         Kind::Var(_) if e.ty == Ty::Text => format!("({}).to_owned()", place(e)),
         Kind::Var(_) | Kind::Field(..) => format!("({}).clone()", place(e)),
@@ -192,6 +197,18 @@ fn value(e: &Expr, moves: &[&str]) -> String {
             "{}".repeat(parts.len()),
             values(parts).join(", ")
         ),
+        Kind::Call(n, ts, args)
+            if ts.is_empty()
+                && matches!(
+                    args.as_slice(),
+                    [Expr {
+                        kind: Kind::Op(Op::Input, _),
+                        ..
+                    }]
+                ) =>
+        {
+            format!("rt.with_input(|line|function_{n}(rt,line))")
+        }
         Kind::Call(n, ts, args) => {
             let mut inputs = vec!["rt".to_string()];
             inputs.extend(args.iter().map(|arg| {
