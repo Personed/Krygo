@@ -142,3 +142,58 @@ fn module_workers_report_errors_in_discovery_order() {
         );
     }
 }
+
+#[test]
+fn workspace_json_is_one_ordered_report_even_on_check_failure() {
+    let p = Project::new("");
+    for member in ["a", "b", "c"] {
+        p.ok(&["new", "--lib", member]);
+    }
+    p.write("krygo.workspace", "c\nb\na\n");
+    let json = p.ok(&["workspace", "outdated", "--json"]);
+    let reports: serde_json::Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(reports["a"], serde_json::json!([]));
+    assert_eq!(reports.as_object().unwrap().len(), 3);
+    p.write("b/lib.kg", "fn broken()->Int{return false}");
+    let output = p.run(&["workspace", "check", "--json"], "");
+    assert!(!output.status.success());
+    let reports: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(reports["a"]["ok"], true);
+    assert_eq!(reports["b"]["ok"], false);
+    assert!(reports.get("c").is_none());
+    let single = p.ok(&["workspace", "check", "--package", "a", "--json"]);
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&single).unwrap(),
+        serde_json::json!({"ok":true})
+    );
+}
+
+#[test]
+fn documentation_keeps_only_each_declarations_header() {
+    let p = Project::new("/// One\nfn first() uses Console {print(\"🚀\")} pub fn second(\n n: Int // {\n) -> Int {return n}\nextern \"C\" fn third(); fn fourth(){}");
+    p.ok(&["doc"]);
+    let page = fs::read_to_string(p.0.join(".krygo/doc/index.html")).unwrap();
+    assert!(
+        page.contains("<pre>pub fn second( n: Int ) -&gt; Int</pre><p></p>"),
+        "{page}"
+    );
+    assert!(page.contains("<pre>extern &quot;C&quot; fn third()</pre>"));
+    assert!(page.contains("<pre>fn fourth()</pre>"));
+    assert!(!page.contains("🚀"));
+    assert_eq!(page.matches("<p>One</p>").count(), 1);
+}
+
+#[test]
+fn clean_preserves_similarly_named_unrelated_files() {
+    let p = Project::new("fn main(){}");
+    p.ok(&["check", "--incremental", ".krygo/build"]);
+    let base = p.0.join(".krygo/build");
+    let generated = fs::read_dir(&base).unwrap().next().unwrap().unwrap().path();
+    let other = base.join("check-personal");
+    fs::create_dir(&other).unwrap();
+    let saved = other.join("0123456789abcdef.kgc");
+    fs::write(&saved, "user data").unwrap();
+    p.ok(&["clean"]);
+    assert!(saved.is_file());
+    assert!(fs::read_dir(generated).unwrap().next().is_none());
+}

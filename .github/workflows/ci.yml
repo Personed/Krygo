@@ -3,6 +3,11 @@ on: [push, pull_request]
 permissions:
   contents: read
 
+# Keep comparisons with the stable release for PRs stacked on the 1.1 candidate.
+# Other PRs retain their normal merge-base comparison.
+env:
+  COMPARISON_REF: ${{ github.base_ref == 'feat/1.1.0' && 'f2095de4580f72f5a2ef22f4431d3105113908b9' || github.event.pull_request.base.sha }}
+
 jobs:
   test:
     strategy:
@@ -98,11 +103,11 @@ jobs:
             target/distribution/INSTALL.txt
             target/distribution/build.json
           if-no-files-found: error
-      - name: Check out the pull request base for compatibility and performance tests
+      - name: Check out the comparison revision for compatibility and performance tests
         if: github.event_name == 'pull_request'
         uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.pull_request.base.sha }}
+          ref: ${{ env.COMPARISON_REF }}
           path: target/host-base
           persist-credentials: false
       - name: Verify recordings and malformed logs in both directions
@@ -165,7 +170,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.pull_request.base.sha }}
+          ref: ${{ env.COMPARISON_REF }}
           path: target/base
           persist-credentials: false
       - uses: actions/setup-python@v5
@@ -245,11 +250,11 @@ jobs:
           python -m unittest discover -s benchmarks
           python benchmarks/run.py
           cat target/benchmarks/summary.md >> "$GITHUB_STEP_SUMMARY"
-      - name: Check out the pull request base for paired C11 measurements
+      - name: Check out the comparison revision for paired C11 measurements
         if: github.event_name == 'pull_request'
         uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.pull_request.base.sha }}
+          ref: ${{ env.COMPARISON_REF }}
           path: target/host-base
           persist-credentials: false
       - name: Compare C11, native and Rust programs and check C11 allocation counts
@@ -338,7 +343,7 @@ jobs:
       - uses: actions/checkout@v4
         if: github.event_name == 'pull_request'
         with:
-          ref: ${{ github.event.pull_request.base.sha }}
+          ref: ${{ env.COMPARISON_REF }}
           path: target/base
           persist-credentials: false
       - uses: actions/setup-go@v5

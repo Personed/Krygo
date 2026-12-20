@@ -241,3 +241,40 @@ pub fn project_symbols(
     symbols.sort_unstable_by_key(|s| (s.at.file, s.at.line, s.at.column));
     Ok(symbols)
 }
+
+/// For each declaration in a parsed module, locate the name, the first
+/// keyword and the source of its signature. Token offsets skip comments,
+/// string contents and UTF-8 byte/column differences.
+pub fn declaration_headers(source: &str) -> Result<Vec<(Pos, Pos, &str)>> {
+    let tokens = lex::tokens(source, 0)?;
+    let mut headers = Vec::new();
+    for (i, t) in tokens.iter().enumerate() {
+        if t.tag != Tag::Word || !matches!(&*t.value, "fn" | "enum" | "struct") {
+            continue;
+        }
+        let Some(name) = tokens.get(i + 1).filter(|n| n.tag == Tag::Word) else {
+            continue;
+        };
+        let mut first = i;
+        if i >= 2 && tokens[i - 2].tag == Tag::Word && tokens[i - 2].value == "extern" {
+            first -= 2;
+        }
+        if first > 0 && tokens[first - 1].tag == Tag::Word && tokens[first - 1].value == "pub" {
+            first -= 1;
+        }
+        let start = &tokens[first];
+        let end = tokens[i + 2..]
+            .iter()
+            .find(|n| match n.tag {
+                Tag::Symbol => matches!(&*n.value, "{" | ";"),
+                Tag::Word => matches!(
+                    &*n.value,
+                    "pub" | "extern" | "fn" | "struct" | "enum" | "test" | "import"
+                ),
+                _ => false,
+            })
+            .map_or(source.len(), |n| n.offset);
+        headers.push((name.at, start.at, source[start.offset..end].trim_end()));
+    }
+    Ok(headers)
+}

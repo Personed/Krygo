@@ -217,8 +217,16 @@ fn reusable(mut input: &[u8], files: &[File], current: &check::Symbols) -> Optio
     if input.get(..32)? != names(current) {
         return None;
     }
-    let previous = Table::open(input)?.all()?;
-    if previous.access != current.access || previous.data != current.data {
+    // The last signature ends immediately before the layout. A signature
+    // edit only needs that layout, not all the other decoded signatures.
+    let table = Table::open(input)?;
+    let mut tail = table.bytes;
+    if let Some(&offset) = table.offsets.last() {
+        tail = tail.get(offset..)?;
+        let _: Signature = codec().deserialize_from(&mut tail).ok()?;
+    }
+    let (data, access): (Vec<crate::ir::Data>, project::Access) = codec().deserialize(tail).ok()?;
+    if access != current.access || data != current.data {
         return None;
     }
     let mut dirty = files

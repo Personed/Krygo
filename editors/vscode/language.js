@@ -11,7 +11,8 @@ const words = 'fn uses let var if else while for in return true false struct tes
 const builtins = ['Int', 'Bool', 'String', 'Float', 'List', 'Option', 'Result', 'Map', 'Console', 'print', 'input', 'len', 'assert_eq'];
 const offset = (s, p) => {
     const rows = s.split('\n');
-    if (p.line >= rows.length || p.line < 0 || p.character < 0 || p.character > rows[p.line].length)
+    if (!Number.isInteger(p.line) || !Number.isInteger(p.character) ||
+        p.line >= rows.length || p.line < 0 || p.character < 0 || p.character > rows[p.line].length)
         throw new Error('Position outside document');
     return rows.slice(0, p.line).reduce((n, row) => n + row.length + 1, p.character);
 };

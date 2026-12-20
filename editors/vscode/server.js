@@ -8,6 +8,7 @@ const { invoke,utf16 } = require('./core');
 
 const binary = process.env.KRYGO_BIN || 'krygo';
 const cache = fs.mkdtempSync(path.join(os.tmpdir(),'krygo-lsp-'));
+const versions = new Map();
 const buffers = new Map(), pending = new Map(), checking = new Map(), reports = new Map();
 const methods = new Set(['completion','signatureHelp','hover','definition','documentSymbol','formatting',
     'prepareRename','rename','references','codeAction']);
@@ -37,7 +38,8 @@ function publish(file,report) {
     else reports.delete(file);
     for (const dest of affected) if (dest) {
         const diagnostics=[...reports.values()].filter(r=>r.file===dest).map(r=>r.diagnostic);
-        send({method:'textDocument/publishDiagnostics',params:{uri:pathToFileURL(dest).href,diagnostics}});
+        send({method:'textDocument/publishDiagnostics',params:{uri:pathToFileURL(dest).href,
+            version:versions.get(dest),diagnostics}});
     }
 }
 function schedule(file) {
@@ -63,34 +65,57 @@ function schedule(file) {
     },125);
     checking.set(file,{controller,timer});
 }
-async function handle({id,method,params={}}) {
+async function handle(message) {
+    if (!message || message.jsonrpc!=='2.0' || typeof message.method!=='string')
+        return send({id:null,error:{code:-32600,message:'Invalid request'}});
+    const {id,method,params={}}=message;
     const respond=result=>send({id,result});
     const fail=(code,message)=>{if(id!==undefined) send({id,error:{code,message}});};
     try {
         if (method==='exit') process.exit(stopped?0:1);
-        if (method==='shutdown') {stopped=true; return respond(null);}
         if (stopped) return fail(-32600,'Server shut down');
         if (method==='initialize') {
+            if (initialized) return fail(-32600,'Already initialized');
             roots=(params.workspaceFolders?.map(f=>f.uri) || (params.rootUri?[params.rootUri]:[]))
                 .filter(u=>u.startsWith('file:')).map(u=>fileURLToPath(u));
             initialized=true;
             return respond({capabilities,serverInfo:{name:'Krygo'}});
         }
         if (!initialized) return fail(-32002,'Server not initialized');
+        if (method==='shutdown') {
+            stopped=true;
+            for (const file of checking.keys()) cancel(file);
+            for (const controller of pending.values()) controller.abort();
+            return respond(null);
+        }
         if (method==='$/cancelRequest') return pending.get(params.id)?.abort();
         if (!method?.startsWith('textDocument/')) return fail(-32601,'Unknown method');
         const action=method.slice('textDocument/'.length);
         const doc=params.textDocument, file=fileURLToPath(doc.uri);
-        if (action==='didClose') {cancel(file);buffers.delete(file);return publish(file);}
-        if (action==='didOpen') {buffers.set(file,doc.text);return schedule(file);}
+        if (action==='didClose') {cancel(file);versions.delete(file);buffers.delete(file);return publish(file);}
+        if (action==='didOpen') {
+            if (typeof doc.text!=='string' || !Number.isInteger(doc.version)) return;
+            versions.set(file,doc.version);
+            buffers.set(file,doc.text);
+            return schedule(file);
+        }
         if (action==='didSave') {for (const f of buffers.keys()) schedule(f);return;}
         if (action==='didChange') {
+            if (!buffers.has(file) || !Number.isInteger(doc.version) || doc.version<=versions.get(file)) return;
+            // Apply the entire change set before committing its new version.
             let text=buffers.get(file);
-            for (const {text:insert,range:r} of params.contentChanges)
-                text=r?text.slice(0,offset(text,r.start))+insert+text.slice(offset(text,r.end)):insert;
+            for (const {text:insert,range:r} of params.contentChanges) {
+                if (typeof insert!=='string') return;
+                if (!r) { text=insert; continue; }
+                const start=offset(text,r.start), end=offset(text,r.end);
+                if (end<start) return;
+                text=text.slice(0,start)+insert+text.slice(end);
+            }
+            versions.set(file,doc.version);
             buffers.set(file,text);
             return schedule(file);
         }
+        if (id===undefined) return;
         if (!methods.has(action)) return fail(-32601,'Unknown method');
         const controller=new AbortController();
         pending.set(id,controller);

@@ -115,6 +115,10 @@ fn workspace(mut args: &[&str]) -> Result<()> {
     if members.is_empty() || selected.is_some_and(|n| !members.contains_key(n)) {
         return Err("no matching workspace package".into());
     }
+    let aggregate = selected.is_none()
+        && args.contains(&"--json")
+        && matches!(command, "check" | "outdated" | "bench");
+    let mut reports = BTreeMap::new();
     for (name, dir) in members {
         if selected.is_some_and(|n| n != name) {
             continue;
@@ -124,8 +128,32 @@ fn workspace(mut args: &[&str]) -> Result<()> {
             continue;
         }
         eprintln!("== {name} ==");
-        execute(cli()?.current_dir(dir).arg(command).args(args))
+        let mut child = cli()?;
+        child.current_dir(dir).arg(command).args(args);
+        if !aggregate {
+            execute(&mut child).map_err(|e| format!("{name}: {e}"))?;
+            continue;
+        }
+        let output = child
+            .stderr(std::process::Stdio::inherit())
+            .output()
             .map_err(|e| format!("{name}: {e}"))?;
+        let report = serde_json::from_slice::<serde_json::Value>(&output.stdout);
+        if !output.status.success() {
+            reports.insert(
+                name.clone(),
+                report.unwrap_or(serde_json::json!({"ok":false})),
+            );
+            println!("{}", serde_json::json!(reports));
+            return Err(format!("{name}: command failed ({})", output.status));
+        }
+        reports.insert(
+            name.clone(),
+            report.map_err(|e| format!("{name}: invalid JSON: {e}"))?,
+        );
+    }
+    if aggregate {
+        println!("{}", serde_json::json!(reports));
     }
     Ok(())
 }
@@ -179,32 +207,48 @@ fn doc(input: &Path) -> Result<()> {
             .map_or_else(|| name.to_owned(), |m| format!("{} {}", m.name, m.version)),
     );
     let mut html=format!("{MARKER}<meta charset=utf-8><meta name=viewport content=\"width=device-width,initial-scale=1\"><title>{title}</title><style>body{{max-width:64rem;margin:4% auto;padding:1rem;font:16px/1.6 system-ui;color:#163040}}section{{border-top:1px solid #ccd;padding-bottom:1em}}pre{{white-space:pre-wrap;background:#eef6fa;padding:1em}}p{{white-space:pre-line}}</style><h1>{title}</h1><nav>");
+    let lines: Vec<Vec<_>> = sources
+        .iter()
+        .map(|(_, src)| src.lines().collect())
+        .collect();
+    let mut headers = BTreeMap::new();
+    for (file, (_, src)) in sources.iter().enumerate() {
+        for (at, start, signature) in krygo::declaration_headers(src).map_err(|d| d.message)? {
+            headers.insert((file, at.line, at.column), (start, signature));
+        }
+    }
     let mut body = String::new();
     for (i, s) in symbols.iter().enumerate() {
         if !s.public && s.at.file != 0 || s.kind == "test" {
             continue;
         }
-        let (path, src) = &sources[s.at.file];
-        let lines: Vec<_> = src.lines().collect();
-        let row = s.at.line - 1;
-        let mut comments = lines[..row]
+        let path = &sources[s.at.file].0;
+        let &(start, header) = headers
+            .get(&(s.at.file, s.at.line, s.at.column))
+            .ok_or_else(|| format!("missing declaration for {}", s.name))?;
+        let lines = &lines[s.at.file];
+        let row = start.line - 1;
+        // Only the first declaration on a line owns the preceding comments.
+        let first = lines[row]
+            .chars()
+            .take(start.column - 1)
+            .all(char::is_whitespace);
+        let mut comments = lines[..if first { row } else { 0 }]
             .iter()
             .rev()
             .map_while(|line| line.trim().strip_prefix("///").map(str::trim))
             .collect::<Vec<_>>();
         comments.reverse();
-        let mut signature = String::new();
-        for line in &lines[row..] {
-            signature.push_str(line.trim());
-            signature.push(' ');
-            if line.contains('{') {
-                break;
-            }
-        }
+        let signature = header
+            .lines()
+            .map(|line| line.split("//").next().unwrap().trim())
+            .filter(|line| !line.is_empty())
+            .collect::<Vec<_>>()
+            .join(" ");
         let name = escape(&s.name);
         let module = escape(&path.strip_prefix(root).unwrap_or(path).to_string_lossy());
         html += &format!("<a href=\"#s{i}\">{name}</a> ");
-        body+=&format!("<section id=\"s{i}\"><h2>{name}</h2><small>{module}:{}</small><pre>{}</pre><p>{}</p></section>",s.at.line,escape(signature.split('{').next().unwrap().trim()),escape(&comments.join("\n")));
+        body+=&format!("<section id=\"s{i}\"><h2>{name}</h2><small>{module}:{}</small><pre>{}</pre><p>{}</p></section>",s.at.line,escape(&signature),escape(&comments.join("\n")));
     }
     fs::create_dir_all(out.parent().unwrap()).map_err(|e| path_error(&out, e))?;
     manifest::replace(&out, &format!("{html}</nav>{body}\n"))?;
@@ -227,9 +271,14 @@ fn clean(dry: bool) -> Result<()> {
         for sub in fs::read_dir(base).map_err(|e| e.to_string())? {
             let p = sub.map_err(|e| e.to_string())?.path();
             let name = p.file_name().unwrap().to_string_lossy();
+            let fingerprint = |prefix, len| {
+                name.strip_prefix(prefix).is_some_and(|suffix| {
+                    suffix.len() == len && suffix.bytes().all(|b| b.is_ascii_hexdigit())
+                })
+            };
             if p.is_symlink()
                 || !p.is_dir()
-                || !(name.starts_with("check-") || name.starts_with("krygo-"))
+                || !(fingerprint("check-", 64) || fingerprint("krygo-", 16))
             {
                 continue;
             }
