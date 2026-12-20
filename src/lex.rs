@@ -27,125 +27,104 @@ pub(crate) fn scan(
     file: usize,
     mut comment: impl FnMut(Pos, String),
 ) -> Result<Vec<Token<'_>>> {
-    let mut stream = source.char_indices().peekable();
-    let mut tokens = Vec::new();
+    let bytes = source.as_bytes();
+    let mut tokens = Vec::with_capacity((source.len() / 3).min(4096));
     let mut pos = Pos {
         file,
         line: 1,
         column: 1,
     };
-    while let Some((offset, c)) = stream.next() {
+    let mut i = 0;
+    // Identifiers, digits and punctuation are ASCII. Keep byte offsets
+    // separate from the Unicode scalar columns reported in diagnostics.
+    while let Some(&byte) = bytes.get(i) {
+        let offset = i;
         let at = pos;
-        pos.column += 1;
-        if c.is_whitespace() {
-            if c == '\n' {
+        i += 1;
+        let tag = match byte {
+            b'\n' => {
                 pos.line += 1;
                 pos.column = 1;
-            }
-            continue;
-        }
-        // Most tokens are literal slices. Allocate only for decoded strings
-        // and names that survive into the syntax tree.
-        let mut decoded = None;
-        let tag = match c {
-            '/' if matches!(stream.peek(), Some((_, '/'))) => {
-                while stream.next_if(|(_, c)| *c != '\n').is_some() {
-                    pos.column += 1;
-                }
-                let end = stream.peek().map_or(source.len(), |&(i, _)| i);
-                comment(at, source[offset..end].to_owned());
                 continue;
             }
-            'a'..='z' | 'A'..='Z' | '_' => {
-                while stream
-                    .next_if(|(_, c)| c.is_ascii_alphanumeric() || *c == '_')
-                    .is_some()
-                {
-                    pos.column += 1;
+            b' ' | b'\r' | b'\t' | 11 | 12 => {
+                pos.column += 1;
+                continue;
+            }
+            128.. => {
+                let c = source[offset..].chars().next().unwrap();
+                if !c.is_whitespace() {
+                    return Err(at.error("E003", format!("unexpected character {c:?}")));
+                }
+                i = offset + c.len_utf8();
+                pos.column += 1;
+                continue;
+            }
+            b'/' if bytes.get(i) == Some(&b'/') => {
+                let rest = &source[offset..];
+                let line = rest.split_once('\n').map_or(rest, |(s, _)| s);
+                i = offset + line.len();
+                pos.column += line.chars().count();
+                comment(at, line.to_owned());
+                continue;
+            }
+            b'a'..=b'z' | b'A'..=b'Z' | b'_' => {
+                while matches!(
+                    bytes.get(i),
+                    Some(b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'_')
+                ) {
+                    i += 1;
                 }
                 Tag::Word
             }
-            '0'..='9' => {
-                while stream.next_if(|(_, c)| c.is_ascii_digit()).is_some() {
-                    pos.column += 1;
+            b'0'..=b'9' => {
+                while matches!(bytes.get(i), Some(b'0'..=b'9')) {
+                    i += 1;
                 }
-                if matches!(stream.peek(), Some((_, '.')))
-                    && stream
-                        .clone()
-                        .nth(1)
-                        .is_some_and(|(_, n)| n.is_ascii_digit())
-                {
-                    stream.next();
-                    pos.column += 1;
-                    while stream.next_if(|(_, c)| c.is_ascii_digit()).is_some() {
-                        pos.column += 1;
+                if bytes.get(i) == Some(&b'.') && matches!(bytes.get(i + 1), Some(b'0'..=b'9')) {
+                    i += 2;
+                    while matches!(bytes.get(i), Some(b'0'..=b'9')) {
+                        i += 1;
                     }
                     Tag::Decimal
                 } else {
                     Tag::Integer
                 }
             }
-            '"' => {
-                let mut value = String::new();
-                loop {
-                    let (_, ch) = stream
-                        .next()
-                        .ok_or_else(|| at.error("E001", "unterminated string"))?;
-                    pos.column += 1;
-                    match ch {
-                        '"' => break,
-                        '\r' | '\n' => return Err(at.error("E001", "use \\n inside strings")),
-                        '\\' => {
-                            let escape = Pos {
-                                file,
-                                line: pos.line,
-                                column: pos.column - 1,
-                            };
-                            pos.column += 1;
-                            value.push(match stream.next().map(|(_, ch)| ch) {
-                                Some('n') => '\n',
-                                Some('r') => '\r',
-                                Some('t') => '\t',
-                                Some('"') => '"',
-                                Some('\\') => '\\',
-                                _ => return Err(escape.error("E002", "unknown string escape")),
-                            });
-                        }
-                        _ => value.push(ch),
-                    }
-                }
-                decoded = Some(value);
-                Tag::Text
+            b'"' => {
+                let (value, end) = string(source, i, at, &mut pos)?;
+                tokens.push(Token {
+                    at,
+                    offset,
+                    tag: Tag::Text,
+                    value,
+                });
+                i = end;
+                continue;
             }
-            _ => {
+            c => {
                 if matches!(
-                    (c, stream.peek().map(|(_, ch)| ch)),
-                    ('-' | '=', Some('>'))
-                        | (':', Some(':'))
-                        | ('=' | '!' | '<' | '>', Some('='))
-                        | ('&', Some('&'))
-                        | ('|', Some('|'))
-                        | ('.', Some('.'))
+                    (c, bytes.get(i)),
+                    (b'-' | b'=', Some(b'>'))
+                        | (b':', Some(b':'))
+                        | (b'=' | b'!' | b'<' | b'>', Some(b'='))
+                        | (b'&', Some(b'&'))
+                        | (b'|', Some(b'|'))
+                        | (b'.', Some(b'.'))
                 ) {
-                    stream.next();
-                    pos.column += 1;
-                } else if !"(){}[]:,.=+-*/%!<>;?".contains(c) {
-                    return Err(at.error("E003", format!("unexpected character {c:?}")));
+                    i += 1;
+                } else if !b"(){}[]:,.=+-*/%!<>;?".contains(&c) {
+                    return Err(at.error("E003", format!("unexpected character {:?}", c as char)));
                 }
                 Tag::Symbol
             }
         };
-        let value = if let Some(text) = decoded {
-            Cow::Owned(text)
-        } else {
-            let end = stream.peek().map_or(source.len(), |&(i, _)| i);
-            Cow::Borrowed(&source[offset..end])
-        };
+        pos.column += i - offset;
         tokens.push(Token {
             at,
             tag,
-            value,
             offset,
+            value: Cow::Borrowed(&source[offset..i]),
         });
     }
     tokens.push(Token {
@@ -155,4 +134,65 @@ pub(crate) fn scan(
         value: Cow::Borrowed(""),
     });
     Ok(tokens)
+}
+
+fn string<'a>(
+    source: &'a str,
+    start: usize,
+    at: Pos,
+    pos: &mut Pos,
+) -> Result<(Cow<'a, str>, usize)> {
+    let mut chars = source[start..].char_indices();
+    let mut decoded = None;
+    pos.column += 1; // opening quote
+    while let Some((offset, c)) = chars.next() {
+        let column = pos.column;
+        pos.column += 1;
+        match c {
+            '"' => {
+                let end = start + offset;
+                let text = decoded.map_or_else(|| Cow::Borrowed(&source[start..end]), Cow::Owned);
+                return Ok((text, end + 1));
+            }
+            '\r' | '\n' => return Err(at.error("E001", "use \\n inside strings")),
+            '\\' => {
+                let buf = decoded.get_or_insert_with(|| source[start..start + offset].to_owned());
+                pos.column += 1;
+                buf.push(match chars.next().map(|(_, ch)| ch) {
+                    Some('n') => '\n',
+                    Some('r') => '\r',
+                    Some('t') => '\t',
+                    Some('"') => '"',
+                    Some('\\') => '\\',
+                    _ => return Err(Pos { column, ..at }.error("E002", "unknown string escape")),
+                });
+            }
+            _ => {
+                if let Some(buf) = &mut decoded {
+                    buf.push(c)
+                }
+            }
+        }
+    }
+    Err(at.error("E001", "unterminated string"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unicode_columns_and_byte_offsets_survive_borrowing_and_escapes() {
+        let mut comments = vec![];
+        let source = "\"é🚗\"\u{a0}name //ação\r\n\u{2003}\"à\\t🚗\"";
+        let t = scan(source, 3, |p, s| comments.push((p.line, p.column, s))).unwrap();
+        assert!(matches!(t[0].value, Cow::Borrowed("é🚗")));
+        assert_eq!((t[1].at.column, t[1].offset), (6, 10));
+        assert_eq!(comments, [(1, 11, "//ação\r".into())]);
+        assert_eq!((t[2].at.line, t[2].at.column), (2, 2));
+        assert_eq!(t[2].value, "à\t🚗");
+        assert_eq!((t[3].offset, t[3].at.column), (source.len(), 8));
+        let err = tokens("\"é🚗\\q\"", 3).unwrap_err();
+        assert_eq!((err.code, err.at.file, err.at.column), ("E002", 3, 4));
+    }
 }

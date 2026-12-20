@@ -215,7 +215,7 @@ impl<'a> Context<'a> {
     }
     fn body(&mut self, block: &ast::Block) -> Result<(Block, bool)> {
         let mut returns = false;
-        let mut out = Vec::new();
+        let mut out = Vec::with_capacity(block.len());
         for s in block {
             if returns {
                 return Err(s.pos().error("E033", "unreachable statement after return"));

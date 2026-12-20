@@ -190,7 +190,11 @@ impl Symbols {
         })
     }
     fn fields(&self, fields: &ast::Fields, params: &[Generic]) -> Result<Vec<(String, Ty)>> {
-        let mut seen = HashSet::new();
+        // A single parameter cannot duplicate another name.
+        if let [(name, spec)] = fields.as_slice() {
+            return Ok(vec![(name.text.clone(), self.resolve(spec, params)?)]);
+        }
+        let mut seen = HashSet::with_capacity(fields.len());
         fields
             .iter()
             .map(|(name, spec)| {
@@ -206,10 +210,11 @@ impl Symbols {
     ) -> Result<Self> {
         let mut table = Symbols {
             data: builtin_types().into(),
-            functions: vec![],
+            functions: Vec::with_capacity(m.functions.len()),
             access,
         };
         let mut names: HashSet<&str> = CORE.iter().chain(BUILTINS).copied().collect();
+        names.reserve(m.data.len() + m.functions.len());
         for d in &m.data {
             if d.name.text == "main" {
                 return Err(d

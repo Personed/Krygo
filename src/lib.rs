@@ -90,7 +90,7 @@ pub enum Target {
 pub fn is_identifier(s: &str) -> bool {
     matches!(s.as_bytes().first(), Some(b'a'..=b'z' | b'A'..=b'Z' | b'_'))
         && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
-        && !parse::RESERVED.contains(&s)
+        && !parse::reserved(s)
 }
 
 /// Validate the full module. Check mode allows modules without an entry point.

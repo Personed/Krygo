@@ -280,3 +280,36 @@ fn pointwise_fusion_rejects_cross_index_reads_and_observable_mutations() {
         &app.replace("let adjusted =", "print(i) let adjusted =")
     ));
 }
+
+#[test]
+fn colliding_names_keep_their_original_spelling_and_visibility() {
+    let load = |path: &str| {
+        Ok(match path {
+            "one" => "pub struct Item { n:Int } fn _helper() {}",
+            "two" => "struct Item { n:Int } pub fn _helper() {}",
+            _ => panic!("unexpected module {path}"),
+        }
+        .to_owned())
+    };
+    let imports = "import one as a import two as b";
+    let symbols = krygo::project_symbols("", imports, &[], load).unwrap();
+    let names: Vec<_> = symbols
+        .iter()
+        .map(|s| (s.at.file, s.name.as_str(), s.public))
+        .collect();
+    assert_eq!(
+        names,
+        [
+            (1, "Item", true),
+            (1, "_helper", false),
+            (2, "Item", false),
+            (2, "_helper", true)
+        ]
+    );
+    let check =
+        |body: &str| krygo::compile_project("", &format!("{imports} {body}"), Target::Check, load);
+    check("fn use_it(x:a::Item){ b::_helper() }").unwrap();
+    for body in ["fn f(x:b::Item) {}", "fn f(){ a::_helper() }"] {
+        assert_eq!(check(body).err().unwrap().code, "E082");
+    }
+}

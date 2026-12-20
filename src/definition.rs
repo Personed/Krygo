@@ -188,30 +188,37 @@ pub fn project_symbols(
     mut load: impl FnMut(&str) -> std::result::Result<String, String>,
 ) -> Result<Vec<Symbol>> {
     let mut paths = vec![String::new()];
-    let (module, access) = project::collect(root, source, packages, &mut |path| {
+    let (module, _) = project::collect(root, source, packages, &mut |path| {
         paths.push(format!("{path}::"));
         load(path)
     })?;
-    let mut symbols = Vec::new();
-    let mut declaration = |n: Name, kind| {
-        let name = n
+    let mut symbols =
+        Vec::with_capacity(module.functions.len() + module.data.len() + module.tests.len());
+    let mut declaration = |n: Name, public, kind| {
+        // Only the loader can add the module prefix to a declaration.
+        let name = if let Some((_, original)) = n
             .text
-            .strip_prefix(&format!("__kg_mod_{}_", n.at.file))
-            .unwrap_or(&n.text)
-            .to_owned();
+            .strip_prefix("__kg_mod_")
+            .and_then(|tail| tail.split_once('_'))
+        {
+            original.to_owned()
+        } else {
+            n.text
+        };
         symbols.push(Symbol {
-            public: access.is_public(n.at, &name),
+            public,
             name,
             at: n.at,
             kind,
         });
     };
     for f in module.functions {
-        declaration(f.name, "fn");
+        declaration(f.name, f.exported, "fn");
     }
     for data in module.data {
         declaration(
             data.name,
+            data.exported,
             match data.body {
                 Definition::Record(_) => "struct",
                 Definition::Enum(_) => "enum",

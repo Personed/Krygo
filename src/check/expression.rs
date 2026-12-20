@@ -9,11 +9,10 @@ impl Context<'_> {
             A::Float(n) => (Ty::Float, Kind::Float(*n)),
             A::Bool(v) => (Ty::Bool, Kind::Bool(*v)),
             A::Text(s) => (Ty::Text, self.interpolate(at, s)?),
-            A::Var(name) if self.find(name).is_some() => {
-                let b = self.find(name).unwrap();
-                (b.ty.clone(), Kind::Var(name.text.clone()))
-            }
-            A::Var(n) => self.construct_tag(n, &[], &[], hint, true)?,
+            A::Var(name) => match self.find(name) {
+                Some(binding) => (binding.ty.clone(), Kind::Var(name.text.clone())),
+                None => self.construct_tag(name, &[], &[], hint, true)?,
+            },
             A::Call(name, params, args) => self.call(name, params, args, hint)?,
             A::Field(base, n) => {
                 let object = self.expr(base, None)?;
