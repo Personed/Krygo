@@ -7,7 +7,7 @@ use crate::{
     project, Result,
 };
 use sha2::{Digest, Sha256};
-use std::{borrow::Cow, collections::HashSet};
+use std::{borrow::Cow, collections::HashSet, ops::Range, rc::Rc};
 
 pub enum CheckUpdate {
     Reused,
@@ -50,36 +50,79 @@ fn read_number(input: &mut &[u8]) -> Option<usize> {
     }
 }
 
-// A file with many small functions should not require a digest per body.
-// Partition bodies by row and column. A change must affect both its row
-// and its column. Crossings from simultaneous edits may cause extra checks,
-// but can never hide a changed body. Small modules use direct fingerprints.
-fn fingerprints(text: &str, spans: &[Span]) -> Vec<Hash> {
-    let width = width(spans.len());
-    let mut groups = vec![Sha256::new(); group_count(spans.len(), width)];
-    for (i, span) in spans.iter().enumerate() {
-        let body = &text.as_bytes()[span.start..span.end];
-        if width == 0 {
-            groups[i].update(body);
-        } else {
-            field(&mut groups[i % width], body);
-            field(&mut groups[width + i / width], body);
+// The file digest identifies the changed modules. Within each module,
+// number the bodies from zero. Share groups across nearby modules, but
+// bound the work a single edit causes in its unchanged neighbours.
+struct Grid {
+    files: Range<usize>,
+    groups: Range<usize>,
+    width: usize,
+}
+
+fn grids(files: &[File<'_>]) -> Vec<Grid> {
+    let mut grids = Vec::new();
+    let (mut start, mut offset) = (0, 0);
+    while start < files.len() {
+        let (mut end, mut largest, mut total) = (start, 0, 0);
+        for f in &files[start..] {
+            let n = f.index.spans.len();
+            if end != start && total + n > 512 {
+                break;
+            }
+            largest = largest.max(n);
+            total += n;
+            end += 1;
         }
+        // A changed single-body file always checks its only body.
+        let (width, count) = match largest {
+            0 | 1 => (0, 0),
+            2..=8 => (0, largest),
+            n => {
+                let mut width = 2usize;
+                while width.saturating_pow(3) < n {
+                    width += 1;
+                }
+                (width, 2 * width + n.div_ceil(width * width))
+            }
+        };
+        grids.push(Grid {
+            files: start..end,
+            groups: offset..offset + count,
+            width,
+        });
+        start = end;
+        offset += count;
     }
-    groups.into_iter().map(|h| h.finalize().into()).collect()
+    grids
 }
-fn width(n: usize) -> usize {
-    if n < 6 {
-        0
-    } else {
-        (n as f64).sqrt().ceil() as usize
+
+impl Grid {
+    // One change touches one group on each axis. Multiple edits can
+    // add extra intersections but cannot exclude any changed body.
+    fn axes(&self, i: usize) -> [usize; 3] {
+        let w = self.width;
+        [i % w, w + i / w % w, 2 * w + i / w / w]
     }
-}
-fn group_count(n: usize, width: usize) -> usize {
-    if width == 0 {
-        n
-    } else {
-        width + n.div_ceil(width)
+
+    fn fingerprints(&self, files: &[File<'_>], texts: &[Cow<'_, str>]) -> Option<Vec<Hash>> {
+        let mut groups = vec![Sha256::new(); self.groups.len()];
+        for id in self.files.clone() {
+            let spans = &files[id].index.spans;
+            if spans.len() <= 1 {
+                continue;
+            }
+            for (i, span) in spans.iter().enumerate() {
+                let body = texts[id].get(span.start..span.end)?.as_bytes();
+                if self.width == 0 {
+                    field(&mut groups[i], body);
+                } else {
+                    for group in self.axes(i) {
+                        field(&mut groups[group], body);
+                    }
+                }
+            }
+        }
+        Some(groups.into_iter().map(|g| g.finalize().into()).collect())
     }
 }
 
@@ -138,13 +181,13 @@ const GENERAL: u8 = 0;
 const SCALAR: u8 = 1;
 const SCALAR_LEAF: u8 = 2;
 
+#[derive(Clone, PartialEq)]
 struct Index {
     kind: u8,
     interface: Hash,
     namespace: Hash,
     len: usize,
     spans: Vec<Span>,
-    groups: Vec<Hash>,
 }
 impl Index {
     fn new(text: &str, spans: Vec<Span>, m: &Module) -> Self {
@@ -166,12 +209,11 @@ impl Index {
             interface: interface(text, &spans).unwrap(),
             namespace: namespace(text, &spans, m),
             len: text.len(),
-            groups: fingerprints(text, &spans),
             spans,
         }
     }
     fn encode(&self) -> Vec<u8> {
-        let mut data = Vec::with_capacity(80 + self.spans.len() * 3 + self.groups.len() * 32);
+        let mut data = Vec::with_capacity(80 + self.spans.len() * 3);
         data.extend_from_slice(&self.interface);
         data.extend_from_slice(&self.namespace);
         data.push(self.kind);
@@ -199,9 +241,6 @@ impl Index {
                 last = layout;
             }
             prev = span.end;
-        }
-        for h in &self.groups {
-            data.extend_from_slice(h);
         }
         data
     }
@@ -242,20 +281,15 @@ impl Index {
                 prev = end;
             }
         }
-        if data.len() != group_count(n, width(n)) * 32 {
+        if !data.is_empty() {
             return None;
         }
-        let groups = data
-            .chunks_exact(32)
-            .map(|h| h.try_into().unwrap())
-            .collect();
         Some(Self {
             kind,
             interface,
             namespace,
             len,
             spans,
-            groups,
         })
     }
 
@@ -283,7 +317,7 @@ impl Index {
         Some(())
     }
 
-    fn update(&mut self, id: usize, text: &str) -> Option<Vec<(usize, ast::Block)>> {
+    fn align(&mut self, id: usize, text: &str) -> Option<()> {
         let aligned = self.len == text.len() || self.relocate(text).is_some();
         if !aligned || interface(text, &self.spans) != Some(self.interface) {
             let mut spans = Vec::new();
@@ -294,24 +328,7 @@ impl Index {
             self.spans = spans;
         }
         self.len = text.len();
-        let groups = fingerprints(text, &self.spans);
-        let dirty = |i: usize| groups[i] != self.groups[i];
-        let w = width(self.spans.len());
-        let mut edits = vec![];
-        for (i, span) in self.spans.iter().enumerate() {
-            let affected = if w == 0 {
-                dirty(i)
-            } else {
-                dirty(i % w) && dirty(w + i / w)
-            };
-            if affected {
-                let src = text.get(span.start..span.end)?;
-                let body = parse::isolated_body(lex::tokens(src, id).ok()?)?;
-                edits.push((i, body));
-            }
-        }
-        self.groups = groups;
-        Some(edits)
+        Some(())
     }
 
     fn outline(&self, text: &str) -> Option<String> {
@@ -327,27 +344,46 @@ impl Index {
     }
 }
 
+#[derive(Clone)]
 struct File<'a> {
     name: Cow<'a, str>,
     digest: Hash,
-    index: Cow<'a, [u8]>,
+    index: Rc<Index>,
 }
-fn record(files: &[File<'_>]) -> Vec<u8> {
-    let mut data = Vec::with_capacity(
-        files
-            .iter()
-            .map(|f| f.name.len() + f.index.len() + 52)
-            .sum(),
-    );
+struct Record<'a> {
+    files: Vec<File<'a>>,
+    groups: Vec<Hash>,
+}
+
+// Equal declarations and layouts can share one immutable index even if
+// the body text differs. Bound the search and copy only on a later edit.
+const WINDOW: usize = 8;
+
+fn record(files: &[File<'_>], groups: &[Hash]) -> Vec<u8> {
+    let mut data = Vec::with_capacity(files.len() * 128 + groups.len() * 32);
     number(&mut data, files.len());
     for f in files {
         number(&mut data, f.name.len());
         data.extend_from_slice(f.name.as_bytes());
         data.extend_from_slice(&f.digest);
     }
-    for f in files {
-        number(&mut data, f.index.len());
-        data.extend_from_slice(&f.index);
+    for (i, f) in files.iter().enumerate() {
+        if let Some(back) = files[..i]
+            .iter()
+            .rev()
+            .take(WINDOW)
+            .position(|p| p.index == f.index)
+        {
+            number(&mut data, 0);
+            number(&mut data, back + 1);
+            continue;
+        }
+        let index = f.index.encode();
+        number(&mut data, index.len());
+        data.extend_from_slice(&index);
+    }
+    for group in groups {
+        data.extend_from_slice(group);
     }
     data
 }
@@ -356,28 +392,45 @@ fn entry<'a>(input: &mut &'a [u8]) -> Option<(&'a str, Hash)> {
     let name = std::str::from_utf8(take(input, size)?).ok()?;
     Some((name, take(input, 32)?.try_into().ok()?))
 }
-fn directory<'a>(root: &str, mut input: &'a [u8]) -> Option<Vec<File<'a>>> {
+fn directory<'a>(root: &str, mut input: &'a [u8]) -> Option<Record<'a>> {
     let count = read_number(&mut input)?;
     if count == 0 || count > input.len() / 33 {
         return None;
     }
-    let mut files = Vec::with_capacity(count.min(512));
+    let mut entries = Vec::with_capacity(count.min(512));
     for id in 0..count {
         let (name, digest) = entry(&mut input)?;
         if (id == 0 && name != root) || (id != 0 && !name.split("::").all(is_identifier)) {
             return None;
         }
+        entries.push((name, digest));
+    }
+    let mut files: Vec<File> = Vec::with_capacity(entries.len());
+    for (name, digest) in entries {
+        let size = read_number(&mut input)?;
+        let index = if size == 0 {
+            let back = read_number(&mut input)?;
+            if !(1..=WINDOW).contains(&back) {
+                return None;
+            }
+            files[files.len().checked_sub(back)?].index.clone()
+        } else {
+            Rc::new(Index::decode(take(&mut input, size)?)?)
+        };
         files.push(File {
             name: Cow::Borrowed(name),
             digest,
-            index: Cow::Borrowed(&[]),
+            index,
         });
     }
-    for f in &mut files {
-        let size = read_number(&mut input)?;
-        f.index = Cow::Borrowed(take(&mut input, size)?);
+    if input.len() != grids(&files).last()?.groups.end.checked_mul(32)? {
+        return None;
     }
-    input.is_empty().then_some(files)
+    let groups = input
+        .chunks_exact(32)
+        .map(|v| v.try_into().unwrap())
+        .collect();
+    Some(Record { files, groups })
 }
 
 /// Read just the directory when every file in the observed graph matches.
@@ -460,8 +513,9 @@ fn previous(
     source: &str,
     packages: &[String],
     load: &mut Loader<'_>,
-    mut files: Vec<File<'_>>,
+    old: &Record<'_>,
 ) -> Option<CheckUpdate> {
+    let mut files = old.files.clone();
     let mut texts = Vec::with_capacity(files.len());
     let mut edits = Vec::new();
     let mut changed = 0;
@@ -474,29 +528,55 @@ fn previous(
         };
         let digest = hash(text.as_bytes());
         if digest != f.digest {
-            let mut index = Index::decode(&f.index)?;
-            let blocks = index.update(id, &text)?;
-            if blocks.is_empty() {
-                return None;
-            }
-            bodies += blocks.len();
-            changed += 1;
-            let mut pending = Vec::new();
-            for (i, body) in blocks {
-                if standalone(&text, index.spans[i], &body).is_none() {
-                    pending.push((i, body));
-                }
-            }
-            if !pending.is_empty() {
-                edits.push((id, pending));
-            }
+            Rc::make_mut(&mut f.index).align(id, &text)?;
             f.digest = digest;
-            f.index = Cow::Owned(index.encode());
+            changed += 1;
         }
         texts.push(text);
     }
     if changed == 0 {
         return Some(CheckUpdate::Reused);
+    }
+    let mut groups = old.groups.clone();
+    for grid in grids(&files) {
+        let changed_file = |&id: &usize| files[id].digest != old.files[id].digest;
+        let mut selected = grid.files.clone().filter(changed_file).peekable();
+        if selected.peek().is_none() {
+            continue;
+        }
+        let fresh = grid.fingerprints(&files, &texts)?;
+        let prior = &old.groups[grid.groups.clone()];
+        let dirty = |i: usize| fresh[i] != prior[i];
+        groups[grid.groups.clone()].copy_from_slice(&fresh);
+        for id in selected {
+            let f = &files[id];
+            let text = &texts[id];
+            let mut pending = Vec::new();
+            let before = bodies;
+            for (i, span) in f.index.spans.iter().enumerate() {
+                let affected = if f.index.spans.len() == 1 {
+                    true
+                } else if grid.width == 0 {
+                    dirty(i)
+                } else {
+                    grid.axes(i).into_iter().all(dirty)
+                };
+                if affected {
+                    let src = text.get(span.start..span.end)?;
+                    let body = parse::isolated_body(lex::tokens(src, id).ok()?)?;
+                    bodies += 1;
+                    if standalone(text, *span, &body).is_none() {
+                        pending.push((i, body));
+                    }
+                }
+            }
+            if bodies == before {
+                return None;
+            }
+            if !pending.is_empty() {
+                edits.push((id, pending));
+            }
+        }
     }
     if !edits.is_empty() {
         // In a graph with only scalar signatures, a leaf can contribute
@@ -506,7 +586,7 @@ fn previous(
         let mut words = HashSet::new();
         let scalar = files
             .iter()
-            .all(|f| matches!(f.index.get(64), Some(&SCALAR | &SCALAR_LEAF)));
+            .all(|f| matches!(f.index.kind, SCALAR | SCALAR_LEAF));
         if scalar {
             for (id, _) in &edits {
                 for token in lex::tokens(&texts[*id], *id).ok()? {
@@ -522,7 +602,7 @@ fn previous(
                 .get(id)
                 .filter(|f| f.name == name)
                 .ok_or_else(invalid)?;
-            let index = Index::decode(&file.index).ok_or_else(invalid)?;
+            let index = &file.index;
             if scalar
                 && id != 0
                 && index.kind == SCALAR_LEAF
@@ -552,7 +632,7 @@ fn previous(
         }
     }
     Some(CheckUpdate::Checked {
-        record: record(&files),
+        record: record(&files, &groups),
         checked: changed,
         bodies,
         reused: files.len() - changed,
@@ -565,10 +645,10 @@ fn reusable(old: &[File<'_>], files: &[File<'_>], access: &project::Access) -> O
     }
     let mut dirty = vec![false; files.len()];
     for (id, (a, b)) in files.iter().zip(old).enumerate() {
-        if a.name != b.name || a.index.get(32..64)? != b.index.get(32..64)? {
+        if a.name != b.name || a.index.namespace != b.index.namespace {
             return None;
         }
-        dirty[id] = a.index[..32] != b.index[..32];
+        dirty[id] = a.index.interface != b.index.interface;
     }
     access.invalidate_importers(&mut dirty);
     Some(
@@ -590,21 +670,24 @@ pub fn check_incremental(
     mut load: impl FnMut(usize, &str) -> std::result::Result<String, String>,
     prior: Option<&[u8]>,
 ) -> Result<CheckUpdate> {
-    if let Some(hit) =
-        prior.and_then(|data| previous(root, source, packages, &mut load, directory(root, data)?))
+    let saved = prior.and_then(|data| directory(root, data));
+    if let Some(hit) = saved
+        .as_ref()
+        .and_then(|r| previous(root, source, packages, &mut load, r))
     {
         return Ok(hit);
     }
-    let old = prior.and_then(|data| directory(root, data));
+    let old = saved.as_ref().map(|r| &r.files);
     let mut files = Vec::new();
+    let mut texts = Vec::new();
     let (m, access) = project::collect_with(root, packages, &mut |id, name, at| {
-        let imported;
         let text = if id == 0 {
-            source
+            Cow::Borrowed(source)
         } else {
-            imported = load(id, name)
-                .map_err(|msg| at.error("E080", format!("cannot import '{name}': {msg}")))?;
-            &imported
+            Cow::Owned(
+                load(id, name)
+                    .map_err(|msg| at.error("E080", format!("cannot import '{name}': {msg}")))?,
+            )
         };
         let digest = hash(text.as_bytes());
         let found = old
@@ -612,16 +695,14 @@ pub fn check_incremental(
             .and_then(|items| items.get(id))
             .filter(|f| f.digest == digest && f.name == name);
         let (module, index) = if let Some(f) = found {
-            (
-                parse::module(lex::tokens(text, id)?)?,
-                Cow::Borrowed(f.index.as_ref()),
-            )
+            (parse::module(lex::tokens(&text, id)?)?, f.index.clone())
         } else {
             let mut spans = Vec::new();
-            let m = parse::parse(lex::tokens(text, id)?, None, Some(&mut spans))?;
-            let index = Index::new(text, spans, &m).encode();
-            (m, Cow::Owned(index))
+            let m = parse::parse(lex::tokens(&text, id)?, None, Some(&mut spans))?;
+            let index = Index::new(&text, spans, &m);
+            (m, Rc::new(index))
         };
+        texts.push(text);
         files.push(File {
             name: Cow::Owned(name.to_owned()),
             digest,
@@ -642,8 +723,15 @@ pub fn check_incremental(
         .filter(|f| f.foreign.is_none() && checked(f.name.at))
         .count()
         + m.tests.iter().filter(|(n, _)| checked(n.at)).count();
+    let mut groups = Vec::new();
+    for grid in grids(&files) {
+        groups.extend(
+            grid.fingerprints(&files, &texts)
+                .expect("parser-confirmed body spans"),
+        );
+    }
     Ok(CheckUpdate::Checked {
-        record: record(&files),
+        record: record(&files, &groups),
         checked: files.len(),
         bodies,
         reused: 0,
@@ -665,7 +753,8 @@ mod tests {
         let mut record = index.encode();
         let decoded = Index::decode(&record).unwrap();
         assert_eq!(decoded.spans, index.spans);
-        assert_eq!(decoded.groups, index.groups);
+        assert_eq!(decoded.interface, index.interface);
+        assert_eq!(decoded.namespace, index.namespace);
         assert!(record.len() < 32 * 40);
         for n in 0..record.len() {
             assert!(Index::decode(&record[..n]).is_none());
@@ -677,6 +766,29 @@ mod tests {
         for bad in [0, 65, 255] {
             record[first_run] = bad;
             assert!(Index::decode(&record).is_none());
+        }
+    }
+
+    #[test]
+    fn shared_indexes_reject_truncation_and_invalid_distances() {
+        let source = "fn a()->Int{return 1}";
+        let mut spans = Vec::new();
+        let m = parse::parse(lex::tokens(source, 0).unwrap(), None, Some(&mut spans)).unwrap();
+        let index = Rc::new(Index::new(source, spans, &m));
+        let files = ["root", "sibling"].map(|name| File {
+            name: Cow::Borrowed(name),
+            digest: hash(source.as_bytes()),
+            index: index.clone(),
+        });
+        let mut bytes = record(&files, &[]);
+        let decoded = directory("root", &bytes).unwrap();
+        assert!(Rc::ptr_eq(&decoded.files[0].index, &decoded.files[1].index));
+        for end in 0..bytes.len() {
+            assert!(directory("root", &bytes[..end]).is_none());
+        }
+        for back in [0, 2, 9, 255] {
+            *bytes.last_mut().unwrap() = back;
+            assert!(directory("root", &bytes).is_none());
         }
     }
 }

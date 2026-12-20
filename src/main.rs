@@ -549,7 +549,7 @@ fn run(args: Vec<OsString>) -> Result<u8> {
         return Ok(0);
     }
     let code = if cmd == "check" && cache.enabled() {
-        let key = format!("check-5 {file:?} {packages:?}");
+        let key = format!("check-6 {file:?} {packages:?}");
         let previous = cache.check_record(key.as_bytes(), |prefix| {
             krygo::check_unchanged(root, &src, prefix, |id, name| read(Some(id), name))
         });

@@ -174,3 +174,44 @@ fn incremental_name_filter_keeps_ambiguity_aliases_private_names_and_effects() {
     p.write("a.kg", "pub fn f(n:Int)->Int{print(n) return n}");
     assert!(compare(&p, Some(&alias), None).contains("E040"));
 }
+
+#[test]
+fn shared_layouts_keep_distinct_bodies_across_files_and_groups() {
+    let p = Project::new("import a import b import c fn main(){}");
+    let module = |n: usize, digit: usize| {
+        (0..n)
+            .map(|i| format!("pub fn f{i:03}()->Int{{return {digit}}}\n"))
+            .collect::<String>()
+    };
+    let a = module(256, 1);
+    let b = module(256, 2);
+    let c = module(27, 3);
+    p.write("a.kg", &a);
+    p.write("b.kg", &b);
+    p.write("c.kg", &c);
+    compare(&p, None, Some("checked"));
+
+    // Same slot, swapped contents, followed by a length change in one file.
+    p.write("a.kg", &a.replacen("return 1", "return 2", 1));
+    p.write("b.kg", &b.replacen("return 2", "return 1", 1));
+    compare(&p, None, Some("checked 2, reused 2"));
+    p.write(
+        "a.kg",
+        &a.replace("f255()->Int{return 1", "f255()->Int{return 10000"),
+    );
+    compare(&p, None, Some("checked 1, reused 3"));
+
+    // Mix an invalid edit with valid edits in both groups and check recovery.
+    p.write(
+        "b.kg",
+        &b.replace("f049()->Int{return 2", "f049()->Int{return true"),
+    );
+    p.write(
+        "c.kg",
+        &c.replace("f026()->Int{return 3", "f026()->Int{return 0"),
+    );
+    compare(&p, None, None);
+    p.write("b.kg", &b);
+    compare(&p, None, Some("checked 2, reused 2"));
+    compare(&p, None, Some("reused"));
+}

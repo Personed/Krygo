@@ -200,16 +200,18 @@ impl Runtime {
     }
 
     fn start() -> Self {
-        let args = std::env::args_os().skip(1);
+        let mut args = std::env::args_os();
+        args.next();
         if args.len() == 0 && !cfg!(feature = "krygo_tls") {
             return Self::live();
         }
-        Self::configured(args.collect())
+        Self::configured(args)
     }
 
     #[cold]
-    fn configured(args: Vec<std::ffi::OsString>) -> Self {
-        if args.len() % 2 != 0 {
+    fn configured(mut args: std::env::ArgsOs) -> Self {
+        let count = args.len();
+        if count % 2 != 0 {
             fail("expected flag and value pairs")
         }
         let mut read_root = None;
@@ -220,17 +222,20 @@ impl Runtime {
         let mut cert = None;
         let mut key = None;
         let mut log = None;
-        for pair in args.chunks_exact(2) {
-            let flag = pair[0].to_str().unwrap_or("");
-            let path = Path::new(&pair[1]);
+        while let Some(option) = args.next() {
+            let flag = option.to_str().unwrap_or("");
+            let value = args.next().expect("checked flag pairs");
+            let path = Path::new(&value);
             match flag {
-                "--record" | "--replay" if log.is_none() => log = Some((flag, path)),
+                "--record" | "--replay" if log.is_none() => {
+                    log = Some((flag == "--replay", PathBuf::from(value)))
+                }
                 "--allow-read" if read_root.is_none() => read_root = Some(grant_root(path)),
                 "--allow-write" if write_root.is_none() => write_root = Some(grant_root(path)),
-                "--tls-cert" if cert.is_none() => cert = Some(path.to_owned()),
-                "--tls-key" if key.is_none() => key = Some(path.to_owned()),
+                "--tls-cert" if cert.is_none() => cert = Some(PathBuf::from(value)),
+                "--tls-key" if key.is_none() => key = Some(PathBuf::from(value)),
                 "--allow-listen" => {
-                    let addr = pair[1]
+                    let addr = value
                         .to_str()
                         .and_then(|s| s.parse().ok())
                         .unwrap_or_else(|| fail("expected --allow-listen IP:PORT"));
@@ -239,7 +244,7 @@ impl Runtime {
                     }
                 }
                 "--allow-net" => {
-                    let s = pair[1].to_str().unwrap_or("");
+                    let s = value.to_str().unwrap_or("");
                     if http_origin(s) != Some(s) {
                         fail("expected --allow-net http[s]://host[:port]")
                     }
@@ -250,10 +255,10 @@ impl Runtime {
                 _ => fail(format_args!("unknown or duplicate option {flag}")),
             }
         }
-        let transport = Transport::configure(cert, key, matches!(log, Some(("--replay", _))));
+        let transport = Transport::configure(cert, key, matches!(log, Some((true, _))));
         let trace = match log {
             None => Trace::Live,
-            Some(("--record", path)) => {
+            Some((false, path)) => {
                 let mut options = OpenOptions::new();
                 options.create_new(true).write(true);
                 #[cfg(unix)]
@@ -262,14 +267,14 @@ impl Runtime {
                     options.mode(0o600);
                 }
                 let mut file = options
-                    .open(path)
+                    .open(&path)
                     .unwrap_or_else(|e| fail(format_args!("cannot create trace {path:?}: {e}")));
                 io_or_fail(writeln!(file, "{HEADER}"));
                 recording = Some(io_or_fail(path.canonicalize()));
                 Trace::Record(file)
             }
-            Some(("--replay", path)) if args.len() == 2 => {
-                let file = File::open(path)
+            Some((true, path)) if count == 2 => {
+                let file = File::open(&path)
                     .unwrap_or_else(|e| fail(format_args!("cannot open trace {path:?}: {e}")));
                 let mut lines = BufReader::new(file).lines();
                 if io_or_fail(lines.next().transpose()).as_deref() != Some(HEADER) {

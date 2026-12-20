@@ -503,3 +503,45 @@ fn owned_match_payloads_leave_snapshots_and_later_reads_intact() {
     );
     success(built(&p));
 }
+
+#[test]
+fn returning_constructors_preserves_shared_inputs_and_repeated_reads() {
+    let src = r#"
+        struct Pair { left:List<Int>, right:List<Int>, name:String }
+        fn make(a:List<Int>, title:String)->Option<Pair> {
+            let items=push(a,3)
+            return Some(Pair(left:items,right:push(items,len(items)),name:title))
+        }
+        fn by_id(p:Pair)->Result<Map<Int,Pair>,String> {
+            let entries:Map<Int,Pair>={}
+            let local=p
+            return Ok(put(entries,1,local))
+        }
+        fn main(){
+            let blank=Pair(left:[0],right:[0],name:"")
+            let pair=make([1,2],"ok").unwrap_or(blank)
+            assert_eq(pair.left,[1,2,3])
+            assert_eq(pair.right,[1,2,3,3])
+            assert_eq(pair.name,"ok")
+            assert_eq(by_id(pair),Ok({1:pair}))
+        }
+    "#;
+    let code = krygo::compile(src, krygo::Target::Application).unwrap();
+    assert!(code.contains("xs.insert((1i64),v_local)"));
+    assert_eq!(success(built(&Project::new(src))), "");
+}
+
+#[test]
+fn prelude_types_remain_available_without_standard_imports() {
+    let p = Project::new(
+        r#"
+        struct Payload { data:Json, response:HttpResponse }
+        fn main(){
+            let value=Payload(data:Json::Int(7),response:HttpResponse(status:200,body:"ok"))
+            assert_eq(value.data,Json::Int(7))
+            assert_eq(value.response.body,"ok")
+        }
+    "#,
+    );
+    assert_eq!(success(built(&p)), "");
+}

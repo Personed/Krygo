@@ -156,6 +156,10 @@ fn truncated_programs_are_diagnostics_instead_of_panics() {
 fn rust_sources_follow_transitive_standard_imports() {
     let minimal = compile("fn main() {}", Target::Application).unwrap();
     for symbol in [
+        "enum Data_Json",
+        "struct Data_HttpRequest",
+        "struct Data_HttpReply",
+        "struct Data_HttpResponse",
         "struct JsonReader",
         "fn fs_read(",
         "fn http_transfer(",
@@ -176,6 +180,10 @@ fn rust_sources_follow_transitive_standard_imports() {
         }.into())
     }).unwrap();
     for symbol in [
+        "enum Data_Json",
+        "struct Data_HttpRequest",
+        "struct Data_HttpReply",
+        "struct Data_HttpResponse",
         "struct JsonReader",
         "fn fs_read(",
         "fn http_transfer(",

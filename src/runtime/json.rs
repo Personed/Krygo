@@ -251,12 +251,12 @@ fn json_emit(out: &mut String, value: &JsonValue, depth: usize) -> Result<(), St
     Ok(())
 }
 impl Runtime {
-    fn json_parse(&self, text: String) -> Result<JsonValue, String> {
+    fn json_parse(&self, text: &str) -> Result<JsonValue, String> {
         if text.len() > MAX_BYTES {
             return Err(JSON_SIZE.into());
         }
         let mut reader = JsonReader {
-            source: &text,
+            source: text,
             pos: 0,
         };
         let value = reader.value(0)?;
@@ -266,44 +266,44 @@ impl Runtime {
         }
         Ok(value)
     }
-    fn json_stringify(&self, value: JsonValue) -> Result<String, String> {
+    fn json_stringify(&self, value: &JsonValue) -> Result<String, String> {
         let mut out = String::new();
-        json_emit(&mut out, &value, 0)?;
+        json_emit(&mut out, value, 0)?;
         Ok(out)
     }
-    fn json_field(&self, value: JsonValue, name: String) -> Option<JsonValue> {
+    fn json_field(&self, value: &JsonValue, name: &str) -> Option<JsonValue> {
         match value {
-            JsonValue::Case_Object(mut fields) => fields.remove(&name),
+            JsonValue::Case_Object(fields) => fields.get(name).cloned(),
             _ => None,
         }
     }
-    fn json_at(&self, value: JsonValue, index: i64) -> Option<JsonValue> {
+    fn json_at(&self, value: &JsonValue, index: i64) -> Option<JsonValue> {
         match value {
-            JsonValue::Case_Array(items) => sequence_get(&items, index),
+            JsonValue::Case_Array(items) => sequence_get(items, index),
             _ => None,
         }
     }
-    fn json_int(&self, value: JsonValue) -> Option<i64> {
+    fn json_int(&self, value: &JsonValue) -> Option<i64> {
         match value {
-            JsonValue::Case_Int(v) => Some(v),
+            JsonValue::Case_Int(v) => Some(*v),
             _ => None,
         }
     }
-    fn json_float(&self, value: JsonValue) -> Option<f64> {
+    fn json_float(&self, value: &JsonValue) -> Option<f64> {
         match value {
-            JsonValue::Case_Float(v) => Some(v),
+            JsonValue::Case_Float(v) => Some(*v),
             _ => None,
         }
     }
-    fn json_bool(&self, value: JsonValue) -> Option<bool> {
+    fn json_bool(&self, value: &JsonValue) -> Option<bool> {
         match value {
-            JsonValue::Case_Bool(v) => Some(v),
+            JsonValue::Case_Bool(v) => Some(*v),
             _ => None,
         }
     }
-    fn json_string(&self, value: JsonValue) -> Option<String> {
+    fn json_string(&self, value: &JsonValue) -> Option<String> {
         match value {
-            JsonValue::Case_String(v) => Some(v),
+            JsonValue::Case_String(v) => Some(v.clone()),
             _ => None,
         }
     }
