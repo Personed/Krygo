@@ -118,8 +118,12 @@ impl Cache {
             krygo::CheckUpdate::Checked {
                 record,
                 checked,
+                bodies,
                 reused,
             } => {
+                if env::var_os("KRYGO_CHECK_STATS").is_some() {
+                    eprintln!("checked bodies: {bodies}");
+                }
                 self.write(key, &record);
                 if let Some(e) = self.failure.take() {
                     return Err(e);
@@ -132,5 +136,64 @@ impl Cache {
             }
         }
         Ok(())
+    }
+}
+
+// Keep failures separate from the last successful table. Re-resolve every
+// logical import first, including package roots and symlink boundaries.
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct Failure {
+    inputs: Vec<(String, PathBuf, [u8; 32])>,
+    output: String,
+}
+fn digest(text: &str) -> [u8; 32] {
+    use sha2::Digest;
+    sha2::Sha256::digest(text.as_bytes()).into()
+}
+impl Cache {
+    pub fn diagnostic(
+        &mut self,
+        key: &[u8],
+        project: &super::manifest::Project,
+        source: &str,
+    ) -> Option<String> {
+        let data = self.read(key)?;
+        let entry: Failure = bincode::deserialize(&data).ok()?;
+        let (_, path, old) = entry.inputs.first()?;
+        if path != &project.entry || digest(source) != *old {
+            return None;
+        }
+        for (name, path, old) in entry.inputs.iter().skip(1) {
+            if !name.split("::").all(krygo::is_identifier)
+                || &project.module(name).ok()? != path
+                || digest(&fs::read_to_string(path).ok()?) != *old
+            {
+                return None;
+            }
+        }
+        Some(entry.output)
+    }
+    pub fn remember(
+        &mut self,
+        key: &[u8],
+        file: &Path,
+        source: &str,
+        names: Vec<String>,
+        imports: &[(PathBuf, String)],
+        output: &str,
+    ) {
+        let mut inputs = vec![(String::new(), file.to_owned(), digest(source))];
+        inputs.extend(
+            names
+                .into_iter()
+                .zip(imports)
+                .map(|(n, (p, s))| (n, p.clone(), digest(s))),
+        );
+        if let Ok(data) = bincode::serialize(&Failure {
+            inputs,
+            output: output.to_owned(),
+        }) {
+            self.write(key, &data)
+        }
     }
 }

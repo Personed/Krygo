@@ -11,6 +11,7 @@ mod calls;
 mod expression;
 mod patterns;
 mod types;
+pub(crate) use types::Symbols;
 use types::*;
 
 const BUILTINS: &[&str] = &[
@@ -71,33 +72,104 @@ pub(crate) fn validate(
     access: crate::project::Access,
     target: Target,
 ) -> Result<Program> {
-    validate_bodies(m, access, target, &[], true)
+    validate_bodies(m, access, target)
 }
 
 /// Validate body semantics without building a retained program. Object and
 /// Wasm emission also use Target::Check and still require the complete IR.
-pub(crate) fn check_only(
-    m: &ast::Module,
-    access: crate::project::Access,
-    reused: &[bool],
+pub(crate) fn check_only(m: &ast::Module, access: crate::project::Access) -> Result<Symbols> {
+    let table = Symbols::collect(m, access, Target::Check)?;
+    validate_selected(m, &table, &[])?;
+    Ok(table)
+}
+
+pub(crate) fn validate_selected(m: &ast::Module, table: &Symbols, skip: &[bool]) -> Result<()> {
+    // All declarations are immutable now. Validate independent modules in
+    // parallel but report the first failure in normal source order.
+    let mut groups = Vec::new();
+    let mut start = 0;
+    for (i, f) in m.functions.iter().enumerate() {
+        if f.name.at.file != m.functions[start].name.at.file {
+            groups.push(start..i);
+            start = i;
+        }
+    }
+    groups.push(start..m.functions.len());
+    let validate = |range: std::ops::Range<usize>| -> Result<()> {
+        for i in range {
+            let f = &m.functions[i];
+            if f.foreign.is_none() && !skip.get(f.name.at.file).copied().unwrap_or(false) {
+                check_body(table, Some(i), f.name.at, &f.body)?;
+            }
+        }
+        Ok(())
+    };
+    if groups.len() > 1 && m.functions.len() >= 256 {
+        let threads = std::thread::available_parallelism()
+            .map_or(1, usize::from)
+            .min(4);
+        std::thread::scope(|scope| {
+            let mut jobs = vec![];
+            for group in groups.chunks(groups.len().div_ceil(threads)) {
+                let range = group[0].start..group.last().unwrap().end;
+                jobs.push(scope.spawn(move || validate(range)));
+            }
+            for job in jobs {
+                job.join().expect("module checker")?;
+            }
+            Ok(())
+        })?;
+    } else {
+        validate(0..m.functions.len())?;
+    }
+    for (name, body) in &m.tests {
+        if !skip.get(name.at.file).copied().unwrap_or(false) {
+            check_body(table, None, name.at, body)?;
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn check_body(
+    table: &Symbols,
+    index: Option<usize>,
+    at: Pos,
+    body: &ast::Block,
 ) -> Result<()> {
-    validate_bodies(m, access, Target::Check, reused, false).map(drop)
+    let signature = index.map(|i| &table.functions[i]);
+    let mut cx = Context::new(table, signature);
+    if let Some(sig) = signature {
+        // Symbols::collect has already validated the parameter declarations.
+        for (name, ty) in &sig.params {
+            cx.scopes.last_mut().unwrap().insert(
+                name.clone(),
+                Binding {
+                    ty: ty.clone(),
+                    mutable: false,
+                },
+            );
+        }
+    }
+    let (_, returns) = cx.body(body)?;
+    if let Some(sig) = signature {
+        if sig.result != Ty::Unit && !returns {
+            return Err(at.error(
+                "E031",
+                format!("{} must return {} on every path", sig.name, sig.result),
+            ));
+        }
+    }
+    Ok(())
 }
 
 fn validate_bodies(
     m: &ast::Module,
     access: crate::project::Access,
     target: Target,
-    reused: &[bool],
-    emit: bool,
 ) -> Result<Program> {
-    debug_assert!(reused.is_empty() || target == Target::Check);
     let table = Symbols::collect(m, access, target)?;
     let mut functions = Vec::new();
     for (f, sig) in m.functions.iter().zip(&table.functions) {
-        if reused.get(f.name.at.file) == Some(&true) {
-            continue;
-        }
         let mut cx = Context::new(&table, Some(sig));
         for ((name, _), (_, ty)) in f.params.iter().zip(&sig.params) {
             cx.bind(name, ty, false)?;
@@ -109,9 +181,6 @@ fn validate_bodies(
                 format!("{} must return {} on every path", sig.name, sig.result),
             ));
         }
-        if !emit {
-            continue;
-        }
         functions.push(Function {
             at: f.name.at,
             exported: f.exported && f.name.at.file == 0,
@@ -122,14 +191,9 @@ fn validate_bodies(
     }
     let mut tests = vec![];
     for (name, body) in &m.tests {
-        if reused.get(name.at.file) == Some(&true) {
-            continue;
-        }
         let mut cx = Context::new(&table, None);
         let stmts = cx.body(body)?.0;
-        if emit {
-            tests.push((name.text.clone(), stmts));
-        }
+        tests.push((name.text.clone(), stmts));
     }
     Ok(Program {
         // Option and Result use the native representation. Emit all other types.

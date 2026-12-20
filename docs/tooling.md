@@ -32,13 +32,7 @@ krygo check examples/vertice --incremental target/checks --json
 krygo check examples/vertice --incremental target/checks --json
 ```
 
-Use a trusted local directory. After success the cache stores logical names, source and declaration digests, and compact byte ranges for the outer bodies of functions and tests. It keeps no source text. Each invocation validates project metadata and installed Git snapshots, resolves each imported path and checks its contents. The active buffer from `--stdin` takes the place of the entry file.
-
-- **Unchanged.** Matching inputs skip parsing and type checking. The CLI reports `incremental check: reused`.
-- **Body edits.** Krygo parses edited modules. If the bytes outside their bodies still match, it rebuilds the declaration and visibility tables from every module and checks only the changed modules' bodies. For example, `incremental check: checked 1, reused 48` counts modules. Krygo's signatures, generic constraints and effects are explicit. A changed body must still satisfy its declaration.
-- **Full check.** The first check and edits to imports, signatures, effects, visibility, types or any text outside the bodies require a full traversal. Missing or damaged cache entries also trigger a fresh check. The CLI reports `incremental check: checked` on success.
-
-Status goes to stderr. Diagnostics on stdout keep the same JSON format and source positions. A failed check leaves the last successful entry intact. The extra metadata costs disk space and work on a cold cache. Omit `--incremental` to check without reading or writing a cache. Reusing checks after body edits requires Krygo 0.9.1 or later. Krygo 0.9.0 only reuses checks for unchanged projects.
+Use a trusted local directory. Matching inputs skip parsing and checking. The progress line `incremental check: checked 1, reused 48` counts modules. Set `KRYGO_CHECK_STATS=1` for a body count. Krygo 1.1 reuses resolved symbols and declarations, checks individual changed bodies and keeps the last successful table alongside cached JSON errors. Every hit resolves imported paths and validates contents again. See [invalidation and diagnostics](1.1.md#edit-a-project).
 
 ## Project symbols
 
@@ -49,7 +43,7 @@ krygo symbols examples/vertice --json
 
 The compiler parses the entry and reachable imports. It lists functions, structs, enums and tests with their original names, including private declarations. JSON entries contain `file`, `line`, `column`, `kind`, `name` and `public`. Positions use the same one-based scalar columns as diagnostics. Use `--stdin` for the entry buffer. Type errors can still be indexed. Syntax and import errors stop indexing for that root.
 
-In a trusted VS Code workspace, **Go to Symbol in Workspace** searches open Krygo buffers and projects with a `krygo.toml`. Save dependent files for other roots to see their changes. **Krygo: Show Package Dependencies** displays the active directory's installed graph. Enable `krygo.incrementalChecks` to cache successful diagnostics in VS Code workspace storage. It defaults to off.
+In a trusted VS Code workspace, **Go to Symbol in Workspace** searches open Krygo buffers and projects with a `krygo.toml`. Save dependent files for other roots to see their changes. **Krygo: Show Package Dependencies** displays the active directory's installed graph. The `krygo.incrementalChecks` setting defaults to on in 1.1.
 
 ## Go to Definition
 

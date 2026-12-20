@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.1.0 · Unreleased
+
+- Check changed functions against cached symbols, revalidate affected imports and reuse diagnostics.
+- Use the [language server and VS Code extension](docs/1.1.md) for completions, signatures, hover documentation, references, rename and effect fixes.
+- Manage packages and workspaces with `publish`, `outdated`, `workspace`, `doc`, `clean` and `bench`.
+- Compare independent compiler builds, inventory dependencies and verify signed release manifests and build provenance.
+- Exercise the Vértice HTTP service and track benchmark regressions on all three supported platforms.
+
 ## 1.0.2 · December 20, 2026
 
 Krygo 1.0.2 speeds up large lists, race simulations and the Vértice championship. Rebuild existing programs to use the new code generation. Source files, manifests, lockfiles and recordings remain compatible with 1.0.1.

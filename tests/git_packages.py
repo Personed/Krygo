@@ -38,6 +38,7 @@ def exercise(root):
     (library / "lib.kg").write_text("import rules pub fn score()->Int{return points()}")
     (library / "ignored.txt").write_text("Only Krygo modules belong in the cache")
 
+    (library / "krygo.toml").write_text('[package]\nname = "points"\nversion = "1.4.0"\nentry = "lib.kg"\n')
     def release(version, points):
         (library / "rules.kg").write_text(f"pub fn points()->Int{{return {points}}}")
         run(repo, "git", "add", ".")
@@ -70,6 +71,19 @@ def exercise(root):
             new = release("v1.4.0", 25)
             shutil.copytree(repo / ".git", bare, dirs_exist_ok=True, copy_function=shutil.copyfile)
             saved = lock.read_bytes()
+            pending = json.loads(run(app, CLI, "outdated", "--json"))
+            assert len(pending) == 1 and pending[0]["locked"] == first and pending[0]["available"] == new
+            index = root / "index"
+            index.mkdir()
+            publish = [CLI, "publish", "--registry", index, "--description", "Scoreboard",
+                       "--git", url, "--subdir", "points"]
+            assert new in run(library, *publish, "--dry-run")
+            assert not (index / "krygo-index").exists()
+            run(library, *publish)
+            run(library, *publish)
+            assert (index / "krygo-index").read_text() == f"krygo-index 1\npoints\tgit+{url}#{new}:points\tScoreboard\n"
+            run(library, *publish, "--rev", "v1.0.0", error="remote file differs")
+            assert lock.read_bytes() == saved
             shutil.rmtree(app / ".krygo")
             run(app, CLI, "fetch", "--locked")
             assert lock.read_bytes() == saved and run(app, CLI, "run") == "10"

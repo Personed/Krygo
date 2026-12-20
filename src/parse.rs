@@ -28,6 +28,19 @@ pub(crate) fn reserved(word: &str) -> bool {
     )
 }
 
+// A cache hit requires one parser-confirmed block with no tokens after
+// its closing brace. A comment swallowing a boundary forces discovery.
+pub(crate) fn isolated_body(tokens: Vec<Token>) -> Option<Block> {
+    let mut p = Parser {
+        layout: None,
+        tokens,
+        i: 0,
+        depth: 0,
+    };
+    let b = p.block().ok()?;
+    (p.here().tag == Tag::End && p.tokens[p.i - 1].offset + 1 == p.here().offset).then_some(b)
+}
+
 pub fn module(tokens: Vec<Token>) -> Result<Module> {
     parse(tokens, None, None)
 }

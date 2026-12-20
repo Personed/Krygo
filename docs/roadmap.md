@@ -2,6 +2,12 @@
 
 Krygo's goal is to keep effects visible as programs grow. For a proposed feature, consider how it reads, how failures are diagnosed and what a recording must contain to replay it. Future milestones are proposals without release dates.
 
+## 1.1.0 candidate
+
+- [Check individual functions and use editor assistance](1.1.md) across a workspace.
+- Maintain Git catalogs and generate package documentation.
+- Compare Vértice HTTP performance and compiler hashes across independent runners. Publish the dependency inventory and signed checksum manifest with release artifacts.
+
 ## Implemented in 1.0.2
 
 - Standalone Rust programs build with less linking overhead. The compiler also packs embedded resources more efficiently.
@@ -88,9 +94,9 @@ The previous alpha introduced native executables, typed bindings, effect declara
 
 ## Tools and performance
 
-- Explore checking individual changed functions and reproducible compiler builds across independent hosts.
+- Reduce the size and cold-start cost of persistent semantic caches.
 - Extend direct code generation to more managed values and expand replay coverage beyond the Rust runtime.
-- Add benchmark workloads for services as backend coverage grows.
+- Extend service comparisons to authenticated and streaming workloads as backend coverage grows.
 
 ## Research
 

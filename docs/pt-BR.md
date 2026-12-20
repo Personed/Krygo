@@ -4,7 +4,11 @@ A Krygo compila arquivos `.kg` para executáveis nativos e WebAssembly. O compil
 
 Baixe a [versão estável mais recente](https://github.com/Personed/Krygo/releases/latest) para **Linux x86-64**, **Windows x86-64** ou **macOS ARM64**. Confira o ZIP com o `SHA256SUMS` da release, extraia o pacote e siga o `INSTALL.txt`. O `SHA256SUMS` dentro do ZIP permite conferir o executável. O destino padrão usa `rustc` e o linker para compilar programas.
 
-## Krygo 1.0.2
+## Em desenvolvimento · Krygo 1.1.0
+
+A [versão candidata](1.1.md) traz checagem por função, diagnósticos incrementais, servidor de linguagem e novos comandos para pacotes e monorepos. Compile a branch com `cargo build --release --locked`. Use `krygo lsp` com Node.js 20 ou superior. A extensão do VS Code já inclui o serviço de linguagem.
+
+## Versão estável · Krygo 1.0.2
 
 [Linux x86-64](https://github.com/Personed/Krygo/releases/download/v1.0.2/krygo-1.0.2-linux-x86_64.zip) · [Windows x86-64](https://github.com/Personed/Krygo/releases/download/v1.0.2/krygo-1.0.2-windows-x86_64.zip) · [macOS ARM64](https://github.com/Personed/Krygo/releases/download/v1.0.2/krygo-1.0.2-macos-arm64.zip) · [VS Code](https://github.com/Personed/Krygo/releases/download/v1.0.2/krygo-1.0.2.vsix) · [SHA256SUMS](https://github.com/Personed/Krygo/releases/download/v1.0.2/SHA256SUMS)
 

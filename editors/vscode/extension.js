@@ -2,7 +2,7 @@
 
 const vscode = require('vscode');
 const path = require('node:path');
-const { completions, utf16, scalarColumn, invoke } = require('./core');
+const { utf16, scalarColumn, invoke } = require('./core');
 
 const { registerWorkspace } = require('./workspace');
 
@@ -18,6 +18,7 @@ function activate(context) {
     const results = new Map();
     const subscriptions = context.subscriptions;
     subscriptions.push(diagnostics, output);
+    require('./features').registerFeatures(context, language, binary, isKrygo);
     registerWorkspace(context, output, binary, isKrygo);
     subscriptions.push(vscode.commands.registerCommand('krygo.dependencies', async () => {
         const doc = vscode.window.activeTextEditor?.document;
@@ -51,7 +52,7 @@ function activate(context) {
         const current = doc.getText();
         try {
             const args = ['check', '--json', '--stdin', doc.fileName];
-            if (cfg(doc).get('incrementalChecks', false) && context.storageUri?.scheme === 'file') {
+            if (cfg(doc).get('incrementalChecks', true) && context.storageUri?.scheme === 'file') {
                 args.push('--incremental', path.join(context.storageUri.fsPath, 'checks'));
             }
             const report = await invoke(binary(doc), args, cwd, current, signal);
@@ -160,14 +161,6 @@ function activate(context) {
                 } finally { cancellation.dispose(); }
             }
         }),
-        vscode.languages.registerCompletionItemProvider(language, {
-            provideCompletionItems(doc, position) {
-                const prefix = doc.lineAt(position.line).text.slice(0, position.character);
-                return completions(doc.getText(), prefix).map(name =>
-                    new vscode.CompletionItem(name, /std::\w*$/.test(prefix) ?
-                        vscode.CompletionItemKind.Module : vscode.CompletionItemKind.Function));
-            }
-        }, ':'),
         vscode.languages.registerDocumentSymbolProvider(language, {
             provideDocumentSymbols(doc) {
                 const kinds = { fn: vscode.SymbolKind.Function, struct: vscode.SymbolKind.Struct,

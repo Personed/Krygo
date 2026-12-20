@@ -19,7 +19,7 @@ test('manifest, syntax, snippets and command contributions', async () => {
     assert.ok(Object.keys(require('../snippets/krygo.json')).length >= 5);
     assert.equal(c.commands.length, 5);
     assert.ok(c.commands.some(command => command.command === 'krygo.dependencies'));
-    assert.equal(c.configuration.properties['krygo.incrementalChecks'].default, false);
+    assert.equal(c.configuration.properties['krygo.incrementalChecks'].default, true);
     const setting = c.configuration.properties['krygo.target'];
     assert.deepEqual(setting.enum, ['rust', 'native', 'host', 'elf', 'pe', 'macho', 'wasm']);
     assert.equal(setting.default, 'rust');

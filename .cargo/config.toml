@@ -1,0 +1,3 @@
+# Replace MSVC linker timestamps with content-derived values on all hosts.
+[target.'cfg(target_env = "msvc")']
+rustflags = ["-C", "link-arg=/Brepro"]

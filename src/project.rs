@@ -6,12 +6,13 @@ use crate::{
 };
 use std::collections::{HashMap, HashSet};
 
+#[derive(serde::Serialize, serde::Deserialize, PartialEq, Eq)]
 struct Declaration {
     internal: String,
     public: bool,
 }
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
 struct Scope {
     names: HashMap<String, Declaration>,
     // 0.2 imports open public names. An explicit alias only binds the namespace.
@@ -19,7 +20,7 @@ struct Scope {
     open: Vec<usize>,
     standard: HashMap<String, String>,
 }
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
 pub(crate) struct Access {
     owners: HashMap<String, (usize, bool)>,
     scopes: Vec<Scope>,
@@ -31,6 +32,28 @@ fn private(at: Pos, name: &str) -> crate::Diagnostic {
     )
 }
 impl Access {
+    // A public signature can flow through re-exported types. Walk reverse
+    // import edges to a fixed point before deciding which bodies to skip.
+    pub(crate) fn invalidate_importers(&self, dirty: &mut [bool]) {
+        let mut reverse = vec![vec![]; self.scopes.len()];
+        let mut work = vec![];
+        for (i, scope) in self.scopes.iter().enumerate() {
+            if dirty[i] {
+                work.push(i)
+            }
+            for &target in scope.modules.values() {
+                reverse[target].push(i);
+            }
+        }
+        while let Some(id) = work.pop() {
+            for &caller in &reverse[id] {
+                if !dirty[caller] {
+                    dirty[caller] = true;
+                    work.push(caller)
+                }
+            }
+        }
+    }
     pub fn declares(&self, name: &str) -> bool {
         self.owners.contains_key(name)
     }

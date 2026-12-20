@@ -122,7 +122,7 @@ pub fn compile_package(
 ) -> Result<String> {
     let (module, access) = project::collect(root, source, packages, &mut load)?;
     if target == Target::Check {
-        check::check_only(&module, access, &[])?;
+        check::check_only(&module, access)?;
         return Ok(String::new());
     }
     let sources = emit::runtime_sources(&access);

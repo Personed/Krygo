@@ -10,7 +10,7 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
         with:
@@ -86,7 +86,9 @@ jobs:
           test "$(krygo run)" = 68
 
       - name: Stage and test the native compiler
-        run: python scripts/distribute.py
+        run: |
+          python scripts/distribute.py
+          python scripts/reproduce.py target/distribution/build.json
       - uses: actions/upload-artifact@v4
         with:
           name: krygo-${{ runner.os }}-${{ runner.arch }}
@@ -94,6 +96,7 @@ jobs:
             target/distribution/krygo*
             target/distribution/SHA256SUMS
             target/distribution/INSTALL.txt
+            target/distribution/build.json
           if-no-files-found: error
       - name: Check out the pull request base for compatibility and performance tests
         if: github.event_name == 'pull_request'
@@ -106,6 +109,7 @@ jobs:
         if: github.event_name == 'pull_request'
         shell: bash
         run: |
+          cargo fetch --locked --manifest-path target/host-base/Cargo.toml
           cargo build --locked --offline --release --manifest-path target/host-base/Cargo.toml --target-dir target/host-base/target
           ext=""
           if [[ "$RUNNER_OS" == "Windows" ]]; then ext=".exe"; fi
@@ -138,6 +142,7 @@ jobs:
         shell: bash
         run: |
           python -X utf8 benchmarks/compare_host.py --with-rust --with-vertice --baseline target/host-base
+          python benchmarks/regressions.py target/host-comparison
           cat target/host-comparison/{,native/,rust/,vertice/}summary.md >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         if: github.event_name == 'pull_request' && runner.os != 'Linux'
@@ -153,7 +158,7 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
         with:
@@ -185,7 +190,7 @@ jobs:
           cat target/focused/repeat/summary.md >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/checkout@v4
         with:
-          ref: 8effbd07b3a1e4e2b0913b816d2af47060ce81dc # v1.0.1
+          ref: f2095de4580f72f5a2ef22f4431d3105113908b9 # v1.0.2
           path: target/stable
           persist-credentials: false
       - name: Check runtime regressions against the stable release on the same runner
@@ -195,6 +200,7 @@ jobs:
           python -X utf8 benchmarks/compare_host.py --baseline target/stable --large-lists --samples 40 --out target/focused/stable/large
           python -X utf8 benchmarks/compare_host.py --baseline target/stable --rust-cases race fib vertice --samples 40 --out target/focused/stable/programs
           cat target/focused/stable/{large,programs}/summary.md >> "$GITHUB_STEP_SUMMARY"
+      - run: python benchmarks/regressions.py target/focused
       - name: Compare clean compiler builds in alternating order
         shell: bash
         run: python -X utf8 benchmarks/results/incremental/rebuild.py target/base . > target/focused/rebuild.json
@@ -206,7 +212,7 @@ jobs:
 
   benchmarks:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
         with:
@@ -250,6 +256,7 @@ jobs:
         if: github.event_name == 'pull_request'
         run: |
           python benchmarks/compare_host.py --with-rust --with-vertice --baseline target/host-base --out target/benchmarks/c11
+          python benchmarks/regressions.py target/benchmarks/c11
           cat target/benchmarks/c11/{,native/,rust/,vertice/}summary.md >> "$GITHUB_STEP_SUMMARY"
       - name: Check out the pre-regression release for the same Linux runner
         if: github.event_name == 'pull_request'
@@ -282,7 +289,7 @@ jobs:
       - name: Check CLI integration
         run: |
           cargo build --locked
-          node --test editors/vscode/test/core.test.js
+          node --test editors/vscode/test/*.test.js
           echo "$GITHUB_WORKSPACE/target/debug" >> "$GITHUB_PATH"
       - name: Package the extension
         working-directory: editors/vscode
@@ -300,8 +307,88 @@ jobs:
           path: editors/vscode/*.vsix
           if-no-files-found: error
 
+  replica:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Rebuild the compiler on an independent runner
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup override set stable
+          cargo build --locked --release
+          python scripts/reproduce.py target/build.json
+          python scripts/sbom.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: replica-${{ runner.os }}-${{ runner.arch }}
+          path: |
+            target/build.json
+            target/compiler.spdx.json
+          if-no-files-found: error
+      - uses: actions/checkout@v4
+        if: github.event_name == 'pull_request'
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: target/base
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        if: github.event_name == 'pull_request'
+        with:
+          go-version: '1.25.x'
+          cache: false
+      - uses: actions/setup-node@v4
+        if: github.event_name == 'pull_request'
+        with:
+          node-version: 22
+      - name: Compare single-function edits and the Vértice HTTP API
+        if: github.event_name == 'pull_request'
+        shell: bash
+        run: |
+          python -m pip install --disable-pip-version-check psutil==7.1.3
+          cargo build --locked --release --manifest-path target/base/Cargo.toml --target-dir target/base/target
+          ext=""
+          if [[ "$RUNNER_OS" == "Windows" ]]; then ext=".exe"; fi
+          old="target/base/target/release/krygo$ext"
+          new="target/release/krygo$ext"
+          python -X utf8 benchmarks/edits.py "$old" "$new" target/scenarios/edits.json
+          python -X utf8 benchmarks/api/run.py "$old" "$new" target/scenarios/api.json
+          python benchmarks/regressions.py target/scenarios
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'pull_request'
+        with:
+          name: scenarios-${{ runner.os }}-${{ runner.arch }}
+          path: target/scenarios/
+          if-no-files-found: error
+
+  reproducibility:
+    needs: [test, replica]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          path: target/evidence
+          pattern: "{replica-*,krygo-Linux-X64,krygo-Windows-X64,krygo-macOS-ARM64}"
+      - name: Compare compiler bytes, source revision, Rust versions and SBOMs
+        run: |
+          python3 scripts/reproduce.py --verify target/evidence
+          python3 scripts/sbom.py
+          for file in target/evidence/replica-*/compiler.spdx.json; do cmp target/compiler.spdx.json "$file"; done
+
   release:
-    needs: [test, benchmarks, vscode]
+    needs: [test, benchmarks, vscode, reproducibility]
     if: >-
       github.event_name == 'push' && github.ref == 'refs/heads/main' &&
       github.repository == 'Personed/Krygo' &&
@@ -310,6 +397,8 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: write
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@v4
         with:
@@ -328,6 +417,19 @@ jobs:
           echo "version=$version" >> "$GITHUB_OUTPUT"
           cd target/release-assets
           sha256sum --check SHA256SUMS
+      - uses: sigstore/cosign-installer@v4.1.4
+      - name: Sign and verify the exact checksum manifest
+        working-directory: target/release-assets
+        run: |
+          cosign sign-blob --yes --bundle SHA256SUMS.sigstore.json SHA256SUMS
+          cosign verify-blob --bundle SHA256SUMS.sigstore.json \
+            --certificate-identity "https://github.com/$GITHUB_WORKFLOW_REF" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com SHA256SUMS
+      - name: Attest every binary package, extension, benchmark archive and SBOM
+        uses: actions/attest@v4
+        with:
+          subject-checksums: target/release-assets/SHA256SUMS
+          create-storage-record: false
       - name: Publish the tested commit on GitHub
         env:
           GH_TOKEN: ${{ github.token }}
@@ -355,5 +457,6 @@ jobs:
             sleep 5
           done
           cmp target/release-assets/SHA256SUMS "$downloads/SHA256SUMS"
+          cmp target/release-assets/SHA256SUMS.sigstore.json "$downloads/SHA256SUMS.sigstore.json"
           cd "$downloads"
           sha256sum --strict --check SHA256SUMS
