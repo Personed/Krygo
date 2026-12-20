@@ -4,9 +4,11 @@ A Krygo compila arquivos `.kg` para executáveis nativos e WebAssembly. O compil
 
 Baixe a [versão estável mais recente](https://github.com/Personed/Krygo/releases/latest) para **Linux x86-64**, **Windows x86-64** ou **macOS ARM64**. Confira o ZIP com o `SHA256SUMS` da release, extraia o pacote e siga o `INSTALL.txt`. O `SHA256SUMS` dentro do ZIP permite conferir o executável. O destino padrão usa `rustc` e o linker para compilar programas.
 
-## Versão em desenvolvimento comparada à 0.9.1
+## Krygo 0.9.2 · Compilação mais rápida e menos cópias
 
-Na primeira comparação com o backend Rust padrão, os dez programas compilaram em menos tempo nos três sistemas. A redução mediana por programa foi de **19,9% no Linux, 15,9% no Windows e 16,3% no macOS**. Atualizar um elemento pode dispensar a cópia da lista inteira. Os maiores ganhos de execução apareceram na telemetria e nas listas. A simulação de corrida levou mais tempo. Veja os [tempos por programa, os resultados de C11 e código nativo e as amostras originais](../benchmarks/results/builds-and-runtime/README.md). A [PR #10](https://github.com/Personed/Krygo/pull/10) também mede o campeonato do Vértice após reduzir as cópias entre funções.
+O backend Rust padrão ignora módulos de execução que o projeto não importa. As funções podem ler listas, mapas e registros sem copiá-los. Ao atualizar um item da lista, o programa pode reutilizar a memória e preservar cópias anteriores.
+
+Na [comparação final com a 0.9.1](https://github.com/Personed/Krygo/pull/10), os dez programas compilaram em menos tempo com o backend padrão. A redução mediana por programa foi de **21,4% no Linux, 16,7% no Windows e 19,2% no macOS**. O [campeonato do Vértice](../examples/vertice/README.md) levou de 35,3% a 41,5% menos tempo para executar as 720 corridas. No Linux, os testes de Fibonacci e de mapas levaram mais tempo. [Veja como repetir a comparação](../benchmarks/README.md#compare-two-c11-builds).
 
 ## Krygo 0.9.1 · Verificação incremental mais rápida e compilador menor
 
@@ -16,7 +18,7 @@ Em um projeto com 49 módulos, a verificação após editar uma função em uma 
 
 ## Pacotes e ferramentas da 0.9.0
 
-O [catálogo Git](projects.md#package-registry) permite buscar bibliotecas pelo nome ou pela descrição. Em um projeto novo, experimente os comandos abaixo. Para consultar o catálogo da versão 0.9.1, acrescente `--rev v0.9.1` a `search` e `add`.
+O [catálogo Git](projects.md#package-registry) permite buscar bibliotecas pelo nome ou pela descrição. Em um projeto novo, experimente os comandos abaixo. Para consultar o catálogo da versão 0.9.2, acrescente `--rev v0.9.2` a `search` e `add`.
 
 ```sh
 krygo search championship

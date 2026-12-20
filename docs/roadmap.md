@@ -2,6 +2,11 @@
 
 Krygo's goal is to keep effects visible as programs grow. For a proposed feature, consider how it reads, how failures are diagnosed and what a recording must contain to replay it. Future milestones are proposals without release dates.
 
+## Implemented in 0.9.2
+
+- The default backend skips unimported runtime modules and borrows immutable function inputs. Direct builds write completed executables to new files in one step.
+- [Paired benchmarks](../benchmarks/README.md#compare-two-c11-builds) cover the default Rust backend and the Vértice championship on Linux, Windows and macOS.
+
 ## Implemented in 0.9.1
 
 - The compiler reuses unchanged modules’ bodies [after local edits](tooling.md#incremental-checks). [Paired benchmarks](../benchmarks/results/incremental/README.md) track check times, compiler size and cache costs on Linux, Windows and macOS.

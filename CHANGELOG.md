@@ -1,11 +1,14 @@
 # Changelog
 
-## Unreleased
+## 0.9.2 · December 20, 2026
 
-- The default Rust backend skips unused file, JSON and HTTP modules, borrows text arguments and shares a replay parser. Updating one item with `xs = set(xs, i, value).unwrap_or(xs)` now preserves earlier snapshots without copying the full sequence twice per update.
-- Non-generic Rust functions borrow list, map, record and enum arguments. Returning a value or sending it to a task still preserves a snapshot. Compare the Vértice terminal over 180 seasons with `--with-vertice`.
-- Write completed executable images directly to new output files. Reduce branches in x86-64 loops and use a narrower divide for nonnegative operands that fit in 32 bits. C11 reuses separator positions in short records and checks integer bounds while parsing.
-- [Compare compilation and execution against 0.9.1](benchmarks/results/builds-and-runtime/README.md) on Linux, Windows and macOS. The paired runner now accepts `--with-rust` to include the default backend.
+[PR #10](https://github.com/Personed/Krygo/pull/10) reduces build time and avoids copying collections in generated programs. Existing projects get the changes on their next build.
+
+- The default Rust backend includes file, JSON and HTTP implementations only when imported. It borrows text and immutable function arguments, shares a replay parser and preserves snapshots when updating a list or array in place with `xs = set(xs, i, value).unwrap_or(xs)`.
+- Direct builds write completed images to new files without an intermediate copy. The x86-64 backend reduces loop branches and uses a narrower divide when both operands fit the unsigned 32-bit range. C11 reuses separator positions in short records and checks integer bounds while parsing.
+- [Run paired benchmarks](benchmarks/README.md#compare-two-c11-builds) with `--with-rust` and `--with-vertice` to include the default backend and a 720-race championship.
+
+In the [final comparison with 0.9.1](https://github.com/Personed/Krygo/actions/runs/50547734609), the median reduction in build time across ten programs using the default backend was **21.4% on Linux, 16.7% on Windows and 19.2% on macOS**. Vértice ran in 35.3% to 41.5% less time. On the Linux Intel Xeon runner, Fibonacci and the map benchmark took 18.0% and 13.8% longer to run, respectively.
 
 ## 0.9.1 · December 19, 2026
 

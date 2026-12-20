@@ -26,9 +26,11 @@ test "names keep their accents" {
 
 This is [a complete program](examples/session.kg). The greeting has no external effects. The compiler checks that every caller of an effectful function declares the effects it uses, including indirect calls.
 
-## Development builds compared with 0.9.1
+## Krygo 0.9.2 · Faster builds and fewer copies
 
-In the [first comparison](benchmarks/results/builds-and-runtime/README.md), all ten programs compiled in less time with the default Rust backend. The median reduction per program was **19.9% on Linux, 15.9% on Windows and 16.3% on macOS**. Updating one list element can now avoid copying the whole list. The biggest gains were in telemetry and list updates. The race simulation took longer. [PR #10](https://github.com/Personed/Krygo/pull/10) adds results for the Vértice championship after reducing copies across function calls.
+The default Rust backend skips runtime modules that your project never imports. Functions can read lists, maps and records without copying them. Updating one list element can reuse storage while keeping earlier snapshots intact.
+
+In the [final benchmarks against 0.9.1](https://github.com/Personed/Krygo/pull/10), all ten programs compiled in less time with the default backend. The median reduction per program was **21.4% on Linux, 16.7% on Windows and 19.2% on macOS**. The separate [Vértice championship](examples/vertice/README.md) ran in 35.3% to 41.5% less time. Fibonacci and the map benchmark took longer on the Linux runner. [Reproduce the comparison](benchmarks/README.md#compare-two-c11-builds).
 
 ## Krygo 0.9.1 · Faster incremental checks and a smaller compiler
 
