@@ -95,13 +95,44 @@ jobs:
             target/distribution/SHA256SUMS
             target/distribution/INSTALL.txt
           if-no-files-found: error
-      - name: Check out the pull request base for native comparisons
-        if: github.event_name == 'pull_request' && runner.os != 'Linux'
+      - name: Check out the pull request base for compatibility and performance tests
+        if: github.event_name == 'pull_request'
         uses: actions/checkout@v4
         with:
           ref: ${{ github.event.pull_request.base.sha }}
           path: target/host-base
           persist-credentials: false
+      - name: Verify recordings and malformed logs in both directions
+        if: github.event_name == 'pull_request'
+        shell: bash
+        run: |
+          cargo build --locked --offline --release --manifest-path target/host-base/Cargo.toml --target-dir target/host-base/target
+          ext=""
+          if [[ "$RUNNER_OS" == "Windows" ]]; then ext=".exe"; fi
+          python -X utf8 benchmarks/results/builds-and-runtime/replay.py "target/host-base/target/release/krygo$ext" "target/release/krygo$ext"
+      - name: Repeat the two Linux regressions on a second CPU
+        if: github.event_name == 'pull_request' && runner.os == 'Linux'
+        run: |
+          python benchmarks/compare_host.py --baseline target/host-base --rust-cases fib map --samples 60 --out target/regressions/base
+          cat target/regressions/base/summary.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Check out the reference before the 0.9.2 regressions
+        if: github.event_name == 'pull_request' && runner.os == 'Linux'
+        uses: actions/checkout@v4
+        with:
+          ref: 792a9e78fd7f30dac2adc9d5f3a9f30515eb2d40 # v0.9.1
+          path: target/reference
+          persist-credentials: false
+      - name: Compare the same Linux programs with 0.9.1
+        if: github.event_name == 'pull_request' && runner.os == 'Linux'
+        run: |
+          python benchmarks/compare_host.py --baseline target/reference --rust-cases fib map --samples 60 --out target/regressions/reference
+          cat target/regressions/reference/summary.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'pull_request' && runner.os == 'Linux'
+        with:
+          name: krygo-regressions-linux-x64
+          path: target/regressions/
+          if-no-files-found: error
       - name: Compare C11, native and Rust builds and execution on this platform
         if: github.event_name == 'pull_request' && runner.os != 'Linux'
         shell: bash
@@ -162,6 +193,18 @@ jobs:
         run: |
           python benchmarks/compare_host.py --with-rust --with-vertice --baseline target/host-base --out target/benchmarks/c11
           cat target/benchmarks/c11/{,native/,rust/,vertice/}summary.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Check out the pre-regression release for the same Linux runner
+        if: github.event_name == 'pull_request'
+        uses: actions/checkout@v4
+        with:
+          ref: 792a9e78fd7f30dac2adc9d5f3a9f30515eb2d40 # v0.9.1
+          path: target/reference
+          persist-credentials: false
+      - name: Check the Rust regressions against 0.9.1
+        if: github.event_name == 'pull_request'
+        run: |
+          python benchmarks/compare_host.py --baseline target/reference --rust-cases fib map --samples 60 --out target/benchmarks/reference
+          cat target/benchmarks/reference/summary.md >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         with:
           name: krygo-benchmarks-linux-x64

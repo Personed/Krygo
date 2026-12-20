@@ -1,7 +1,8 @@
-"""Cross-check the two versions' recording and playback on Linux."""
+"""Cross-check the two versions' recording and playback on all three release platforms."""
 from argparse import ArgumentParser
 from hashlib import sha256
 from pathlib import Path
+import os
 from subprocess import run
 from tempfile import TemporaryDirectory
 
@@ -19,6 +20,9 @@ fn main() uses Console {
 
 
 def verify(root, baseline, candidate):
+    def executable(name):
+        return root / (name + (".exe" if os.name == "nt" else ""))
+
     def call(*args, stdin=b"", ok=True):
         proc = run(args, input=stdin, cwd=root, capture_output=True, timeout=30)
         assert proc.returncode == (0 if ok else 1), (args, proc.returncode, proc.stderr[:150])
@@ -30,7 +34,7 @@ def verify(root, baseline, candidate):
     logs = []
     outputs = []
     for name, compiler in [("base", baseline), ("candidate", candidate)]:
-        app = root / name
+        app = executable(name)
         call(compiler.resolve(), "build", source, "-o", app)
         trace = root / (name + ".ktr")
         original = call(app, "--record", trace, stdin=data)
@@ -43,7 +47,7 @@ def verify(root, baseline, candidate):
         assert b"TLS requires" in call(app, "--tls-key", "missing", ok=False).stderr
     assert outputs[0] == outputs[1] and logs[0] == logs[1]
     for name, other in [("base", "candidate"), ("candidate", "base")]:
-        replay = call(root / name, "--replay", root / (other + ".ktr"))
+        replay = call(executable(name), "--replay", root / (other + ".ktr"))
         assert replay.stdout == outputs[0] and b"8192 events" in replay.stderr
 
     log = logs[0]
@@ -53,8 +57,8 @@ def verify(root, baseline, candidate):
     bad = root / "bad.ktr"
     for malformed in invalid:
         bad.write_bytes(malformed)
-        old = call(root / "base", "--replay", bad, ok=False)
-        new = call(root / "candidate", "--replay", bad, ok=False)
+        old = call(executable("base"), "--replay", bad, ok=False)
+        new = call(executable("candidate"), "--replay", bad, ok=False)
         assert (old.stdout, old.stderr) == (new.stdout, new.stderr)
     print("Matched 8,192 events in both directions and five rejected logs.", sha256(log).hexdigest())
 

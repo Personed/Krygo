@@ -30,7 +30,7 @@ fn io_or_fail<T>(v: io::Result<T>) -> T {
 #[cold]
 #[inline(never)]
 fn arithmetic_error(line: usize, column: usize) -> ! {
-    fail(format!(
+    fail(format_args!(
         "{line}:{column} integer overflow or division by zero"
     ))
 }
@@ -42,22 +42,24 @@ fn integer(v: Option<i64>, line: usize, column: usize) -> i64 {
 
 fn check(ok: bool, line: usize, column: usize) {
     if !ok {
-        fail(format!("{line}:{column} assertion failed"))
+        fail(format_args!("{line}:{column} assertion failed"))
     }
 }
 
 fn check_eq<T: PartialEq + Debug>(a: T, b: T, line: usize, column: usize) {
     if a != b {
-        fail(format!("{line}:{column} assertion failed, {a:?} != {b:?}"))
+        fail(format_args!(
+            "{line}:{column} assertion failed, {a:?} != {b:?}"
+        ))
     }
 }
 
 fn grant_root(path: &Path) -> PathBuf {
     let root = path
         .canonicalize()
-        .unwrap_or_else(|e| fail(format!("invalid directory {path:?}: {e}")));
+        .unwrap_or_else(|e| fail(format_args!("invalid directory {path:?}: {e}")));
     if !root.is_dir() {
-        fail(format!("expected a directory: {path:?}"))
+        fail(format_args!("expected a directory: {path:?}"))
     }
     root
 }
@@ -188,7 +190,7 @@ impl Runtime {
                     }
                     origins.push(s.to_owned());
                 }
-                _ => fail(format!("unknown or duplicate option {flag}")),
+                _ => fail(format_args!("unknown or duplicate option {flag}")),
             }
         }
         let transport = Transport::configure(cert, key, matches!(log, Some(("--replay", _))));
@@ -204,14 +206,14 @@ impl Runtime {
                 }
                 let mut file = options
                     .open(path)
-                    .unwrap_or_else(|e| fail(format!("cannot create trace {path:?}: {e}")));
+                    .unwrap_or_else(|e| fail(format_args!("cannot create trace {path:?}: {e}")));
                 io_or_fail(writeln!(file, "{HEADER}"));
                 recording = Some(io_or_fail(path.canonicalize()));
                 Trace::Record(file)
             }
             Some(("--replay", path)) if args.len() == 2 => {
                 let file = File::open(path)
-                    .unwrap_or_else(|e| fail(format!("cannot open trace {path:?}: {e}")));
+                    .unwrap_or_else(|e| fail(format_args!("cannot open trace {path:?}: {e}")));
                 let mut lines = BufReader::new(file).lines();
                 if io_or_fail(lines.next().transpose()).as_deref() != Some(HEADER) {
                     fail("invalid or unsupported trace header");
@@ -236,19 +238,28 @@ impl Runtime {
     fn event(&self, kind: &str, read: impl FnOnce() -> String) -> String {
         let id = self.index.get() + 1;
         self.index.set(id);
-        match &mut *self.trace.borrow_mut() {
+        let trace = &mut *self.trace.borrow_mut();
+        match trace {
             Trace::Live => read(),
-            Trace::Record(file) => {
+            Trace::Record(_) | Trace::Capture(_) => {
                 let value = read();
-                io_or_fail(writeln!(file, "{kind}\t{}", encode(&value)));
+                Self::record_value(trace, kind, &value);
                 value
             }
-            Trace::Capture(log) => {
-                let value = read();
-                write!(log, "{kind}\t{}:{value}", value.len()).unwrap();
-                value
+            _ => Self::replay_value(trace, id, kind),
+        }
+    }
+
+    // Share the encoder across all closure types. A program without a
+    // task import can neither produce nor consume nested worker frames.
+    #[inline(never)]
+    fn record_value(trace: &mut Trace, kind: &str, value: &str) {
+        match trace {
+            Trace::Record(file) => io_or_fail(writeln!(file, "{kind}\t{}", encode(value))),
+            Trace::Capture(log) if TASK_TRACES => {
+                write!(log, "{kind}\t{}:{value}", value.len()).unwrap()
             }
-            trace => Self::replay_value(trace, id, kind),
+            _ => unreachable!(),
         }
     }
 
@@ -257,13 +268,12 @@ impl Runtime {
     #[inline(never)]
     fn replay_value(trace: &mut Trace, id: usize, kind: &str) -> String {
         match trace {
-            Trace::Live | Trace::Record(_) | Trace::Capture(_) => unreachable!(),
-            Trace::Playback { data, offset } => {
+            Trace::Playback { data, offset } if TASK_TRACES => {
                 let (tag, frame) = data[*offset..]
                     .split_once('\t')
-                    .unwrap_or_else(|| fail(format!("missing worker event {id} ({kind})")));
+                    .unwrap_or_else(|| fail(format_args!("missing worker event {id} ({kind})")));
                 if tag != kind {
-                    fail(format!(
+                    fail(format_args!(
                         "worker replay mismatch at event {id}: expected {kind}"
                     ))
                 }
@@ -279,18 +289,21 @@ impl Runtime {
                 value.to_owned()
             }
             Trace::Replay(lines) => {
-                let line = io_or_fail(lines.next().transpose())
-                    .unwrap_or_else(|| fail(format!("trace ended before event {id} ({kind})")));
+                let line = io_or_fail(lines.next().transpose()).unwrap_or_else(|| {
+                    fail(format_args!("trace ended before event {id} ({kind})"))
+                });
                 let (tag, data) = line
                     .split_once('\t')
-                    .unwrap_or_else(|| fail(format!("malformed trace event {id}")));
+                    .unwrap_or_else(|| fail(format_args!("malformed trace event {id}")));
                 if tag != kind {
-                    fail(format!(
+                    fail(format_args!(
                         "replay mismatch at event {id}: program requested {kind}"
                     ));
                 }
-                decode(data).unwrap_or_else(|| fail(format!("invalid text at trace event {id}")))
+                decode(data)
+                    .unwrap_or_else(|| fail(format_args!("invalid text at trace event {id}")))
             }
+            _ => unreachable!(),
         }
     }
 
@@ -314,7 +327,7 @@ impl Runtime {
             Err(e) => format!("{request}-{e}"),
         });
         let value = entry.strip_prefix(&request).unwrap_or_else(|| {
-            fail(format!(
+            fail(format_args!(
                 "replay mismatch at event {}: {kind} arguments changed",
                 self.index.get()
             ))
@@ -324,13 +337,16 @@ impl Runtime {
         } else if let Some(e) = value.strip_prefix('-') {
             Err(e.to_owned())
         } else {
-            fail(format!("invalid {kind} trace result"))
+            fail(format_args!("invalid {kind} trace result"))
         }
     }
 
     fn output(&self, s: String) {
         if !matches!(*self.trace.borrow(), Trace::Live) && self.event("out", || s.clone()) != s {
-            fail(format!("output mismatch at event {}", self.index.get()));
+            fail(format_args!(
+                "output mismatch at event {}",
+                self.index.get()
+            ));
         }
         io_or_fail(writeln!(io::stdout().lock(), "{s}"));
     }

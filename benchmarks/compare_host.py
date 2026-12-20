@@ -205,12 +205,16 @@ def main():
                         help="also compare the default Rust backend on the ten C11 inputs")
     parser.add_argument("--with-vertice", action="store_true",
                         help="time the Vértice terminal separately with the default Rust backend")
+    parser.add_argument("--rust-cases", nargs="+", choices=WORKLOADS,
+                        help="only time selected Rust cases, writing directly to --out")
     parser.add_argument("--samples", type=int, default=20)
     parser.add_argument("--build-samples", type=int, default=6)
     parser.add_argument("--out", type=Path, default=ROOT / "target/host-comparison")
     args = parser.parse_args()
     if any(n < 2 or n % 2 for n in [args.samples, args.build_samples]):
         parser.error("use a positive even number of samples to balance execution order")
+    if args.rust_cases and (args.with_rust or args.with_vertice):
+        parser.error("--rust-cases selects a standalone Rust comparison")
     if args.baseline.resolve() == ROOT:
         parser.error("point --baseline at a separate checkout")
     os.environ.pop("KRYGO_MEMORY_STATS", None)
@@ -230,6 +234,8 @@ def main():
         if LINUX_STATS:
             check(["cc", "-O2", "-Wall", "-Werror", HERE / "measure.c", "-o", work / "measure"])
         suites = [("host", WORKLOADS, args.out), ("native", NATIVE_CASES, args.out / "native")]
+        if args.rust_cases:
+            suites = [("rust", {name: WORKLOADS[name] for name in args.rust_cases}, args.out)]
         if args.with_rust:
             suites.append(("rust", WORKLOADS, args.out / "rust"))
         if args.with_vertice:
@@ -246,7 +252,7 @@ def main():
             (dest / "summary.md").write_text(report, encoding="utf-8")
             (dest / "samples.json").write_text(json.dumps(suite, indent=2) + "\n", encoding="utf-8")
 
-        if not args.skip_tools:
+        if not (args.skip_tools or args.rust_cases):
             print("Checking package and editor commands", flush=True)
             tools = compare_tools.compare(work, dict(before=before, after=after), data)
             dest = args.out / "tools"

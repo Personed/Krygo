@@ -438,3 +438,6 @@ mod v09;
 
 #[path = "cli/edits.rs"]
 mod edits;
+
+#[path = "cli/optimize.rs"]
+mod optimize;
