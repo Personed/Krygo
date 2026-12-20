@@ -67,3 +67,34 @@ fn isolated_edits_recheck_only_changed_bodies() {
         .status
         .success());
 }
+
+#[test]
+fn signature_edits_invalidate_importers_and_keep_unrelated_branches() {
+    let p = Project::new("import cup import hotel fn main() uses Console{print(cup::total())}");
+    p.write(
+        "cup.kg",
+        "import race pub fn total()->Int{return race::score()}",
+    );
+    p.write("race.kg", "pub fn score()->Int{return 1}");
+    p.write("hotel.kg", "pub fn id()->Int{return 1}");
+    p.ok(&["check", "--incremental", "cache"]);
+    p.write("race.kg", "pub fn score()->Int uses Console{return 1}");
+    let error = p.run(&["check", "--incremental", "cache", "--json"], "");
+    assert!(!error.status.success());
+    assert!(String::from_utf8_lossy(&error.stdout).contains("E040"));
+    p.write(
+        "cup.kg",
+        "import race pub fn total()->Int uses Console{return race::score()}",
+    );
+    let output = Command::new(env!("CARGO_BIN_EXE_krygo"))
+        .current_dir(&p.0)
+        .env("KRYGO_CHECK_STATS", "1")
+        .args(["check", "--incremental", "cache"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("checked bodies: 3"),
+        "{output:?}"
+    );
+}

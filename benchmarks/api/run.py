@@ -58,13 +58,14 @@ def build(work, compilers, languages):
 def start(command, work):
     with TemporaryDirectory(dir=work) as folder:
         (Path(folder) / 'data').mkdir()
+        print("Starting", *command, flush=True)
         t = perf_counter_ns()
-        proc = subprocess.Popen(command, cwd=folder, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+        proc = subprocess.Popen(command, cwd=folder, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
         try:
             with ThreadPoolExecutor(1) as pool:
                 line = pool.submit(proc.stderr.readline)
                 try:
-                    message = line.result(timeout=15)
+                    message = line.result(timeout=60)
                 except TimeoutError:
                     proc.kill()
                     raise

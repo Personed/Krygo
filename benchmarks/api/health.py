@@ -1,5 +1,6 @@
 import http.server
 import sys
+import socketserver
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
@@ -17,7 +18,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
         pass
 
 
-http.server.ThreadingHTTPServer.request_queue_size = 128
-with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+class LoopbackServer(http.server.ThreadingHTTPServer):
+    request_queue_size = 128
+
+    def server_bind(self):
+        # Explicit IPv4 addresses need no reverse DNS during startup.
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address
+
+
+with LoopbackServer(("127.0.0.1", 0), Handler) as server:
     print("127.0.0.1:" + str(server.server_port), file=sys.stderr, flush=True)
     server.serve_forever()

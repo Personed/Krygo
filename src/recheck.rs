@@ -25,6 +25,7 @@ type Hash = [u8; 32];
 #[derive(Serialize, Deserialize)]
 struct File {
     name: String,
+    #[serde(with = "digest_bytes")]
     digest: Hash,
     interface: Hash,
     len: usize,
@@ -34,6 +35,7 @@ struct File {
 struct Body {
     start: usize,
     end: usize,
+    #[serde(with = "digest_bytes")]
     digest: Hash,
     // Index in the merged, postorder signature table. Tests have no signature.
     function: Option<usize>,
@@ -91,7 +93,7 @@ fn changes(
         .ok()?
         .checked_sub(isize::try_from(file.len).ok()?)?;
     let mut delta = 0isize;
-    let mut adjusted = Vec::new();
+    let mut adjusted = Vec::with_capacity(file.bodies.len());
     for b in &file.bodies {
         let start = b.start.checked_add_signed(delta)?;
         let mut end = b.end.checked_add_signed(delta)?;
@@ -122,6 +124,7 @@ fn changes(
 fn encode(files: &[File]) -> Option<Vec<u8>> {
     let header: Vec<_> = files.iter().map(|f| (&f.name, f.digest)).collect();
     let mut bytes = codec().serialize(&header).ok()?;
+    bytes.reserve(files.iter().map(|f| f.bodies.len() * 46 + 96).sum());
     codec().serialize_into(&mut bytes, files).ok()?;
     Some(bytes)
 }
@@ -150,9 +153,18 @@ fn independent(block: &ast::Block, sig: &Signature) -> bool {
     })
 }
 
+fn names(table: &check::Symbols) -> Hash {
+    let mut state = Sha256::new();
+    for f in &table.functions {
+        state.update(f.name.as_bytes());
+        state.update([0]);
+    }
+    state.finalize().into()
+}
 fn write_symbols(record: &mut Vec<u8>, symbols: &check::Symbols) -> Option<()> {
-    let mut encoded = Vec::new();
-    let mut offsets = vec![];
+    record.extend(names(symbols));
+    let mut encoded = Vec::with_capacity(symbols.functions.len() * 32);
+    let mut offsets = Vec::with_capacity(symbols.functions.len());
     for sig in &symbols.functions {
         offsets.push(encoded.len());
         codec().serialize_into(&mut encoded, sig).ok()?;
@@ -168,7 +180,8 @@ struct Table<'a> {
     bytes: &'a [u8],
 }
 impl<'a> Table<'a> {
-    fn open(mut input: &'a [u8]) -> Option<Self> {
+    fn open(input: &'a [u8]) -> Option<Self> {
+        let mut input = input.get(32..)?;
         Some(Self {
             offsets: codec().deserialize_from(&mut input).ok()?,
             bytes: input,
@@ -201,6 +214,9 @@ fn reusable(mut input: &[u8], files: &[File], current: &check::Symbols) -> Optio
     if files.len() != old.len() || files.iter().zip(&old).any(|(a, b)| a.name != b.name) {
         return None;
     }
+    if input.get(..32)? != names(current) {
+        return None;
+    }
     let previous = Table::open(input)?.all()?;
     if previous.access != current.access || previous.data != current.data {
         return None;
@@ -219,6 +235,33 @@ fn reusable(mut input: &[u8], files: &[File], current: &check::Symbols) -> Optio
             .map(|((a, b), affected)| !affected && a.digest == b.digest)
             .collect(),
     )
+}
+
+/// A validated prefix is enough to prove that every source is identical.
+/// A truncated directory falls through to the full record.
+pub fn check_unchanged(
+    root: &str,
+    source: &str,
+    input: &[u8],
+    mut load: impl FnMut(usize, &str) -> std::result::Result<String, String>,
+) -> bool {
+    let Ok(header) = codec().deserialize_from::<_, Vec<(String, Hash)>>(input) else {
+        return false;
+    };
+    if !header
+        .first()
+        .is_some_and(|(name, digest)| name == root && *digest == hash(source.as_bytes()))
+    {
+        return false;
+    }
+    header
+        .into_iter()
+        .enumerate()
+        .skip(1)
+        .all(|(id, (name, digest))| {
+            name.split("::").all(is_identifier)
+                && load(id, &name).is_ok_and(|s| hash(s.as_bytes()) == digest)
+        })
 }
 
 fn previous(
@@ -392,4 +435,26 @@ pub fn check_incremental(
             .sum(),
         reused: 0,
     })
+}
+
+mod digest_bytes {
+    use serde::{Deserializer, Serializer};
+    pub fn serialize<S: Serializer>(v: &super::Hash, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_bytes(v)
+    }
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<super::Hash, D::Error> {
+        struct Bytes;
+        impl serde::de::Visitor<'_> for Bytes {
+            type Value = super::Hash;
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("32 digest bytes")
+            }
+            fn visit_bytes<E: serde::de::Error>(self, bytes: &[u8]) -> Result<Self::Value, E> {
+                bytes
+                    .try_into()
+                    .map_err(|_| E::invalid_length(bytes.len(), &self))
+            }
+        }
+        d.deserialize_bytes(Bytes)
+    }
 }

@@ -35,11 +35,12 @@ test('resolve imports and rename across buffers without changing comments or unr
     assert.equal(Object.keys(changes).length,2);
     assert.equal(changes[pathToFileURL(file).href].length,1);
     await assert.rejects(at('rename','score(2',{newName:'fn'}),/Invalid/);
-    const local='fn a(x: Int)->Int{return x} fn b(x: Int)->Int{return x}';
+    const local='fn a(x: Int)->Int uses Console { print("🚀 {x} {{x}}") return x } fn b(x: Int)->Int{return x}';
     buffers.set(file,local);
     const result=await request('rename',{textDocument:{uri:pathToFileURL(file).href},
         position:position(local,local.indexOf('x:')),newName:'race'});
-    assert.equal(result.changes[pathToFileURL(file).href].length,2);
+    const edits=result.changes[pathToFileURL(file).href];
+    assert.deepEqual(edits.map(e=>offset(local,e.range.start)),[local.indexOf('x:'),local.indexOf('{x}')+1,local.indexOf('x }')]);
 });
 
 test('stdio server accepts fragmented frames, incremental UTF-16 edits and effect fixes',{timeout:15000},async t=>{

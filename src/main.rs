@@ -454,7 +454,7 @@ fn run(args: Vec<OsString>) -> Result<u8> {
     };
     let packages = project.packages();
     let mut cache = incremental::Cache::open(opts.incremental.as_deref(), cmd == "check")?;
-    let mut imports = Vec::new();
+    let mut imports: Vec<(PathBuf, String)> = Vec::new();
     let mut names = vec![];
     let failures = if cmd == "check" && json && cache.enabled() {
         let key = format!("diagnostic-1 {file:?} {packages:?}");
@@ -470,6 +470,11 @@ fn run(args: Vec<OsString>) -> Result<u8> {
     let root = file.file_stem().and_then(|s| s.to_str()).unwrap_or("");
     let mut read = |id: Option<usize>, name: &str| {
         if let Some(id) = id {
+            if names.get(id - 1).is_some_and(|old| old == name) {
+                if let Some((_, text)) = imports.get(id - 1) {
+                    return Ok(text.clone());
+                }
+            }
             imports.truncate(id - 1);
             names.truncate(id - 1);
             names.push(name.to_owned());
@@ -537,8 +542,14 @@ fn run(args: Vec<OsString>) -> Result<u8> {
         return Ok(0);
     }
     let code = if cmd == "check" && cache.enabled() {
-        let key = format!("check-3 {file:?} {packages:?}");
-        let previous = cache.read(key.as_bytes());
+        let key = format!("check-4 {file:?} {packages:?}");
+        let previous = cache.check_record(key.as_bytes(), |prefix| {
+            krygo::check_unchanged(root, &src, prefix, |id, name| read(Some(id), name))
+        });
+        if previous.as_ref().is_some_and(Vec::is_empty) {
+            cache.save_check(key.as_bytes(), krygo::CheckUpdate::Reused)?;
+            return checked(file, json);
+        }
         match krygo::check_incremental(
             root,
             &src,

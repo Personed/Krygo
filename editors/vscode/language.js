@@ -23,13 +23,30 @@ const range = (s, i, n) => ({ start: position(s, i), end: position(s, i + n) });
 function mask(s) {
     return s.replace(/\/\/[^\n]*|"(?:\\.|[^"\\\n])*"?/g, part => part.replace(/[^\n]/g, ' '));
 }
-function wordAt(s, i) {
-    const code = mask(s);
+// Preserve only the root binding in a string interpolation. A doubled
+// brace and the field following a dot are both literal for rename purposes.
+function occurrences(source) {
+    const strings = new Map();
+    const code = source.replace(/\/\/[^\n]*|"(?:\\.|[^"\\\n])*"?/g, (text, index) => {
+        let blank = ' '.repeat(text.length);
+        if (text[0] === '"') {
+            for (const match of text.matchAll(/\{\{|\}\}|\{([A-Za-z_]\w*)(?:\.\w+)*\}/g)) {
+                if (!match[1]) continue;
+                const offset = match.index + 1;
+                strings.set(index + offset, { index, length: text.length });
+                blank = blank.slice(0, offset) + match[1] + blank.slice(offset + match[1].length);
+            }
+        }
+        return blank;
+    });
+    return { code, strings };
+}
+function wordAt(s, i, {code, strings} = occurrences(s)) {
     let start = i, end = i;
     while (start && /\w/.test(code[start - 1])) start--;
     while (end < code.length && /\w/.test(code[end])) end++;
     const name = code.slice(start, end);
-    return /^[A-Za-z_]\w*$/.test(name) && !words.includes(name) ? { name, start, end } : null;
+    return /^[A-Za-z_]\w*$/.test(name) && !words.includes(name) ? { name, start, end, literal: strings.get(start) } : null;
 }
 function declarations(s) {
     const code = mask(s);
@@ -136,7 +153,18 @@ function service({ binary, buffers, roots = [], signal }) {
     async function resolve(file, s, word) {
         const p = position(s,word.start);
         const column = scalarColumn(s.split('\n')[p.line],p.character);
-        const dest = await run(file, ['definition', file, String(p.line+1), String(column), '--stdin']);
+        const args = ['definition', file, String(p.line+1), String(column), '--stdin'];
+        let dest;
+        if (word.literal) {
+            // Give the compiler a variable expression at the original scalar
+            // column. The surrounding lexical scope remains exactly the same.
+            const { index, length } = word.literal;
+            const before = ' '.repeat(Array.from(s.slice(index,word.start)).length);
+            const expression = s.slice(0,index) + before + word.name + ' ' + s.slice(index+length);
+            dest = await invoke(binary,args,path.dirname(file),expression,signal);
+        } else {
+            dest = await run(file,args);
+        }
         if (dest) {
             const target = path.resolve(path.dirname(file),dest.file);
             const text = read(target);
@@ -198,13 +226,13 @@ function service({ binary, buffers, roots = [], signal }) {
         const results = [], changes = {};
         const publicItem = declarations(original).find(d => d.start===index)?.public;
         for (const other of publicItem ? files(file) : [target]) {
-            const src = read(other), clean = mask(src);
+            const src = read(other), tokens = occurrences(src), clean = tokens.code;
             for (const match of clean.matchAll(new RegExp('\\b'+word.name+'\\b','g'))) {
                 const declaration = other===target && match.index===index;
                 if (declaration && !rename && !params.context?.includeDeclaration) continue;
                 if (!declaration) {
                     let found;
-                    try { found=await resolve(other,src,wordAt(src,match.index)); }
+                    try { found=await resolve(other,src,wordAt(src,match.index,tokens)); }
                     catch (err) {
                         if (signal?.aborted || (rename && (other===target || other===file))) throw err;
                         continue;

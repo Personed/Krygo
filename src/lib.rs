@@ -29,7 +29,7 @@ mod lex;
 mod parse;
 mod project;
 mod recheck;
-pub use recheck::{check_incremental, CheckUpdate};
+pub use recheck::{check_incremental, check_unchanged, CheckUpdate};
 mod stdlib;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
