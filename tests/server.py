@@ -83,7 +83,7 @@ fn route(req: HttpRequest) -> HttpReply {
     return HttpReply(status: 201, headers: {"X-Result": "ok"}, body: "{req.method}|{req.path}|{req.query}|{tag}|{req.body}")
 }
 fn main() uses Console, Listen {
-    match http::serve("127.0.0.1:0", 13, route) {
+    match http::serve("127.0.0.1:0", 15, route) {
         Ok(n) => { print(n) }
         Err(msg) => { print(msg) }
     }
@@ -118,8 +118,16 @@ fn main() uses Console, Listen {
             (b"GET /injection HTTP/1.1\r\nHost: test\r\n\r\n", 500),
         ]:
             assert raw(address, data)[0] == expected, expected
+        # Reusing a frame after an invalid reply or an oversized allocation
+        # must not leak any previous headers or payload to a later client.
+        large = b"secret" * 4096
+        status, big = raw(address, line + b"Content-Length: 24576\r\n\r\n" + large)
+        assert status == 201 and big.endswith(large)
+        status, small = raw(address, b"GET /ok HTTP/1.1\r\nHost: test\r\n\r\n")
+        assert status == 201 and small.split(b"\r\n\r\n")[1] == b"GET|/ok||-|", small
+        assert b"secret" not in small and b"unsafe" not in small
         out, err = server.communicate(timeout=5)
-        assert server.returncode == 0 and out.strip() == b"13", (out, err)
+        assert server.returncode == 0 and out.strip() == b"15", (out, err)
     finally:
         if server.poll() is None:
             server.kill()

@@ -373,6 +373,7 @@ jobs:
           python benchmarks/regressions.py target/scenarios/confirmation
           if [[ "$RUNNER_OS" == "Windows" ]]; then
             python -X utf8 benchmarks/api/phases.py "$old" "$new" target/scenarios/phases
+            python -X utf8 benchmarks/api/phases.py "$old" "$new" target/scenarios/phases-8 --clients 8
           fi
       - uses: actions/upload-artifact@v4
         if: github.event_name == 'pull_request'

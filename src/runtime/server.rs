@@ -75,8 +75,12 @@ fn request_head(head: &str) -> Result<(Data_HttpRequest, usize), u16> {
     ))
 }
 
-fn receive_frame(stream: &mut Connection) -> Result<(String, Data_HttpRequest), u16> {
-    let mut buf = Vec::new();
+fn receive_frame(
+    stream: &mut Connection,
+    spare: String,
+) -> Result<(String, Data_HttpRequest), u16> {
+    let mut buf = spare.into_bytes();
+    buf.clear();
     let mut required = None;
     loop {
         let mut chunk = [0u8; 4096];
@@ -166,7 +170,7 @@ fn reason(code: i64) -> &'static str {
         _ => "Response",
     }
 }
-fn wire_reply(resp: Data_HttpReply, head: bool) -> Option<String> {
+fn wire_reply(out: &mut String, resp: Data_HttpReply, head: bool) -> Option<()> {
     let status = resp.field_status;
     if !(200..=599).contains(&status) || resp.field_body.len() > MAX_BYTES {
         return None;
@@ -181,7 +185,9 @@ fn wire_reply(resp: Data_HttpReply, head: bool) -> Option<String> {
     } else {
         resp.field_body.len()
     };
-    let mut out = String::with_capacity(128 + payload);
+    // Clear the previous request or a partially formatted invalid reply.
+    out.clear();
+    out.reserve(128 + payload);
     write!(
         out,
         "HTTP/1.1 {status} {}\r\nConnection: close\r\n",
@@ -219,7 +225,7 @@ fn wire_reply(resp: Data_HttpReply, head: bool) -> Option<String> {
     if !empty && !head {
         out.push_str(&resp.field_body)
     }
-    Some(out)
+    Some(())
 }
 
 impl Runtime {
@@ -253,6 +259,9 @@ impl Runtime {
             socket = Some(listener);
             Ok(String::new())
         })?;
+        // The handler owns its fields. Once the request has been recorded,
+        // its allocation is free for the reply and then the next connection.
+        let mut wire = String::new();
         let mut served = 0;
         while limit == 0 || served < limit {
             let mut connection = None;
@@ -264,7 +273,7 @@ impl Runtime {
                     .accept()
                     .map_err(|e| format!("accept: {e}"))?;
                 let mut stream = self.transport.wrap(stream)?;
-                let result = receive_frame(&mut stream);
+                let result = receive_frame(&mut stream, std::mem::take(&mut wire));
                 connection = Some(stream);
                 result
                     .map(|(data, req)| {
@@ -281,6 +290,7 @@ impl Runtime {
                         Some(req) => req,
                         None => parse_frame(&data)?,
                     };
+                    wire = data;
                     let head = request.field_method == "HEAD";
                     (handler(self, request), head)
                 }
@@ -294,9 +304,9 @@ impl Runtime {
                     (self.http_text(code, reason(code).into()), false)
                 }
             };
-            let wire = wire_reply(response, head).unwrap_or_else(|| {
-                wire_reply(self.http_text(500, reason(500).into()), head).unwrap()
-            });
+            if wire_reply(&mut wire, response, head).is_none() {
+                wire_reply(&mut wire, self.http_text(500, reason(500).into()), head).unwrap();
+            }
             // A disconnected client cannot stop a long-running listener.
             let _delivery = self.exchange("server.reply", &[&wire], || {
                 let stream = connection.take().unwrap();
@@ -305,6 +315,10 @@ impl Runtime {
                     .map_err(|e| e.to_string())?;
                 Ok(String::new())
             });
+            // An exceptional upload must not pin a large buffer while idle.
+            if wire.capacity() > HEADER_LIMIT {
+                wire = String::new();
+            }
             served += 1;
         }
         Ok(served)

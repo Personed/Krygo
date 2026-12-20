@@ -31,10 +31,27 @@ class PhaseSummary(unittest.TestCase):
             self.assertEqual(result["phases_at_least_8ms"], [0, 18, 0, 0, 0])
             self.assertEqual(result["phase_total_ns"], [36, 144000018, 108, 108, 36])
 
+    def test_parallel_samples_may_overlap_but_must_fit_wall_time(self):
+        for path in self.root.glob("*.json"):
+            data = json.loads(path.read_bytes())
+            data["clients"] = 8
+            for row in data["rows"]:
+                row["wall_ns"] = 8_000_010
+            path.write_bytes(json.dumps(data).encode())
+        phases.summarize(self.root)
+        path = self.root / "after.json"
+        data = json.loads(path.read_bytes())
+        data["rows"][0]["wall_ns"] = 8_000_008
+        path.write_bytes(json.dumps(data).encode())
+        with self.assertRaises(ValueError):
+            phases.summarize(self.root)
+
     def test_refuse_inconsistent_samples(self):
         path = self.root / "control.json"
         raw = path.read_bytes()
         for change in [
+            lambda d: d.update(clients=8),
+            lambda d: d.update(clients=True),
             lambda d: d.update(binary_sha256="0" * 64),
             lambda d: d.update(source_sha256="0" * 64),
             lambda d: d["rows"].pop(),
