@@ -1,6 +1,14 @@
 /* Strings are UTF-8 byte ranges. A trailing zero is for C APIs only. */
 typedef struct { char *p; size_t n, cap; bool borrowed; } Buffer;
 static __attribute__((cold)) void grow_buffer(Buffer *b, size_t end) {
+    if (!b->p && scratch && end<=scratch_cap) {
+        b->p=scratch;
+        b->cap=scratch_cap;
+        scratch=NULL;
+        scratch_cap=0;
+        scratch_hits++;
+        return;
+    }
     b->cap=plus(end,plus(end/2,32));
     if (b->borrowed) {
         char *p=reserve(NULL,b->cap);
@@ -40,7 +48,14 @@ static V string(const char *s) { return text(s,strlen(s)); }
 static V err(const char *s) { return variant("Err",string(s)); }
 static V take_text(Buffer *b) {
     V t=text(b->p,b->n);
-    if (!b->borrowed) free(b->p);
+    if (!b->borrowed && b->p) {
+        if (!scratch && b->cap<=SCRATCH_LIMIT) {
+            scratch=b->p;
+            scratch_cap=b->cap;
+            size_t reserved=plus(live,cached+scratch_cap);
+            if (reserved>reserved_peak) reserved_peak=reserved;
+        } else free(b->p);
+    }
     return t;
 }
 static V concat(V a, V b) {
@@ -102,7 +117,7 @@ static bool whitespace(int c) {
            (c>=0x2000 && c<=0x200a) || c==0x2028 || c==0x2029 ||
            c==0x202f || c==0x205f || c==0x3000;
 }
-static V k_trim(V v) {
+static V trim_text(V v, bool unique) {
     const char *s=bytes(v);
     size_t start=0, end=byte_length(v), removed=0;
     while (start<end) {
@@ -121,10 +136,19 @@ static V k_trim(V v) {
         removed++;
     }
     if (!removed) return v;
+    /* Only fresh multi-part joins proven to have no aliases reach here. */
+    if (unique) {
+        if (start) memmove(storage(v),s+start,end-start);
+        v.obj->len=end-start;
+        storage(v)[end-start]=0;
+        if (v.obj->chars) v.obj->chars-=(uint32_t)removed;
+        return v;
+    }
     V trimmed=text(s+start,end-start);
     if (v.obj->chars && end>start) trimmed.obj->chars=v.obj->chars-(uint32_t)removed;
     return trimmed;
 }
+static V k_trim(V v) { return trim_text(v,false); }
 static bool parse_integer(V v, int64_t *result) {
     const unsigned char *p=(const unsigned char *)bytes(v);
     size_t n=byte_length(v);
@@ -246,9 +270,7 @@ static V live_input(void) {
         free(spill.p);
         die("invalid UTF-8 input");
     }
-    V value=text(data,n);
-    free(spill.p);
-    return value;
+    return spill.p ? take_text(&spill) : text(data,n);
 }
 /* Text parts are immutable. Allocate the final string once. */
 static __attribute__((noinline)) V join_strings(const V *parts,size_t n,const char *sep,size_t width,uint32_t sep_chars) {

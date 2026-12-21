@@ -18,6 +18,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <errno.h>
+#include <time.h>
 #ifdef KG_MATH
 #include <math.h>
 #endif
@@ -42,22 +43,27 @@ typedef struct Frame {
 } Frame;
 static Frame *roots;
 static Object *heap, *pending;
-static size_t live, peak, cycles, threshold = 49152;
-/* Keep exact-size free lists for one collection interval. Count headers
- * against the 128 KiB limit so even a stream of empty objects is bounded. */
-enum { SMALL_PAYLOAD = 512, CACHE_LIMIT = 128 * 1024 };
-static Object *spare[SMALL_PAYLOAD+1];
-static size_t cached, reused, reserved_peak;
-/* Only visit bins populated during the last sweep. No new sizes are
- * cached between sweeps. A bin can be completely drained by mutators. */
-static uint16_t bins[SMALL_PAYLOAD+1];
+static size_t live, peak, cycles, threshold = 32768;
+/* Keep recently used size classes and one detached text buffer. Object
+ * headers track physical size separately from logical element counts. */
+enum { QUANTUM = 16, SMALL_PAYLOAD = 512, CLASSES = SMALL_PAYLOAD/QUANTUM+1,
+       CACHE_LIMIT = 128 * 1024, SCRATCH_LIMIT = 16 * 1024 };
+static Object *spare[CLASSES];
+static size_t cached, reused, reserved_peak, allocations;
+static uint8_t bins[CLASSES];
+static bool touched[CLASSES];
 static size_t bin_count;
+static char *scratch;
+static size_t scratch_cap, scratch_hits;
+static bool profile_gc;
+static uint64_t pause_ticks, max_pause_ticks;
 
 static _Noreturn void die(const char *message) {
     fprintf(stderr, "krygo: %s\n", message);
     exit(1);
 }
 static void init_io(void) {
+    profile_gc=getenv("KRYGO_GC_STATS")!=NULL;
 #ifdef _WIN32
     _setmode(_fileno(stdin), _O_BINARY);
     _setmode(_fileno(stdout), _O_BINARY);
@@ -73,15 +79,22 @@ static void *reserve(void *p, size_t bytes) {
     return q;
 }
 static __attribute__((noinline)) V object(int kind, size_t len, size_t payload) {
+    size_t bin=0;
+    if (payload<=SMALL_PAYLOAD) {
+        bin=(payload+QUANTUM-1)/QUANTUM;
+        payload=bin*QUANTUM;
+    }
     size_t bytes = plus(sizeof(Object),payload);
     Object *p;
-    if (payload<=SMALL_PAYLOAD && spare[payload]) {
-        p=spare[payload];
-        spare[payload]=p->next;
+    if (payload<=SMALL_PAYLOAD && spare[bin]) {
+        p=spare[bin];
+        spare[bin]=p->next;
         cached-=bytes;
+        touched[bin]=true;
         reused++;
     } else {
         p=reserve(NULL,bytes);
+        allocations++;
     }
     /* Reset the whole header, including string lengths and ownership flags.
      * Callers initialize the payload before the next safe point. */
@@ -89,7 +102,7 @@ static __attribute__((noinline)) V object(int kind, size_t len, size_t payload) 
     heap=p;
     live=plus(live,bytes);
     if (live>peak) peak=live;
-    size_t reserved=plus(live,cached);
+    size_t reserved=plus(live,cached+scratch_cap);
     if (reserved>reserved_peak) reserved_peak=reserved;
     return (V){.kind=kind, .obj=p};
 }
@@ -101,6 +114,8 @@ static void mark(V v) {
     pending = v.obj;
 }
 static __attribute__((cold)) void collect(void) {
+    clock_t start=profile_gc ? clock() : 0;
+    size_t before=live;
     for (Frame *f = roots; f; f = f->parent)
         for (size_t i=0; i<f->count; i++) mark(f->slots[i]);
     while (pending) {
@@ -108,9 +123,16 @@ static __attribute__((cold)) void collect(void) {
         pending = p->gray;
         for (size_t i=0; i<p->len; i++) mark(p->data[i]);
     }
-    /* Expire unused blocks before admitting this sweep's dead objects. */
-    while (bin_count) {
-        size_t i=bins[--bin_count];
+    /* Keep the tail of a hot class when collection sizes oscillate. */
+    size_t retained=0;
+    for (size_t k=0; k<bin_count; k++) {
+        size_t i=bins[k];
+        bool keep=roots && touched[i] && spare[i];
+        touched[i]=false;
+        if (keep) {
+            bins[retained++]=(uint8_t)i;
+            continue;
+        }
         while (spare[i]) {
             Object *p=spare[i];
             spare[i]=p->next;
@@ -118,6 +140,7 @@ static __attribute__((cold)) void collect(void) {
             free(p);
         }
     }
+    bin_count=retained;
     Object **link = &heap;
     while (*link) {
         Object *p = *link;
@@ -128,16 +151,27 @@ static __attribute__((cold)) void collect(void) {
             *link = p->next;
             live -= p->bytes;
             size_t payload=p->bytes-sizeof(Object);
-            if (roots && payload<=SMALL_PAYLOAD && cached+p->bytes<=CACHE_LIMIT) {
-                if (!spare[payload]) bins[bin_count++]=(uint16_t)payload;
-                p->next=spare[payload];
-                spare[payload]=p;
+            if (roots && payload<=SMALL_PAYLOAD && cached+p->bytes<=CACHE_LIMIT-SCRATCH_LIMIT) {
+                size_t bin=payload/QUANTUM;
+                if (!spare[bin]) bins[bin_count++]=(uint8_t)bin;
+                p->next=spare[bin];
+                spare[bin]=p;
                 cached+=p->bytes;
             } else free(p);
         }
     }
     cycles++;
-    threshold = plus(49152, plus(live, live/2));
+    /* Give a mostly live heap extra room to avoid scanning it too often. */
+    size_t room=live>before/2 ? live/2 : live/4;
+    threshold=plus(live,plus(32768,room));
+    if (profile_gc) {
+        clock_t end=clock();
+        if (start!=(clock_t)-1 && end!=(clock_t)-1 && end>=start) {
+            uint64_t ticks=(uint64_t)end-(uint64_t)start;
+            pause_ticks+=ticks;
+            if (ticks>max_pause_ticks) max_pause_ticks=ticks;
+        }
+    }
 }
 static void poll_heap(void) { if (live >= threshold) collect(); }
 static V leave(Frame *frame, V result) {
@@ -145,8 +179,15 @@ static V leave(Frame *frame, V result) {
     return result;
 }
 static void report_heap(void) {
-    if (getenv("KRYGO_GC_STATS"))
+    free(scratch);
+    scratch=NULL;
+    scratch_cap=0;
+    if (profile_gc) {
+        fprintf(stderr, "krygo pauses: total_us=%.0f max_us=%.0f allocations=%zu scratch_hits=%zu\n",
+                pause_ticks*(1000000.0/CLOCKS_PER_SEC),max_pause_ticks*(1000000.0/CLOCKS_PER_SEC),
+                allocations,scratch_hits);
         fprintf(stderr, "krygo gc: reused=%zu reserved_peak=%zu cached=%zu\n", reused,reserved_peak,cached);
+    }
     if (getenv("KRYGO_MEMORY_STATS"))
         fprintf(stderr, "krygo memory: live=%zu peak=%zu collections=%zu\n", live,peak,cycles);
     if (live || roots || cached) die("unreleased roots");
