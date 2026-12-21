@@ -25,9 +25,10 @@ jobs:
           rustup toolchain install stable --profile minimal --component clippy,rustfmt
           rustup override set stable
       - name: Check compiler and embedded runtime formatting
+        shell: bash
         run: |
           cargo fmt --check
-          rustfmt --edition 2021 --check src/runtime.rs src/runtime/files.rs src/runtime/http.rs src/runtime/input.rs src/runtime/json.rs src/runtime/math.rs src/runtime/stdlib.rs src/runtime/tasks.rs src/runtime/server.rs src/runtime/tls.rs src/runtime/transport.rs
+          rustfmt --edition 2021 --check src/runtime.rs src/runtime/*.rs
       - run: cargo clippy --all-targets --locked -- -D warnings
       - run: cargo test --locked
       - run: cargo build --release --locked
@@ -61,6 +62,14 @@ jobs:
         run: python tests/batch.py
       - name: Verify a TLS 1.3 server and replay it offline
         run: python tests/tls.py
+      - name: Check direct managed values, HTTP workers and trace controls
+        shell: bash
+        run: |
+          python -X utf8 tests/native13.py
+          python -X utf8 tests/pool.py
+          python -X utf8 tests/replay13.py
+          target/release/krygo test examples/standard.kg
+          target/release/krygo test examples/guard.kg
       - run: cargo run --locked -- test examples/podium.kg
       - name: Check the optimized compiler on examples and the Vértice package
         run: |
@@ -318,7 +327,7 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
         with:
@@ -382,6 +391,13 @@ jobs:
             python -X utf8 benchmarks/api/run.py "$old" "$new" target/scenarios/balanced/api.json --rounds 12 --balanced
             python benchmarks/regressions.py target/scenarios/balanced
           fi
+      - name: Measure large projects, native lists, replay, persistent HTTP and TLS
+        if: github.event_name == 'pull_request'
+        shell: bash
+        run: |
+          ext=""
+          if [[ "$RUNNER_OS" == "Windows" ]]; then ext=".exe"; fi
+          python -X utf8 benchmarks/scale.py "target/base/target/release/krygo$ext" "target/release/krygo$ext" target/scenarios/scale.json
       - uses: actions/upload-artifact@v4
         # Retain the completed comparisons even if a later diagnostic fails.
         if: github.event_name == 'pull_request' && !cancelled()

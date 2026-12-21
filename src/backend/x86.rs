@@ -43,23 +43,19 @@ impl Code {
         self.patch(at, self.b.len());
     }
     fn allocate(&mut self, f: &Func, leaf: bool) {
-        self.registers = self.plan.registers();
-        let mut hot = std::mem::take(&mut self.plan.hot).into_iter();
+        // R10 and R11 never overlap argument setup. In a leaf function
+        // unused argument registers are available as well.
+        let mut volatile = vec![10, 11];
         if leaf {
-            // RAX, RCX and RDX are arithmetic scratch. Do not clobber
-            // incoming arguments while assigning the parameter slots.
-            for reg in [10, 11, 7, 6, 8, 9] {
-                if ARGS[..f.params].contains(&reg) {
-                    continue;
-                }
-                let Some(s) = hot.next() else { break };
-                self.registers[s] = Some(reg);
-            }
+            volatile.extend(
+                [7, 6, 8, 9]
+                    .into_iter()
+                    .filter(|reg| !ARGS[..f.params].contains(reg)),
+            );
         }
-        // RBX, R12-R15 survive calls to both Krygo and external C functions.
-        for (slot, reg) in hot.zip([3, 12, 13, 14, 15]) {
-            self.registers[slot] = Some(reg);
-            self.saved.push((slot, reg));
+        (self.registers, self.saved) = self.plan.assign(f, &volatile, &[3, 12, 13, 14, 15]);
+        for i in 0..self.saved.len() {
+            let (slot, reg) = self.saved[i];
             self.frame(reg, slot, 0x89);
         }
     }
@@ -469,7 +465,7 @@ pub(super) fn encode(unit: &Unit, backend: Backend, cache: &mut dyn CodeCache) -
             layout.push((0, 0));
             continue;
         }
-        let part = fragment("sysv7", f, unit.functions.len(), cache, || {
+        let part = fragment("sysv8", f, unit.functions.len(), cache, || {
             let c = Code::function(f);
             Fragment {
                 bytes: c.b,

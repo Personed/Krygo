@@ -32,7 +32,7 @@ Workers receive snapshots of their arguments, including lists and maps. A generi
 
 ## Cooperative cancellation
 
-`task::cancel(job)` sets a shared flag and returns immediately. A spawned worker polls `task::cancelled()` and decides when and what to return. Outside a spawned worker the flag is false. Copies of the same handle share the flag and result. Cancellation does not preempt a running operation. Keep a normal completion path for inline execution. This flag depends on scheduling, so use deterministic inputs for replay. See the [bounded example](1.2.md#cancel-a-worker-cooperatively).
+`task::cancel(job)` sets a shared flag and returns immediately. A spawned worker polls `task::cancelled()` and decides when and what to return. Inside a timed batch the same operation reports deadline expiry. Outside these workers the flag is false. Copies of the same handle share the flag and result. Cancellation does not preempt a running operation. Keep a normal completion path for inline execution. This flag depends on scheduling, so use deterministic inputs for replay. See the [bounded example](1.2.md#cancel-a-worker-cooperatively).
 
 ## Scheduling and replay
 
@@ -44,7 +44,7 @@ Run `krygo test examples/tasks.kg` for repeated joins and argument isolation. Th
 
 ## Batches with effects
 
-`task::batch(items, limit, worker)` returns a list in input order. A worker accepts one element and returns one value. It must be a named function without type parameters. It may declare `Clock`, `FileRead` and `Network` if its caller also declares them. The runtime passes through the caller's read directory and exact outbound origins. Workers cannot declare `Console`, `FileWrite` or `Listen`.
+`task::batch(items, limit, worker)` returns a list in input order. A worker accepts one element and returns one value. It must be a named function without type parameters. It may declare `Clock`, `FileRead` and `Network` if its caller also declares them. The runtime passes through the caller's read directory and exact outbound origins. Workers cannot declare `Console`, `Env`, `FileWrite`, `Foreign` or `Listen`.
 
 `task::try_map(items, limit, worker)` takes a worker returning `Result<T, E>` and produces `Result<List<T>, E>`. The runtime clamps the limit to 1 through 32, starts one group at a time and joins every operation in that group. If several operations fail, the first error in input order wins. No later group starts. Use `batch` with a fallible worker to collect all results instead.
 
@@ -61,3 +61,39 @@ krygo replay examples/batch.kg scores.ktr
 ```
 
 Both runs print `Blue 68` followed by `Red 61`. Replay verifies per-item events in input order without reading the files. Changing the requested limit or a recorded file path causes a mismatch. See the [trace format](replay.md#tasks-and-native-listeners).
+
+## Cancellation and deadlines for batches
+
+`task::batch_until(items, limit, worker)` takes a worker returning `Option<U>`. It produces `Some(List<U>)` in input order when every item succeeds. A worker can cancel the remaining groups by returning `None`. All jobs in its current group finish, then the caller receives `None`. Use `try_map` to retain an error value.
+
+`task::batch_timeout(items, limit, ms, worker)` requires `Clock` in the caller and returns `Result<List<U>, String>`. One monotonic deadline covers all groups. The runtime checks it before starting work and after each group, including the final group. A negative duration returns an error. Zero expires immediately. The caller gets `Err("batch deadline exceeded")` on expiry.
+
+```rust
+import std::task
+import std::time
+
+fn checked_square(n: Int) -> Option<Int> {
+    if n < 0 {
+        return None
+    }
+    return Some(n * n)
+}
+
+fn score(n: Int) -> Int {
+    if task::cancelled() {
+        return 0
+    }
+    return n * n
+}
+
+fn main() uses Clock {
+    assert_eq(task::batch_until([1, -2, 3], 2, checked_square), None)
+    let budget = time::seconds(5).unwrap_or(0)
+    let result = task::batch_timeout([1, 2, 3], 2, budget, score)
+    assert_eq(result, Ok([1, 4, 9]))
+}
+```
+
+Inside a timed worker, poll `task::cancelled()` between units of work to exit early. The runtime waits for the current group, so a blocked call or a worker that ignores cancellation can outlast the budget. No later group starts after expiry. Completed external effects remain in place. The same worker effects and concurrency limits apply as for `batch`.
+
+A trace records the operation, input count, requested limit, timeout, deadline checks and timed worker polls. Replay follows these recorded decisions, including when the original request timed out, without reading a live clock or sleeping. Avoid polling in a tight loop when recording because each poll adds an event.

@@ -385,18 +385,14 @@ impl Code {
             size -= chunk;
         }
         // Reserve x0..x5 for arguments and scratch, x8 for large frames.
-        c.registers = c.plan.registers();
-        let mut hot = std::mem::take(&mut c.plan.hot).into_iter();
-        if leaf {
-            for r in [6, 7, 9, 10, 11, 12, 13, 14, 15, 16, 17] {
-                let Some(s) = hot.next() else { break };
-                c.registers[s] = Some(r);
-            }
-        }
-        for (slot, r) in hot.zip(19..=28) {
+        (c.registers, c.saved) = c.plan.assign(
+            f,
+            &[6, 7, 9, 10, 11, 12, 13, 14, 15, 16, 17],
+            &[19, 20, 21, 22, 23, 24, 25, 26, 27, 28],
+        );
+        for i in 0..c.saved.len() {
+            let (slot, r) = c.saved[i];
             c.frame(slot, r, false);
-            c.registers[slot] = Some(r);
-            c.saved.push((slot, r));
         }
         for slot in 0..f.params {
             c.save(slot, slot as u32);
@@ -516,7 +512,7 @@ pub(super) fn encode(unit: &Unit, cache: &mut dyn CodeCache) -> Result<Vec<u8>> 
         if f.slots > 1 << 21 {
             return Err(too_large());
         }
-        let part = fragment("arm64v4", f, unit.functions.len(), cache, || {
+        let part = fragment("arm64v5", f, unit.functions.len(), cache, || {
             Code::function(f)
         });
         let base = c.pos();

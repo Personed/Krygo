@@ -26,6 +26,10 @@ test "names keep their accents" {
 
 This is [a complete program](examples/session.kg). The greeting has no external effects. The compiler checks that every caller of an effectful function declares the effects it uses, including indirect calls.
 
+## Krygo 1.3.0 candidate
+
+[Try the 1.3 changes](docs/1.3.md) from source. Keep the checker running between edits, step through a recording, export a redacted timeline or serve multiple HTTP connections with a bounded worker pool. The direct backends can build more programs with UTF-8 strings, lists and nested records. [Run the scale tests](benchmarks/scale.md) against the stable release.
+
 ## Krygo 1.2.0
 
 [Try the new features](docs/1.2.md) and [compare performance with 1.1.0](benchmarks/results/v1.2.0/README.md). Record a session with C11, replay it with Rust, inspect the first difference, or run the [direct driver](examples/native/driver.kg) and [streaming HTTP server](examples/stream.kg).
