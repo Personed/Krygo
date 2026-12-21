@@ -46,8 +46,11 @@ def analyze(root):
         if not rows:
             raise ValueError(f'No samples in {file}')
         if file.name == 'api.json':
+            # Check all Krygo loads, including bursts. Require both routes
+            # and both versions even if only one side reported a new load.
+            levels = {1, 8} | {r['clients'] for r in rows if r['name'] in ('before', 'after')}
             for route in ('/health', '/profile'):
-                for clients in (1, 8):
+                for clients in sorted(levels):
                     series = http_pairs(rows, route, clients)
                     for metric in ('wall_ns', 'p95_ns'):
                         yield compare(f'{route} {clients} clients {metric}',

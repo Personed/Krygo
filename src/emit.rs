@@ -257,7 +257,7 @@ fn value(e: &Expr, moves: &[&str]) -> String {
             let f = if *mode == "Stream" {
                 format!("|ctx,req,i|function_{n}(ctx,req,i)")
             } else {
-                format!("|ctx,req|function_{n}(ctx,&req).into()")
+                format!("|ctx,req|function_{n}(ctx,req).into()")
             };
             format!(
                 "rt.serve({},rt.site({},{loc}),Handler::{mode}({f}))",

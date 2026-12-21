@@ -14,7 +14,27 @@ fn header_value(s: &str) -> bool {
     s.bytes().all(|b| b == b'\t' || (32..=126).contains(&b))
 }
 
-fn request_head(head: &str) -> Result<(Data_HttpRequest, usize), u16> {
+// Keep only empty, small buffers between requests. Build a new map every
+// time so absent headers cannot survive and duplicate checks stay local.
+#[derive(Default)]
+struct HeaderBuffers(Vec<(String, String)>);
+impl HeaderBuffers {
+    fn recycle(&mut self, headers: BTreeMap<String, String>) {
+        for (mut name, mut value) in headers.into_iter().take(16 - self.0.len()) {
+            if name.capacity() + value.capacity() <= 512 {
+                name.clear();
+                value.clear();
+                self.0.push((name, value));
+            }
+        }
+    }
+}
+
+fn request_head(
+    head: &str,
+    extended: bool,
+    buffers: &mut HeaderBuffers,
+) -> Result<(Data_HttpRequest, usize), u16> {
     let mut lines = head.split("\r\n");
     let mut first = lines.next().unwrap_or("").split(' ');
     let (Some(method), Some(target), Some(version), None) =
@@ -38,16 +58,21 @@ fn request_head(head: &str) -> Result<(Data_HttpRequest, usize), u16> {
         if !http_token(name) || !header_value(value) {
             return Err(400);
         }
-        let key = name.to_ascii_lowercase();
-        if headers.insert(key, value.trim().to_owned()).is_some() {
+        let (mut key, mut text) = buffers.0.pop().unwrap_or_default();
+        key.push_str(name);
+        key.make_ascii_lowercase();
+        text.push_str(value.trim());
+        if headers.insert(key, text).is_some() {
             return Err(400);
         }
     }
     if version == "HTTP/1.1" && !headers.get("host").is_some_and(|s| !s.is_empty()) {
         return Err(400);
     }
-    if let Some(coding) = headers.get("transfer-encoding") {
-        if version != "HTTP/1.1"
+    let coding = headers.get("transfer-encoding");
+    if let Some(coding) = coding {
+        if !extended
+            || version != "HTTP/1.1"
             || !coding.eq_ignore_ascii_case("chunked")
             || headers.contains_key("content-length")
         {
@@ -67,11 +92,7 @@ fn request_head(head: &str) -> Result<(Data_HttpRequest, usize), u16> {
     if length > MAX_BYTES {
         return Err(413);
     }
-    let length = if headers.contains_key("transfer-encoding") {
-        usize::MAX
-    } else {
-        length
-    };
+    let length = if coding.is_some() { usize::MAX } else { length };
     let (path, query) = target.split_once('?').unwrap_or((target, ""));
     Ok((
         Data_HttpRequest {
@@ -125,16 +146,18 @@ impl Chunks {
     }
 }
 
-fn receive_frame(
+fn receive_frame<const EXTENDED: bool>(
     stream: &mut Connection,
     spare: String,
     carry: &mut Vec<u8>,
-    extended: bool,
+    buffers: &mut HeaderBuffers,
     idle: bool,
 ) -> Result<Option<(String, Data_HttpRequest)>, u16> {
     let mut buf = spare.into_bytes();
     buf.clear();
-    buf.append(carry);
+    if EXTENDED {
+        buf.append(carry);
+    }
     let mut required = None;
     let mut offset = 0;
     let mut chunks = Chunks::default();
@@ -146,24 +169,21 @@ fn receive_frame(
                     return Err(431);
                 }
                 let head = std::str::from_utf8(&buf[..end]).map_err(|_| 400u16)?;
-                let (req, length) = request_head(head)?;
-                if length == usize::MAX && !extended {
-                    return Err(400);
-                }
+                let (req, length) = request_head(head, EXTENDED, buffers)?;
                 required = Some((req, end + 4, length));
             } else if buf.len() >= HEADER_LIMIT {
                 return Err(431);
             }
         }
         if let Some((mut req, start, length)) = required.take() {
-            let chunked = length == usize::MAX;
+            let chunked = EXTENDED && length == usize::MAX;
             let size = if chunked {
                 chunks.read(&buf[start..])?
             } else {
                 (buf.len() - start >= length).then_some(length)
             };
             if let Some(size) = size {
-                if extended {
+                if EXTENDED {
                     carry.extend_from_slice(&buf[start + size..]);
                 }
                 buf.truncate(start + size);
@@ -202,11 +222,16 @@ fn receive_frame(
         }
     }
 }
-fn parse_frame(data: &str, extended: bool) -> Result<Data_HttpRequest, String> {
+fn parse_frame(
+    data: &str,
+    extended: bool,
+    buffers: &mut HeaderBuffers,
+) -> Result<Data_HttpRequest, String> {
     let (head, body) = data
         .split_once("\r\n\r\n")
         .ok_or("invalid HTTP frame in trace")?;
-    let (mut req, length) = request_head(head).map_err(|_| "invalid HTTP request in trace")?;
+    let (mut req, length) =
+        request_head(head, extended, buffers).map_err(|_| "invalid HTTP request in trace")?;
     if head.len() + 4 > HEADER_LIMIT {
         return Err("oversized HTTP header in trace".into());
     }
@@ -224,7 +249,7 @@ fn parse_frame(data: &str, extended: bool) -> Result<Data_HttpRequest, String> {
     Ok(req)
 }
 
-type Route = fn(&Runtime, Data_HttpRequest) -> Data_HttpReply;
+type Route = fn(&Runtime, &Data_HttpRequest) -> Data_HttpReply;
 enum Handler {
     Once(Route),
     Persistent(Route),
@@ -355,17 +380,28 @@ impl Runtime {
             socket = Some(listener);
             Ok(String::new())
         })?;
-        // The handler owns its fields. Once the request has been recorded,
-        // its allocation is free for the reply and then the next connection.
+        // Specialize framing and connection management once per listener.
+        // Ordinary serve never needs a pipeline, idle reads or chunk parsing.
+        match handler {
+            Handler::Once(_) => self.serve_loop::<false>(socket, limit, handler),
+            _ => self.serve_loop::<true>(socket, limit, handler),
+        }
+    }
+    fn serve_loop<const EXTENDED: bool>(
+        &self,
+        socket: Option<TcpListener>,
+        limit: i64,
+        handler: Handler,
+    ) -> Result<i64, String> {
         let mut wire = String::new();
+        let mut buffers = HeaderBuffers::default();
         let mut served = 0;
-        let extended = !matches!(handler, Handler::Once(_));
         let mut connection = None;
         let mut carry = Vec::new();
         while limit == 0 || served < limit {
             let mut parsed = None;
             let frame = self.exchange("server.request", &[], || loop {
-                let idle = connection.is_some();
+                let idle = EXTENDED && connection.is_some();
                 if !idle {
                     let (stream, _) = socket
                         .as_ref()
@@ -378,11 +414,11 @@ impl Runtime {
                 if idle {
                     stream.restart()
                 }
-                match receive_frame(
+                match receive_frame::<EXTENDED>(
                     stream,
                     std::mem::take(&mut wire),
                     &mut carry,
-                    extended,
+                    &mut buffers,
                     idle,
                 ) {
                     Ok(Some((data, req))) => {
@@ -403,10 +439,10 @@ impl Runtime {
                 Ok(data) => {
                     let request = match parsed {
                         Some(req) => req,
-                        None => parse_frame(&data, extended)?,
+                        None => parse_frame(&data, EXTENDED, &mut buffers)?,
                     };
                     let head = request.field_method == "HEAD";
-                    keep = extended
+                    keep = EXTENDED
                         && (limit == 0 || served + 1 < limit)
                         && data
                             .lines()
@@ -418,7 +454,9 @@ impl Runtime {
                     wire = data;
                     match handler {
                         Handler::Once(route) | Handler::Persistent(route) => {
-                            (Some(route(self, request)), head)
+                            let reply = route(self, &request);
+                            buffers.recycle(request.field_headers);
+                            (Some(reply), head)
                         }
                         Handler::Stream(generate) => {
                             if !head {
@@ -453,8 +491,11 @@ impl Runtime {
                 wire.clear();
                 write!(wire,"HTTP/1.1 200 OK\r\nConnection: {}\r\nContent-Type: text/plain; charset=utf-8\r\nTransfer-Encoding: chunked\r\n\r\n",if keep{"keep-alive"}else{"close"}).unwrap();
             }
-            if let Some(stream) = connection.as_mut() {
-                stream.restart()
+            // A final send already starts its own write deadline.
+            if keep || producer.is_some() {
+                if let Some(stream) = connection.as_mut() {
+                    stream.restart()
+                }
             }
             let mut index = 0;
             let mut total = 0;
@@ -491,7 +532,7 @@ impl Runtime {
                     index += 1;
                 }
             }
-            if !keep {
+            if EXTENDED && !keep {
                 connection = None;
                 carry.clear()
             }

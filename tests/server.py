@@ -1,5 +1,6 @@
 """Open ephemeral loopback listeners. Replay the same programs after removing data."""
 import http.client
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
@@ -7,6 +8,7 @@ import shutil
 import socket
 import subprocess
 import tempfile
+import threading
 import time
 
 CLI = Path("target/debug/krygo.exe" if os.name == "nt" else "target/debug/krygo").resolve()
@@ -140,6 +142,57 @@ fn main() uses Console, Listen {
     print("HTTP: bounded framing, headers, Unicode, HEAD, invalid requests, injection, replay")
 
 
+def concurrent_requests(root):
+    # Exercise the ordinary one-response path under both Vértice burst sizes.
+    # Clients omit, change and repeat headers while sharing the same listener.
+    (root / "main.kg").write_text('''import std::http
+fn route(req: HttpRequest) -> HttpReply {
+    let tag = req.headers["x-id"].unwrap_or("-")
+    return http::text(200, "{req.path}|{tag}")
+}
+fn main() uses Listen, Console {
+    match http::serve("127.0.0.1:0", 40, route) {
+        Ok(n) => { print(n) }
+        Err(msg) => { print(msg) }
+    }
+}
+''', encoding="utf-8")
+    server = start(root, "main.kg")
+    try:
+        address = port(server)
+
+        def request(i):
+            tag = str(i).encode() if i % 2 else b"-"
+            headers = b"x-ID: " + tag + b"\r\n" if i % 2 else b""
+            if i == 0:
+                headers += b"".join(b"X-%d: abc\r\n" % n for n in range(20))
+            if i == 1:
+                headers += b"X-Large: " + b"a" * 1024 + b"\r\n"
+            if i == 3:
+                headers += b"X-id: duplicate\r\n"
+            gate.wait()
+            status, reply = raw(address, b"GET /health HTTP/1.1\r\nHost: test\r\n"
+                                b"Connection: keep-alive\r\n" + headers + b"\r\n")
+            assert b"Connection: close\r\n" in reply, reply
+            if i == 3:
+                assert status == 400
+            else:
+                assert status == 200 and reply.split(b"\r\n\r\n")[1] == b"/health|" + tag, reply
+
+        for clients in (8, 32):
+            gate = threading.Barrier(clients, timeout=15)
+            with ThreadPoolExecutor(clients) as pool:
+                list(pool.map(request, range(clients)))
+        out, err = server.communicate(timeout=10)
+        assert server.returncode == 0 and out.strip() == b"40", (out, err)
+    finally:
+        if server.poll() is None:
+            server.kill()
+            server.wait()
+    replay(root, "main.kg", out)
+    print("HTTP: isolated headers and connection close at 8 and 32 clients, offline replay")
+
+
 def vertice(root):
     shutil.copytree("examples/vertice", root / "game")
     file = root / "game/api.kg"
@@ -179,6 +232,6 @@ def vertice(root):
 
 
 if __name__ == "__main__":
-    for case in [protocol, vertice]:
+    for case in [protocol, concurrent_requests, vertice]:
         with tempfile.TemporaryDirectory() as temp:
             case(Path(temp))

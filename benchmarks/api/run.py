@@ -204,11 +204,13 @@ def main(args):
                         assert profile == reference
                         cases['/profile'] = profile
                     for route, expected in cases.items():
-                        # Keep the longer confirmation series and language
-                        # controls comparable with the original 1/8-client suite.
+                        # Repeat the 32-client burst in the longer confirmation.
+                        # Keep language and balanced-order controls at 1 and 8.
                         levels = [1, 8]
-                        if name in compilers and args.rounds == 4 and not args.balanced:
-                            levels.extend([32, 128])
+                        if name in compilers and not args.balanced:
+                            levels.append(32)
+                            if args.rounds == 4:
+                                levels.append(128)
                         for clients in levels:
                             row = measure(proc, port, route, expected, clients, max(args.samples, clients))
                             data['rows'].append(dict(name=name, round=round_number, **row))
