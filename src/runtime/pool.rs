@@ -34,6 +34,7 @@ struct HttpWorker {
     jobs: Option<SyncSender<HttpJob>>,
     thread: std::thread::JoinHandle<()>,
     // Interrupt incomplete requests without truncating final writes.
+    #[cfg(not(windows))]
     reader: Option<TcpStream>,
 }
 impl HttpWorker {
@@ -89,6 +90,7 @@ impl HttpWorker {
         Ok(Self {
             jobs: Some(jobs),
             thread,
+            #[cfg(not(windows))]
             reader: None,
         })
     }
@@ -105,11 +107,19 @@ struct HttpPool {
     idle_time: Duration,
     extended: bool,
     last_accept: Instant,
+    #[cfg(windows)]
+    stop_reading: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 impl Drop for HttpPool {
     fn drop(&mut self) {
+        #[cfg(windows)]
+        self.stop_reading
+            .store(true, std::sync::atomic::Ordering::Release);
         for worker in &mut self.workers {
             worker.jobs.take();
+            #[cfg(windows)]
+            worker.thread.thread().unpark();
+            #[cfg(not(windows))]
             if let Some(socket) = worker.reader.take() {
                 let _ = socket.shutdown(std::net::Shutdown::Both);
             }
@@ -144,6 +154,8 @@ impl HttpPool {
             capacity,
             idle_time,
             last_accept: Instant::now(),
+            #[cfg(windows)]
+            stop_reading: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
             extended,
         };
         for id in 0..workers {
@@ -155,6 +167,7 @@ impl HttpPool {
 
     fn submit(&mut self, job: HttpJob) -> Result<(), String> {
         let worker = &mut self.workers[self.free.pop().unwrap()];
+        #[cfg(not(windows))]
         if let HttpJob::Read(session) = &job {
             worker.reader = Some(
                 session
@@ -322,6 +335,11 @@ impl HttpPool {
                 .set_nonblocking(false)
                 .map_err(|e| e.to_string())?;
         }
+        #[cfg(windows)]
+        let stream = Deadline {
+            stop_reading: Some(self.stop_reading.clone()),
+            ..stream
+        };
         self.last_accept = stream.start;
         let _ = stream.socket.set_nodelay(true);
         Ok(Some(HttpSession {
@@ -347,7 +365,10 @@ impl HttpPool {
         let burst = self.capacity.min(self.workers.len() * 4);
         loop {
             if let Some((id, event)) = completed.take() {
-                self.workers[id].reader = None;
+                #[cfg(not(windows))]
+                {
+                    self.workers[id].reader = None;
+                }
                 self.free.push(id);
                 match event {
                     HttpEvent::Frame(session, frame) => return Ok((session, frame)),

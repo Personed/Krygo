@@ -80,6 +80,8 @@ impl RequestListener {
         Ok(Deadline {
             start: Instant::now(),
             #[cfg(windows)]
+            stop_reading: None,
+            #[cfg(windows)]
             inherited: *self.inherited.get_or_insert_with(|| {
                 let budget = Some(request_time());
                 socket.read_timeout().ok() == Some(budget)
@@ -99,6 +101,8 @@ struct Deadline {
     immediate: bool,
     #[cfg(windows)]
     inherited: bool,
+    #[cfg(windows)]
+    stop_reading: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
 }
 impl Deadline {
     fn remaining(&self) -> io::Result<Duration> {
@@ -141,6 +145,26 @@ impl Deadline {
 }
 impl io::Read for Deadline {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        // On Winsock a shutdown on a duplicated handle does not reliably
+        // interrupt an outstanding synchronous recv. Park only for absent
+        // bytes, keeping the original absolute deadline across fragments.
+        #[cfg(windows)]
+        if let Some(stop) = &self.stop_reading {
+            self.socket.set_nonblocking(true)?;
+            self.immediate = true;
+            loop {
+                if stop.load(std::sync::atomic::Ordering::Acquire) {
+                    return Err(io::ErrorKind::ConnectionAborted.into());
+                }
+                let left = self.remaining()?;
+                match self.socket.read(buf) {
+                    Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                        std::thread::park_timeout(left.min(Duration::from_millis(1)));
+                    }
+                    result => return result,
+                }
+            }
+        }
         self.transfer(TcpStream::set_read_timeout, |socket| socket.read(buf))
     }
 }
