@@ -20,7 +20,7 @@ sha2 = "0.10.9"
 [profile.release]
 opt-level = 2
 lto = "off"
-codegen-units = 8
+codegen-units = 6
 panic = "abort"
 
 # Keep the compiler compact without forcing an optimized build of sha2

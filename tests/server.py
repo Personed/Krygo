@@ -76,8 +76,14 @@ fn route(req: HttpRequest) -> HttpReply {
     if req.path == "/injection" {
         return HttpReply(status: 200, headers: {"X-Bad": "a\r\nb"}, body: "unsafe")
     }
+    if req.path == "/bad-type" {
+        return HttpReply(status: 200, headers: {"Content-Type": "application/json\r\nX-Bad: bad"}, body: "unsafe")
+    }
     if req.path == "/framing" {
         return HttpReply(status: 200, headers: {"cOnTeNt-LeNgTh": "0"}, body: "unsafe")
+    }
+    if req.path == "/two-types" {
+        return HttpReply(status: 200, headers: {"Content-Type": "application/json", "content-type": "text/html"}, body: "unsafe")
     }
     if req.path == "/duplicate" {
         return HttpReply(status: 200, headers: {"Tag": "1", "tag": "2"}, body: "unsafe")
@@ -86,7 +92,7 @@ fn route(req: HttpRequest) -> HttpReply {
     return HttpReply(status: 201, headers: {"X-Result": "ok"}, body: "{req.method}|{req.path}|{req.query}|{tag}|{req.body}")
 }
 fn main() uses Console, Listen {
-    match http::serve("127.0.0.1:0", 15, route) {
+    match http::serve("127.0.0.1:0", 17, route) {
         Ok(n) => { print(n) }
         Err(msg) => { print(msg) }
     }
@@ -116,6 +122,8 @@ fn main() uses Console, Listen {
             (line + b"Content-Length: 1048577\r\n\r\n", 413),
             (line + b"Content-Length: 1048577\r\n\r\n" + b"x" * 12288, 413),
             (line + b"X: " + b"x" * 16384 + b"\r\n\r\n", 431),
+            (b"GET /bad-type HTTP/1.1\r\nHost: test\r\n\r\n", 500),
+            (b"GET /two-types HTTP/1.1\r\nHost: test\r\n\r\n", 500),
             (b"GET /framing HTTP/1.1\r\nHost: test\r\n\r\n", 500),
             (b"GET /duplicate HTTP/1.1\r\nHost: test\r\n\r\n", 500),
             (b"GET /injection HTTP/1.1\r\nHost: test\r\n\r\n", 500),
@@ -130,7 +138,7 @@ fn main() uses Console, Listen {
         assert status == 201 and small.split(b"\r\n\r\n")[1] == b"GET|/ok||-|", small
         assert b"secret" not in small and b"unsafe" not in small
         out, err = server.communicate(timeout=5)
-        assert server.returncode == 0 and out.strip() == b"15", (out, err)
+        assert server.returncode == 0 and out.strip() == b"17", (out, err)
     finally:
         if server.poll() is None:
             server.kill()

@@ -145,10 +145,16 @@ pub(super) fn executable(code: &[u8], literals: &[u8]) -> Vec<u8> {
     let limit = link + info.len();
     let sig = signature_size(limit);
 
-    let mut cmds = Vec::new();
-    segment(&mut cmds, "__PAGEZERO", 0, 0, 0, &[]);
+    // Emit load commands into their final buffer. Once the last command
+    // is present, backfill sizeofcmds in the 64-bit Mach header.
+    let mut out = Vec::with_capacity(limit + sig);
+    words(&mut out, &[0xfeedfacf, 0x0100000c, 0, 2, 13]);
+    let sizeofcmds = out.len();
+    words(&mut out, &[0, 0x200085, 0]);
+    let commands_start = out.len();
+    segment(&mut out, "__PAGEZERO", 0, 0, 0, &[]);
     segment(
-        &mut cmds,
+        &mut out,
         "__TEXT",
         0,
         data,
@@ -171,7 +177,7 @@ pub(super) fn executable(code: &[u8], literals: &[u8]) -> Vec<u8> {
         ],
     );
     segment(
-        &mut cmds,
+        &mut out,
         "__DATA",
         data,
         PAGE,
@@ -184,17 +190,17 @@ pub(super) fn executable(code: &[u8], literals: &[u8]) -> Vec<u8> {
             flags: 6,
         }],
     );
-    segment(&mut cmds, "__LINKEDIT", link, info.len() + sig, 1, &[]);
+    segment(&mut out, "__LINKEDIT", link, info.len() + sig, 1, &[]);
     words(
-        &mut cmds,
+        &mut out,
         &[0x80000022, 48, 0, 0, link, bind_size, 0, 0, 0, 0, 0, 0],
     ); // LC_DYLD_INFO_ONLY
     words(
-        &mut cmds,
+        &mut out,
         &[2, 24, symtab, IMPORTS.len(), strtab, limit - strtab],
     ); // LC_SYMTAB
     words(
-        &mut cmds,
+        &mut out,
         &[
             0xb,
             80,
@@ -218,26 +224,22 @@ pub(super) fn executable(code: &[u8], literals: &[u8]) -> Vec<u8> {
             0,
         ],
     );
-    load(&mut cmds, 0xe, "/usr/lib/dyld");
-    words(&mut cmds, &[0x1b, 24]);
+    load(&mut out, 0xe, "/usr/lib/dyld");
+    words(&mut out, &[0x1b, 24]);
     let mut uuid = Sha256::new()
         .chain_update(code)
         .chain_update(literals)
         .finalize();
     uuid[6] = (uuid[6] & 15) | 0x50;
     uuid[8] = (uuid[8] & 63) | 0x80;
-    cmds.extend(&uuid[..16]);
-    words(&mut cmds, &[0x32, 24, 1, 0xb0000, 0xb0000, 0]); // macOS 11+
-    words(&mut cmds, &[0x80000028, 24, START, 0, 0, 0]); // LC_MAIN
-    load(&mut cmds, 0xc, "/usr/lib/libSystem.B.dylib");
-    words(&mut cmds, &[0x1d, 16, limit, sig]);
+    out.extend(&uuid[..16]);
+    words(&mut out, &[0x32, 24, 1, 0xb0000, 0xb0000, 0]); // macOS 11+
+    words(&mut out, &[0x80000028, 24, START, 0, 0, 0]); // LC_MAIN
+    load(&mut out, 0xc, "/usr/lib/libSystem.B.dylib");
+    words(&mut out, &[0x1d, 16, limit, sig]);
 
-    let mut out = Vec::with_capacity(limit + sig);
-    words(
-        &mut out,
-        &[0xfeedfacf, 0x0100000c, 0, 2, 13, cmds.len(), 0x200085, 0],
-    );
-    out.extend(cmds);
+    let command_bytes = (out.len() - commands_start) as u32;
+    out[sizeofcmds..sizeofcmds + 4].copy_from_slice(&command_bytes.to_le_bytes());
     assert!(out.len() <= START);
     out.resize(START, 0);
     out.extend(code);

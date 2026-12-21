@@ -431,6 +431,20 @@ fn wire_reply(out: &mut String, resp: &Data_HttpReply, head: bool, keep: bool) -
         "Connection: close\r\n"
     });
     for (name, value) in &resp.field_headers {
+        // Only these exact prevalidated header pairs have a literal wire
+        // representation. Even a single custom value takes the checked path.
+        if !multiple && name == "Content-Type" {
+            let line = match value.as_str() {
+                "application/json" => Some("Content-Type: application/json\r\n"),
+                "text/plain; charset=utf-8" => Some("Content-Type: text/plain; charset=utf-8\r\n"),
+                "text/html; charset=utf-8" => Some("Content-Type: text/html; charset=utf-8\r\n"),
+                _ => None,
+            };
+            if let Some(line) = line {
+                out.push_str(line);
+                continue;
+            }
+        }
         if !http_token(name)
             || !header_value(value)
             || [
@@ -569,6 +583,7 @@ impl Runtime {
             let rejected = frame.is_err();
             let mut keep = false;
             let mut producer = None;
+            let mut completed = None;
             let (response, head) = match frame {
                 Ok(data) => {
                     let request = match parsed {
@@ -589,7 +604,7 @@ impl Runtime {
                     match handler {
                         Handler::Once(route) | Handler::Persistent(route) => {
                             let reply = route(self, &request);
-                            buffers.recycle(request);
+                            completed = Some(request);
                             (Some(reply), head)
                         }
                         Handler::Stream(generate) => {
@@ -610,8 +625,8 @@ impl Runtime {
                     (Some(self.http_text(code, reason(code).into())), false)
                 }
             };
-            if let Some(response) = response {
-                if wire_reply(&mut wire, &response, head, keep).is_none() {
+            let reusable = if let Some(ref reply) = response {
+                if wire_reply(&mut wire, reply, head, keep).is_none() {
                     keep = false;
                     wire_reply(
                         &mut wire,
@@ -620,13 +635,15 @@ impl Runtime {
                         false,
                     )
                     .unwrap();
+                    None
                 } else {
-                    self.reply_buffers.recycle(response);
+                    response
                 }
             } else {
                 wire.clear();
                 write!(wire,"HTTP/1.1 200 OK\r\nConnection: {}\r\nContent-Type: text/plain; charset=utf-8\r\nTransfer-Encoding: chunked\r\n\r\n",if keep{"keep-alive"}else{"close"}).unwrap();
-            }
+                None
+            };
             // A final send already starts its own write deadline.
             if keep || producer.is_some() {
                 if let Some(stream) = connection.as_mut() {
@@ -667,6 +684,14 @@ impl Runtime {
                     write!(wire, "{:x}\r\n{part}\r\n", part.len()).unwrap();
                     index += 1;
                 }
+            }
+            // Start delivery before draining the request map and clearing
+            // reply storage. Neither pool is needed until the next request.
+            if let Some(request) = completed {
+                buffers.recycle(request);
+            }
+            if let Some(reply) = reusable {
+                self.reply_buffers.recycle(reply);
             }
             if EXTENDED && !keep {
                 connection = None;
