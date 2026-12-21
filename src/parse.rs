@@ -236,7 +236,7 @@ impl<'a> Parser<'a> {
         let t = self.here();
         matches!(t.tag, Tag::Word | Tag::Symbol) && t.value == text
     }
-    #[inline]
+    #[inline(always)]
     fn take(&mut self, text: &str) -> bool {
         if !self.is(text) {
             return false;

@@ -547,7 +547,9 @@ fn run(args: Vec<OsString>) -> Result<u8> {
     if cmd == "symbols" {
         let symbols = krygo::project_symbols(root, &src, &packages, load)
             .map_err(|d| format!("{}: {}", d.code, d.message))?;
+        use std::fmt::Write;
         let mut quoted_paths = Vec::new();
+        let mut output = String::new();
         if json {
             quoted_paths.push(json_string(&file.to_string_lossy()));
             quoted_paths.extend(
@@ -555,7 +557,9 @@ fn run(args: Vec<OsString>) -> Result<u8> {
                     .iter()
                     .map(|(path, _)| json_string(&path.to_string_lossy())),
             );
-            print!("[");
+            // Batch symbol records without retaining the entire index as JSON.
+            output.reserve(16384);
+            output.push('[');
         }
         for (i, s) in symbols.iter().enumerate() {
             let pos = s.at;
@@ -565,11 +569,26 @@ fn run(args: Vec<OsString>) -> Result<u8> {
                 &imports[pos.file - 1].0
             };
             if json {
-                print!("{}{{\"file\":{},\"line\":{},\"column\":{},\"kind\":\"{}\",\"name\":{},\"public\":{}}}",
+                write!(
+                    output,
+                    "{}{{\"file\":{},\"line\":{},\"column\":{},\"kind\":\"{}\",\"name\":",
                     if i == 0 { "" } else { "," },
-                    quoted_paths[pos.file], pos.line, pos.column,
-                    s.kind, json_string(&s.name), s.public
-                );
+                    quoted_paths[pos.file],
+                    pos.line,
+                    pos.column,
+                    s.kind
+                )
+                .unwrap();
+                append_json_string(&mut output, &s.name);
+                output.push_str(if s.public {
+                    ",\"public\":true}"
+                } else {
+                    ",\"public\":false}"
+                });
+                if output.len() >= 8192 {
+                    print!("{output}");
+                    output.clear();
+                }
             } else {
                 println!(
                     "{}:{}:{} {}{} {}",
@@ -583,7 +602,7 @@ fn run(args: Vec<OsString>) -> Result<u8> {
             }
         }
         if json {
-            println!("]");
+            println!("{output}]");
         }
         return Ok(0);
     }
@@ -711,8 +730,14 @@ fn checked(file: &Path, json: bool) -> Result<u8> {
 }
 
 fn json_string(value: &str) -> String {
+    let mut s = String::with_capacity(value.len() + 2);
+    append_json_string(&mut s, value);
+    s
+}
+
+fn append_json_string(s: &mut String, value: &str) {
     use std::fmt::Write;
-    let mut s = String::from("\"");
+    s.push('"');
     for c in value.chars() {
         match c {
             '"' | '\\' => {
@@ -724,5 +749,4 @@ fn json_string(value: &str) -> String {
         }
     }
     s.push('"');
-    s
 }

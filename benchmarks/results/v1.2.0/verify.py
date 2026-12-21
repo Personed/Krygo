@@ -186,7 +186,11 @@ def validate_api(api, system, machine, label, count=200):
     }
     for route in payloads:
         for side in SIDES:
-            check_series(api["allocations"][side][route], 16)
+            # A warmed reply may reuse every buffer. Zero is valid for an
+            # allocation count, never for a timing or a missing observation.
+            calls = api["allocations"][side][route]
+            assert isinstance(calls, list) and len(calls) == 16
+            assert all(type(n) is int and n >= 0 for n in calls)
     expected = {(name, route, clients, i) for name in names for route in payloads
                 if name in SIDES or route == "/health"
                 for clients in (LEVELS[label] if name in SIDES else (1, 8))
@@ -212,7 +216,11 @@ def change(row, metric="run_ns"):
 
 def measure(system, suite, case, metric, unit, pair, source):
     a, b = pair
-    assert len(a) == len(b) and a and min(a+b) > 0, (system, suite, case, metric)
+    assert len(a) == len(b) and a and min(a) > 0, (system, suite, case, metric)
+    if metric == "allocations" and unit == "calls":
+        assert all(type(n) is int and n >= 0 for n in b)
+    else:
+        assert min(b) > 0, (system, suite, case, metric)
     ma, mb = median(a), median(b)
     mad = [median(abs(x-m) for x in series) for m, series in ((ma, a), (mb, b))]
     wins = sum(y < x for x, y in zip(a, b)) if unit == "ms" else ""

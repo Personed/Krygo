@@ -199,6 +199,13 @@ fn main() uses Listen, Console {
 def reply_headers(root):
     (root / "main.kg").write_text('''import std::http
 fn route(req: HttpRequest) -> HttpReply {
+    if req.path == "/echo" {
+        let saved = http::text(200, req.body)
+        let copy = http::text(200, req.query)
+        assert_eq(saved.body, req.body)
+        assert_eq(copy.body, req.query)
+        return saved
+    }
     if req.path == "/custom" {
         return HttpReply(status: 200, headers: {"Content-Type": "custom/type"}, body: "custom")
     }
@@ -213,7 +220,7 @@ fn route(req: HttpRequest) -> HttpReply {
     return first
 }
 fn main() uses Listen, Console {
-    match http::serve("127.0.0.1:0", 8, route) {
+    match http::serve("127.0.0.1:0", 13, route) {
         Ok(n) => { print(n) }
         Err(msg) => { print(msg) }
     }
@@ -232,8 +239,13 @@ fn main() uses Listen, Console {
             assert headers.count(b"Content-Type: ") == 1
             assert ("Content-Type: " + kind).encode() in headers.split(b"\r\n")
             assert (b"X-Private: one" in headers) == (path == "extra")
+        for payload in ("café 🏁".encode(), b"", b"z"*4097, b"x", b"end"):
+            msg = (b"POST /echo?private HTTP/1.1\r\nHost: test\r\nContent-Length: "
+                   + str(len(payload)).encode() + b"\r\n\r\n" + payload)
+            status, response = raw(address, msg)
+            assert status == 200 and response.split(b"\r\n\r\n", 1)[1] == payload
         out, err = server.communicate(timeout=10)
-        assert server.returncode == 0 and out.strip() == b"8", (out, err)
+        assert server.returncode == 0 and out.strip() == b"13", (out, err)
     finally:
         if server.poll() is None:
             server.kill()

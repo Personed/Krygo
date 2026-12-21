@@ -426,6 +426,17 @@ fn builtin(op: Op, args: &[Expr], loc: &str, moves: &[&str]) -> String {
         }
         // JSON readers borrow the document. Only the selected value escapes.
         Standard("json_at") => format!("rt.json_at({},{})", borrow(&args[0]), arg(1)),
+        // Materialize borrowed text in the runtime's spare reply buffer.
+        // Newly computed strings can already move into a reply directly.
+        Standard(symbol @ ("http_text" | "http_html" | "http_json"))
+            if matches!(args[1].kind, Kind::Text(_) | Kind::Var(_) | Kind::Field(..)) =>
+        {
+            format!(
+                "rt.{symbol}({},rt.reply_buffers.body({}))",
+                arg(0),
+                borrow(&args[1])
+            )
+        }
         Standard(symbol) if symbol.starts_with("text_") || symbol.starts_with("json_") => {
             let inputs = args.iter().map(borrow).collect::<Vec<_>>();
             format!("rt.{symbol}({})", inputs.join(","))
@@ -740,7 +751,7 @@ pub(crate) fn runtime_sources(access: &crate::project::Access) -> String {
         out.push_str(&source!("http.rs"));
         out.push_str(&source!("server.rs"));
     } else {
-        out.push_str("const NETWORK_GRANTS: bool = false;\ntype ReplyHeaders = ();\n");
+        out.push_str("const NETWORK_GRANTS: bool = false;\ntype ReplyBuffers = ();\n");
     }
     out
 }
