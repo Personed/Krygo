@@ -569,6 +569,7 @@ impl Runtime {
         // Persistent connections and TLS always use timed blocking I/O.
         let probe_ready = cfg!(unix) && !EXTENDED && matches!(self.transport, Transport::Off);
         let mut blocking_left = 0;
+        let mut probe_interval = 4;
         while limit == 0 || served < limit {
             let mut parsed = None;
             let frame = self.exchange("server.request", &[], || loop {
@@ -597,13 +598,17 @@ impl Runtime {
                     idle,
                     live,
                 );
-                // When clients connect before sending, avoid repeatedly
-                // switching modes. Probe again after three blocking reads.
+                // Space out misses on sparse traffic. Count connections,
+                // never sleep or delay a request. A ready socket restores
+                // immediate reads, even after a long sequence of misses.
                 if probe_ready {
                     if blocking_left > 0 {
                         blocking_left -= 1;
                     } else if matches!(stream, Connection::Plain(io) if !io.immediate) {
-                        blocking_left = 3;
+                        blocking_left = probe_interval - 1;
+                        probe_interval = (2 * probe_interval).min(64);
+                    } else {
+                        probe_interval = 4;
                     }
                 }
                 match result {
