@@ -5,7 +5,7 @@ Krygo's goal is to keep effects visible as programs grow. For a proposed feature
 ## 1.3.0 candidate
 
 - [Try the compiler server, replay controls, bounded HTTP workers and standard modules](1.3.md).
-- Build dynamic text and typed lists with direct encoders. Dynamic maps and reclamation for long-lived direct programs remain future work.
+- Build dynamic text and typed lists with direct encoders. Dynamic maps and more general memory reclamation remain future work.
 - [Compare the same workloads on three operating systems](../benchmarks/scale.md), including idle peers, sustained memory use and large recordings.
 
 ## Implemented in 1.2.0

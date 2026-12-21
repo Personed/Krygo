@@ -503,6 +503,9 @@ impl<'a> Lower<'a> {
                     let dest = self.var(n, e.at)?;
                     if self.runtime.enabled && !matches!(e.ty, Ty::Int | Ty::Bool) {
                         self.published.push(dest);
+                        if self.update_sequence(n, dest, e, out)? {
+                            continue;
+                        }
                     }
                     let first_temp = self.slots;
                     let value = self.value(e, out)?;

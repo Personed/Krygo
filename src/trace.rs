@@ -4,17 +4,20 @@ use std::{
     collections::BTreeMap,
     ffi::{OsStr, OsString},
     fs::File,
-    io::{self, BufRead, BufReader, BufWriter, Lines, Write},
+    io::{self, BufRead, BufReader, BufWriter, Write},
+    rc::Rc,
 };
 include!("runtime/trace_results.rs");
 
 struct Events {
-    lines: Lines<BufReader<File>>,
+    input: BufReader<File>,
+    line: String,
+    bytes: Vec<u8>,
     count: usize,
     ended: bool,
 }
 
-#[derive(Default, PartialEq)]
+#[derive(Clone, Copy, Default, PartialEq)]
 struct Counts {
     events: usize,
     bytes: u64,
@@ -30,9 +33,9 @@ impl Counts {
     }
 }
 #[derive(PartialEq)]
-struct Event {
-    kind: String,
-    value: String,
+struct Event<'a> {
+    kind: &'a str,
+    value: &'a str,
     counts: Counts,
 }
 
@@ -112,53 +115,72 @@ fn valid(tag: &str, mut data: &str, depth: u8, counts: &mut Counts) -> bool {
     data.strip_prefix('+')
         .is_some_and(|s| trace_success(tag, s))
 }
+fn strip_eol(line: &str) -> &str {
+    match line.strip_suffix('\n') {
+        Some(s) => s.strip_suffix('\r').unwrap_or(s),
+        None => line,
+    }
+}
+
+fn digit(c: u8) -> Option<u8> {
+    match c {
+        b'0'..=b'9' => Some(c - b'0'),
+        b'a'..=b'f' => Some(c - b'a' + 10),
+        b'A'..=b'F' => Some(c - b'A' + 10),
+        _ => None,
+    }
+}
+
 impl Events {
     fn open(path: &OsString) -> Result<Self> {
-        let mut lines = BufReader::new(File::open(path).map_err(|e| e.to_string())?).lines();
-        if lines
-            .next()
-            .transpose()
-            .map_err(|e| e.to_string())?
-            .as_deref()
-            != Some("krygo-trace 1")
-        {
+        let mut input = BufReader::new(File::open(path).map_err(|e| e.to_string())?);
+        let mut line = String::new();
+        input.read_line(&mut line).map_err(|e| e.to_string())?;
+        if strip_eol(&line) != "krygo-trace 1" {
             return Err("invalid or unsupported trace header".into());
         }
         Ok(Self {
-            lines,
+            input,
+            line,
+            bytes: Vec::new(),
             count: 0,
             ended: false,
         })
     }
-    fn read(&mut self) -> Result<Option<Event>> {
+
+    // A verification pass can visit millions of short events. Borrow each
+    // tag and decoded value from scratch buffers until the next read.
+    fn read(&mut self) -> Result<Option<Event<'_>>> {
         if self.ended {
             return Ok(None);
         }
         let bad = || format!("malformed trace event {}", self.count + 1);
-        let line = self
-            .lines
-            .next()
-            .ok_or("trace missing end marker")?
-            .map_err(|_| bad())?;
-        let (kind, hex) = line.split_once('\t').ok_or_else(bad)?;
-        if hex.len() % 2 != 0 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        self.line.clear();
+        if self.input.read_line(&mut self.line).map_err(|_| bad())? == 0 {
+            return Err("trace missing end marker".into());
+        }
+        let (kind, hex) = strip_eol(&self.line).split_once('\t').ok_or_else(bad)?;
+        if hex.len() % 2 != 0 {
             return Err(bad());
         }
-        let mut bytes = Vec::with_capacity(hex.len() / 2);
-        for i in (0..hex.len()).step_by(2) {
-            bytes.push(u8::from_str_radix(&hex[i..i + 2], 16).map_err(|_| bad())?);
+        self.bytes.clear();
+        self.bytes.reserve(hex.len() / 2);
+        for pair in hex.as_bytes().chunks_exact(2) {
+            let high = digit(pair[0]).ok_or_else(bad)?;
+            let low = digit(pair[1]).ok_or_else(bad)?;
+            self.bytes.push(high << 4 | low);
         }
-        let value = String::from_utf8(bytes).map_err(|_| bad())?;
+        let value = std::str::from_utf8(&self.bytes).map_err(|_| bad())?;
         let mut counts = Counts {
             events: 1,
             bytes: value.len() as u64,
             ..Counts::default()
         };
-        if !valid(kind, &value, 0, &mut counts) {
+        if !valid(kind, value, 0, &mut counts) {
             return Err(bad());
         }
         if kind == "end" {
-            if self.lines.next().is_some() {
+            if !self.input.fill_buf().map_err(|_| bad())?.is_empty() {
                 return Err("unexpected data after trace terminator".into());
             }
             self.ended = true;
@@ -166,12 +188,13 @@ impl Events {
         }
         self.count += 1;
         Ok(Some(Event {
-            kind: kind.into(),
+            kind,
             value,
             counts,
         }))
     }
 }
+
 pub(super) fn run(args: &[OsString]) -> Result<u8> {
     let [op, path, rest @ ..] = args else {
         return Err(bad_args());
@@ -189,16 +212,15 @@ pub(super) fn run(args: &[OsString]) -> Result<u8> {
     };
     let mut a = Events::open(path)?;
     loop {
+        let id = a.count + 1;
         let next = a.read()?;
         if let Some(b) = second.as_mut() {
             let other = b.read()?;
             if next != other {
-                let tag = |x: Option<Event>| x.map_or_else(|| "end".into(), |v| v.kind);
                 return Err(format!(
-                    "first difference at event {} ({} vs {})",
-                    a.count.max(b.count),
-                    tag(next),
-                    tag(other)
+                    "first difference at event {id} ({} vs {})",
+                    next.map_or("end", |v| v.kind),
+                    other.map_or("end", |v| v.kind)
                 ));
             }
         }
@@ -211,7 +233,7 @@ pub(super) fn run(args: &[OsString]) -> Result<u8> {
             } else {
                 format!("[redacted, {} bytes]", value.len())
             };
-            println!("{}\t{kind}\t{display}", a.count)
+            println!("{id}\t{kind}\t{display}")
         }
     }
     println!(
@@ -238,8 +260,8 @@ pub(super) fn positive(value: &OsStr, flag: &str) -> Result<usize> {
 #[derive(Default)]
 struct Report {
     total: Counts,
-    kinds: BTreeMap<String, Counts>,
-    timeline: Vec<(usize, String, Counts)>,
+    kinds: BTreeMap<Rc<str>, Counts>,
+    timeline: Vec<(usize, Rc<str>, Counts)>,
 }
 
 impl Report {
@@ -340,12 +362,20 @@ fn report(op: &str, path: &OsString, options: &[OsString], mut json: bool) -> Re
     let mut report = Report::default();
     while let Some(Event { kind, counts, .. }) = input.read()? {
         report.total.add(&counts);
-        report.kinds.entry(kind.clone()).or_default().add(&counts);
+        if let Some(totals) = report.kinds.get_mut(kind) {
+            totals.add(&counts);
+        } else {
+            report.kinds.insert(Rc::from(kind), counts);
+        }
         if timeline
-            && input.count >= from.unwrap_or(1)
+            && report.total.events >= from.unwrap_or(1)
             && report.timeline.len() < limit.unwrap_or(usize::MAX)
         {
-            report.timeline.push((input.count, kind, counts));
+            // Store a reference to one of a fixed number of validated tags.
+            let (tag, _) = report.kinds.get_key_value(kind).unwrap();
+            report
+                .timeline
+                .push((report.total.events, Rc::clone(tag), counts));
         }
     }
     if let Some(destination) = output {

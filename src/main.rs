@@ -653,7 +653,9 @@ fn run(args: Vec<OsString>) -> Result<u8> {
     let code = if cmd == "check" && cache.enabled() {
         let key = format!("check-7 {file:?} {packages:?}");
         let previous = cache.check_record(key.as_bytes(), |prefix| {
-            krygo::check_unchanged(root, &src, prefix, |id, name| read(Some(id), name))
+            krygo::check_package_unchanged(root, &src, &packages, prefix, |id, name| {
+                read(Some(id), name)
+            })
         });
         if previous.as_ref().is_some_and(Vec::is_empty) {
             cache.save_check(key.as_bytes(), krygo::CheckUpdate::Reused)?;

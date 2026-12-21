@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import platform
+import re
 from statistics import median
 import subprocess
 from tempfile import TemporaryDirectory
@@ -125,6 +126,27 @@ def project(work, compilers, data, count):
                 server.kill()
 
 
+def heap(work, compilers, data):
+    """Run untimed diagnostics independently of OS-specific allocation hooks."""
+    from compare_host import HOST, HOST_CASES
+    data["heap"] = {}
+    for case, expected in HOST_CASES.items():
+        row = data["heap"][case] = {}
+        for key, cli in compilers.items():
+            binary = work / (case + "-" + key + EXT)
+            execute(cli, "build", HOST / f"{case}.kg", "--target", "host", "-o", binary)
+            result = subprocess.run([binary], capture_output=True, timeout=120, check=True,
+                                    env=dict(os.environ, KRYGO_GC_STATS="1", KRYGO_MEMORY_STATS="1"))
+            stats = {name: int(value) for name, value in
+                     re.findall(r"([a-z_]+)=(\d+)", result.stderr.decode("utf-8"))}
+            if (result.stdout.strip() != expected.encode() or stats["live"] or stats["cached"] or
+                    not 0 < stats["peak"] <= stats["reserved_peak"] <= stats["peak"] + 131072):
+                raise ValueError(f"Inconsistent {key} heap for {case}: {stats}")
+            if key == "after" and (stats["total_us"] < stats["max_us"] or stats["allocations"] < 1):
+                raise ValueError(f"Invalid collector profile: {stats}")
+            row[key] = stats
+
+
 def runtime(work, compilers, data):
     programs = build(work, compilers, "text", """fn main() uses Console {
     let line = input()
@@ -211,6 +233,7 @@ def main():
                 project(work, compilers, data, n)
         if args.only in (None, "runtime"):
             runtime(work, compilers, data)
+            heap(work, compilers, data)
         if args.only in (None, "replay"):
             for n in (100_000, 1_000_000):
                 replay(work, compilers, data, n)

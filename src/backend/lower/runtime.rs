@@ -15,6 +15,7 @@ pub(super) enum Routine {
     Parse,
     Append,
     Replace,
+    Update,
 }
 
 pub(super) struct Runtime {
@@ -40,7 +41,7 @@ impl Runtime {
             let params = match routine {
                 Routine::Allocate | Routine::Decimal | Routine::Parse => 1,
                 Routine::Concat | Routine::Compare | Routine::Append => 2,
-                Routine::Copy | Routine::Replace => 3,
+                Routine::Copy | Routine::Replace | Routine::Update => 3,
                 Routine::Extend => 4,
             };
             let mut f = Func {
@@ -65,7 +66,8 @@ impl Runtime {
                 Routine::Decimal => b.decimal(),
                 Routine::Parse => b.parse(),
                 Routine::Append => b.append(),
-                Routine::Replace => b.replace(),
+                Routine::Replace => b.replace(false),
+                Routine::Update => b.replace(true),
             };
             f.body.push(Step::Return(Some(result)));
             debug_assert_eq!(unit.functions.len(), self.first + index);
@@ -383,7 +385,9 @@ impl Builder<'_> {
         self.pack(&[one, value])
     }
 
-    // Lists and fixed arrays use a length and a buffer of eight-byte slots.
+    // A sequence view holds a length, a buffer of eight-byte slots, and
+    // an exclusive-write flag. Only an assignment that has just detached
+    // its buffer can set this flag. Publishing a view always clears it.
     pub fn sequence(&mut self, n: usize) -> Slot {
         let size = self.lit(16 + 8 * n as i64);
         let buffer = self.call(Routine::Allocate, &[size]);
@@ -391,7 +395,8 @@ impl Builder<'_> {
         self.write(buffer, 0, bytes);
         self.write(buffer, 1, bytes);
         let count = self.lit(n as i64);
-        self.pack(&[count, buffer])
+        let shared = self.lit(0);
+        self.pack(&[count, buffer, shared])
     }
     fn item_address(&mut self, seq: Slot, index: Slot) -> Slot {
         let buffer = self.word(seq, 1);
@@ -441,11 +446,22 @@ impl Builder<'_> {
         let end = self.calc(dest, "+", bytes);
         self.write(end, 0, 1);
         let n = self.offset(len, 1);
-        self.pack(&[n, buffer])
+        let shared = self.lit(0);
+        self.pack(&[n, buffer, shared])
     }
-    fn replace(&mut self) -> Slot {
+    fn replace(&mut self, assignment: bool) -> Slot {
         let valid = self.valid(0, 1);
         let value = self.lit(0);
+        if assignment {
+            let invalid = self.calc(valid, "==", value);
+            self.finish_if(invalid, 0);
+            let exclusive = self.word(0, 2);
+            self.when(exclusive, |b| {
+                let addr = b.item_address(0, 1);
+                b.write(addr, 0, 2);
+                b.out.push(Step::Return(Some(0)));
+            });
+        }
         self.when(valid, |b| {
             let n = b.word(0, 0);
             let old = b.word(0, 1);
@@ -458,11 +474,16 @@ impl Builder<'_> {
             b.write(buffer, 1, bytes);
             let dest = b.offset(buffer, 16);
             b.call(Routine::Copy, &[dest, src, bytes]);
-            let updated = b.pack(&[n, buffer]);
+            let exclusive = b.lit(i64::from(assignment));
+            let updated = b.pack(&[n, buffer, exclusive]);
             let addr = b.item_address(updated, 1);
             b.write(addr, 0, 2);
             b.out.push(Step::Copy(value, updated));
         });
-        self.pack(&[valid, value])
+        if assignment {
+            value
+        } else {
+            self.pack(&[valid, value])
+        }
     }
 }

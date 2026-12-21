@@ -104,6 +104,7 @@ struct HttpPool {
     capacity: usize,
     idle_time: Duration,
     extended: bool,
+    last_accept: Instant,
 }
 impl Drop for HttpPool {
     fn drop(&mut self) {
@@ -142,6 +143,7 @@ impl HttpPool {
             idle: VecDeque::new(),
             capacity,
             idle_time,
+            last_accept: Instant::now(),
             extended,
         };
         for id in 0..workers {
@@ -320,6 +322,7 @@ impl HttpPool {
                 .set_nonblocking(false)
                 .map_err(|e| e.to_string())?;
         }
+        self.last_accept = stream.start;
         let _ = stream.socket.set_nodelay(true);
         Ok(Some(HttpSession {
             stream: transport.wrap(stream)?,
@@ -338,6 +341,10 @@ impl HttpPool {
         // its response. Give it a short turn before the first timed wait.
         let fast_until = Instant::now() + Duration::from_micros(125);
         let mut completed = self.events.try_recv().ok();
+        // Avoid opening the whole backlog before serving ready clients.
+        // Prefetch up to four waves of work, then give waiting requests
+        // priority. New clients still get turns during long pipelines.
+        let burst = self.capacity.min(self.workers.len() * 4);
         loop {
             if let Some((id, event)) = completed.take() {
                 self.workers[id].reader = None;
@@ -349,16 +356,22 @@ impl HttpPool {
                 }
             }
             self.wake_idle();
-            // Give new connections a turn even during sustained pipelining.
-            if !self.waiting.is_empty() && self.waiting.len() + self.idle.len() < self.capacity {
-                if let Some(session) = self.accept(transport, false)? {
-                    self.waiting.push_back(session);
-                }
-            }
             while !self.free.is_empty() {
                 let session = match self.waiting.pop_front() {
-                    Some(session) => session,
+                    Some(session) => {
+                        if self.waiting.len() + self.idle.len() + 1 < burst
+                            || self.last_accept.elapsed() >= Duration::from_millis(1)
+                        {
+                            if let Some(peer) = self.accept(transport, false)? {
+                                self.waiting.push_back(peer);
+                            }
+                        }
+                        session
+                    }
                     None => {
+                        if self.idle.len() >= burst && Instant::now() < fast_until {
+                            break;
+                        }
                         let block = self.free.len() == self.workers.len() && self.idle.is_empty();
                         let Some(session) = self.accept(transport, block)? else {
                             break;
@@ -370,7 +383,11 @@ impl HttpPool {
                     return Ok(frame);
                 }
             }
-            while self.free.is_empty() && self.waiting.len() + self.idle.len() < self.capacity {
+            while self.free.is_empty()
+                && self.waiting.len() + self.idle.len() < self.capacity
+                && (self.waiting.len() + self.idle.len() < burst
+                    || self.last_accept.elapsed() >= Duration::from_millis(1))
+            {
                 let Some(session) = self.accept(transport, false)? else {
                     break;
                 };

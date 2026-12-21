@@ -53,8 +53,45 @@ impl Lower<'_> {
         })
     }
 
+    // These receivers are only inspected. They cannot introduce an alias
+    // to the outer sequence, so leave its exclusive-write flag alone.
+    fn inspect(&mut self, e: &Expr, out: &mut Block) -> Result<Slot> {
+        match &e.kind {
+            Kind::Var(name) if e.ty.item().is_some() => self.var(name, e.at),
+            _ => self.value(e, out),
+        }
+    }
+
+    // Preserve the order of index and element evaluation. Either expression
+    // can publish a reference to the old sequence before the write.
+    pub(super) fn update_sequence(
+        &mut self,
+        name: &str,
+        dest: Slot,
+        e: &Expr,
+        out: &mut Block,
+    ) -> Result<bool> {
+        let Kind::Op(Op::UnwrapOr, args) = &e.kind else {
+            return Ok(false);
+        };
+        let Kind::Op(Op::Set, items) = &args[0].kind else {
+            return Ok(false);
+        };
+        let same = |e: &Expr| matches!(&e.kind,Kind::Var(n) if n==name);
+        if !same(&items[0]) || !same(&args[1]) {
+            return Ok(false);
+        }
+        let index = self.value(&items[1], out)?;
+        let value = self.value(&items[2], out)?;
+        let updated = self
+            .builder(out)
+            .call(Routine::Update, &[dest, index, value]);
+        out.push(Step::Copy(dest, updated));
+        Ok(true)
+    }
+
     fn lookup(&mut self, args: &[Expr], out: &mut Block) -> Result<(Slot, Slot)> {
-        let seq = self.value(&args[0], out)?;
+        let seq = self.inspect(&args[0], out)?;
         let index = self.value(&args[1], out)?;
         Ok(self.builder(out).lookup(seq, index))
     }
@@ -63,6 +100,13 @@ impl Lower<'_> {
     // still use the common lowering pass.
     pub(super) fn managed(&mut self, e: &Expr, out: &mut Block) -> Result<Option<Slot>> {
         Ok(Some(match &e.kind {
+            Kind::Var(name) if e.ty.item().is_some() => {
+                let view = self.var(name, e.at)?;
+                let mut b = self.builder(out);
+                let shared = b.lit(0);
+                b.write(view, 2, shared);
+                view
+            }
             Kind::Text(text) => self.builder(out).string(text),
             Kind::Join(parts) => {
                 let mut value = self.builder(out).string("");
@@ -152,7 +196,7 @@ impl Lower<'_> {
             }
             Kind::Op(Op::Str, args) => self.formatted(&args[0], out)?,
             Kind::Op(Op::Len, args) => {
-                let p = self.value(&args[0], out)?;
+                let p = self.inspect(&args[0], out)?;
                 self.builder(out)
                     .word(p, usize::from(args[0].ty == Ty::Text))
             }
@@ -189,7 +233,7 @@ impl Lower<'_> {
                 self.builder(out).call(routine, &values)
             }
             Kind::Op(Op::Contains, args) => {
-                let seq = self.value(&args[0], out)?;
+                let seq = self.inspect(&args[0], out)?;
                 let v = self.value(&args[1], out)?;
                 let mut b = self.builder(out);
                 let bound = b.word(seq, 0);

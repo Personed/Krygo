@@ -38,7 +38,7 @@ The [standalone server](../examples/server.kg) uses a count of zero and keeps li
 
 ## Handler contract
 
-`http::serve(address, count, handler)` returns `Result<Int, String>`. Each accepted connection counts once, including a malformed request. The count must be nonnegative. The address must be a numeric IP and port. Port zero selects a free port. The runtime reports the bound address on stderr. Repeat `--allow-listen` for additional allowed addresses. Arguments supplied to a built application work the same way.
+`http::serve(address, count, handler)` returns `Result<Int, String>`. Each processed request counts once, including a malformed request. The count must be nonnegative. The address must be a numeric IP and port. Port zero selects a free port. The runtime reports the bound address on stderr. Repeat `--allow-listen` for additional allowed addresses. Arguments supplied to a built application work the same way.
 
 A handler is a named, non-generic function receiving one `HttpRequest`. Its effects propagate to the caller. A handler may read or write files if the caller supplies the matching grants. It cannot start another listener. The server invokes one handler at a time. The default order is the order in which connections are accepted. The optional pool dispatches complete frames as they become ready. This keeps a profile update and its effects together. A handler can run [task batches](concurrency.md) within its declared effects.
 
@@ -81,7 +81,7 @@ The first three settings below each enable the pool. The last two also apply to 
 | `KRYGO_HTTP_TIMEOUT_MS` | 1–300000 | 10000 | Request I/O including TLS negotiation, and a separate write budget |
 | `KRYGO_HTTP_HANDLER_TIMEOUT_MS` | 1–300000 | 10000 | Cooperative deadline starting at handler dispatch |
 
-Each idle keep-alive connection releases its worker. An incomplete request can occupy a worker until its I/O deadline. At capacity the listener leaves new connections in the operating system backlog. The server can close parked connections to make room for waiting requests. Per-connection pipelining stays ordered. Across connections a complete request may run before an earlier, fragmented request.
+Each idle keep-alive connection releases its worker. An incomplete request can occupy a worker until its I/O deadline. The server admits connections in small batches so ready requests get a turn during bursts. The queue limit includes waiting and parked sockets together. With four workers and `KRYGO_HTTP_QUEUE=1`, the server can hold four active connections plus one waiting or parked connection. It can close a parked connection to free the slot. At capacity, new clients wait in the operating system backlog. Per-connection pipelining stays ordered. Across connections a complete request may run before an earlier, fragmented request.
 
 Handlers and stream generators run serially, including their file effects. A long handler or slow stream can delay other handlers. Workers handle incomplete reads, TLS and pending final writes. Recording waits for each write outcome and captures the actual dispatch order. Replay runs offline without a listener or workers and ignores the live pool settings.
 

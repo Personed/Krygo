@@ -447,9 +447,33 @@ struct Record<'a> {
 // the body text differs. Bound the search and copy only on a later edit.
 const WINDOW: usize = 8;
 
-fn record(files: &[File<'_>], groups: &[Hash]) -> Vec<u8> {
+// An alias can change "import a" from a sibling to a::lib even if
+// every previously loaded source still exists with identical bytes.
+fn aliases(packages: &[String]) -> Hash {
+    let mut d = Fields::new();
+    for name in packages {
+        d.field(name.as_bytes());
+    }
+    d.finish()
+}
+
+fn header<'a>(packages: &[String], input: &'a [u8]) -> Option<&'a [u8]> {
+    let mut input = input.strip_prefix(FORMAT)?;
+    if read_number(&mut input)? != packages.len()
+        || (!packages.is_empty() && take(&mut input, 32)? != aliases(packages))
+    {
+        return None;
+    }
+    Some(input)
+}
+
+fn record(files: &[File<'_>], groups: &[Hash], packages: &[String]) -> Vec<u8> {
     let mut data = Vec::with_capacity(files.len() * 128 + groups.len() * 32);
     data.extend_from_slice(FORMAT);
+    number(&mut data, packages.len());
+    if !packages.is_empty() {
+        data.extend_from_slice(&aliases(packages));
+    }
     number(&mut data, files.len());
     for f in files {
         number(&mut data, f.name.len());
@@ -481,8 +505,8 @@ fn entry<'a>(input: &mut &'a [u8]) -> Option<(&'a str, Hash)> {
     let name = std::str::from_utf8(take(input, size)?).ok()?;
     Some((name, take(input, 32)?.try_into().ok()?))
 }
-fn directory<'a>(root: &str, mut input: &'a [u8]) -> Option<Record<'a>> {
-    input = input.strip_prefix(FORMAT)?;
+fn directory<'a>(root: &str, packages: &[String], input: &'a [u8]) -> Option<Record<'a>> {
+    let mut input = header(packages, input)?;
     let count = read_number(&mut input)?;
     if count == 0 || count > input.len() / 33 {
         return None;
@@ -523,17 +547,27 @@ fn directory<'a>(root: &str, mut input: &'a [u8]) -> Option<Record<'a>> {
     Some(Record { files, groups })
 }
 
-/// Read just the directory when every file in the observed graph matches.
+/// Read the directory of a project without local package aliases.
 pub fn check_unchanged(
     root: &str,
     source: &str,
-    mut input: &[u8],
+    input: &[u8],
+    load: impl FnMut(usize, &str) -> std::result::Result<String, String>,
+) -> bool {
+    check_package_unchanged(root, source, &[], input, load)
+}
+
+/// Check the alias list and every observed source without decoding indexes.
+pub fn check_package_unchanged(
+    root: &str,
+    source: &str,
+    packages: &[String],
+    input: &[u8],
     mut load: impl FnMut(usize, &str) -> std::result::Result<String, String>,
 ) -> bool {
-    let Some(rest) = input.strip_prefix(FORMAT) else {
+    let Some(mut input) = header(packages, input) else {
         return false;
     };
-    input = rest;
     let Some(count) = read_number(&mut input) else {
         return false;
     };
@@ -602,6 +636,18 @@ fn body_order(m: &Module, id: usize) -> Vec<Option<usize>> {
     order.into_iter().map(|x| x.2).collect()
 }
 
+fn observe(id: usize, f: &mut File<'_>, text: &str, digest: Hash) -> Option<usize> {
+    if digest == f.digest {
+        return Some(0);
+    }
+    // An edit with identical spans can keep the shared index.
+    if f.index.len != text.len() || interface(text, &f.index.spans) != Some(f.index.interface) {
+        Arc::make_mut(&mut f.index).align(id, text)?;
+    }
+    f.digest = digest;
+    Some(1)
+}
+
 fn previous(
     root: &str,
     source: &str,
@@ -614,24 +660,31 @@ fn previous(
     let mut edits = Vec::new();
     let mut changed = 0;
     let mut bodies = 0;
+    // A previous scalar leaf has no descendants. Defer only those
+    // comparisons so a changed import list still stops old path discovery.
+    let mut leaves = Vec::new();
+    let mut bytes = 0;
     for (id, f) in files.iter_mut().enumerate() {
         let text = if id == 0 {
             Cow::Borrowed(source)
         } else {
             Cow::Owned(load(id, &f.name).ok()?)
         };
-        let digest = hash(text.as_bytes());
-        if digest != f.digest {
-            // An edit with identical spans can keep the shared index.
-            if f.index.len != text.len()
-                || interface(&text, &f.index.spans) != Some(f.index.interface)
-            {
-                Arc::make_mut(&mut f.index).align(id, &text)?;
-            }
-            f.digest = digest;
-            changed += 1;
+        if f.index.kind == SCALAR_LEAF && text.len() >= 32 * 1024 {
+            bytes += text.len();
+            leaves.push((id, f, [0; 32]));
+        } else {
+            changed += observe(id, f, &text, hash(text.as_bytes()))?;
         }
         texts.push(text);
+    }
+    parallel::for_chunks(&mut leaves, bytes >= 1024 * 1024, |items| {
+        for (id, _, digest) in items {
+            *digest = hash(texts[*id].as_bytes());
+        }
+    });
+    for (id, f, digest) in leaves {
+        changed += observe(id, f, &texts[id], digest)?;
     }
     if changed == 0 {
         return Some(CheckUpdate::Reused);
@@ -723,7 +776,7 @@ fn previous(
         }
     }
     Some(CheckUpdate::Checked {
-        record: record(&files, &groups),
+        record: record(&files, &groups, packages),
         checked: changed,
         bodies,
         reused: files.len() - changed,
@@ -819,8 +872,8 @@ struct Prepared<'s> {
 }
 
 /// A failed speculative check always takes the ordinary path, preserving
-/// source order and original diagnostic positions. Use a distinct record
-/// per entry and package alias list.
+/// source order and original diagnostic positions. The record is bound
+/// to the entry name and package alias list.
 pub fn check_incremental(
     root: &str,
     source: &str,
@@ -828,7 +881,7 @@ pub fn check_incremental(
     mut load: impl FnMut(usize, &str) -> std::result::Result<String, String>,
     prior: Option<&[u8]>,
 ) -> Result<CheckUpdate> {
-    let saved = prior.and_then(|data| directory(root, data));
+    let saved = prior.and_then(|data| directory(root, packages, data));
     if let Some(hit) = saved
         .as_ref()
         .and_then(|r| previous(root, source, packages, &mut load, r))
@@ -855,7 +908,7 @@ pub fn check_incremental(
             .filter(|i| checked(module.functions.len() + i))
             .count();
     Ok(CheckUpdate::Checked {
-        record: record(&next.files, &next.groups),
+        record: record(&next.files, &next.groups, packages),
         checked: next.files.len(),
         bodies,
         reused: 0,
@@ -919,18 +972,18 @@ mod tests {
             digest: hash(source.as_bytes()),
             index: index.clone(),
         });
-        let mut bytes = record(&files, &[]);
-        let decoded = directory("root", &bytes).unwrap();
+        let mut bytes = record(&files, &[], &[]);
+        let decoded = directory("root", &[], &bytes).unwrap();
         assert!(Arc::ptr_eq(
             &decoded.files[0].index,
             &decoded.files[1].index
         ));
         for end in 0..bytes.len() {
-            assert!(directory("root", &bytes[..end]).is_none());
+            assert!(directory("root", &[], &bytes[..end]).is_none());
         }
         for back in [0, 2, 9, 255] {
             *bytes.last_mut().unwrap() = back;
-            assert!(directory("root", &bytes).is_none());
+            assert!(directory("root", &[], &bytes).is_none());
         }
     }
 }

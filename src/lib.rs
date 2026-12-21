@@ -30,7 +30,8 @@ mod parse;
 mod project;
 mod recheck;
 pub use recheck::{
-    check_incremental, check_unchanged, CheckUpdate, CheckedProgram, CompilerSession,
+    check_incremental, check_package_unchanged, check_unchanged, CheckUpdate, CheckedProgram,
+    CompilerSession,
 };
 mod stdlib;
 

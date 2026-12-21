@@ -38,20 +38,28 @@ fn parse_leaves(pending: &mut [Pending<'_>], old: Option<&Record<'_>>) {
             p.parsed = Some(p.parse(*id, old));
         }
     };
-    if leaves.len() < 2 || bytes < 96 * 1024 {
-        return parse(&mut leaves);
+    for_chunks(&mut leaves, bytes >= 96 * 1024, parse);
+}
+
+pub(super) fn for_chunks<T: Send>(
+    items: &mut [T],
+    parallel: bool,
+    visit: impl Fn(&mut [T]) + Sync,
+) {
+    if !parallel || items.len() < 2 {
+        return visit(items);
     }
     let threads = std::thread::available_parallelism()
         .map_or(1, usize::from)
         .min(4);
     std::thread::scope(|scope| {
-        let chunk = leaves.len().div_ceil(threads);
-        let mut groups = leaves.chunks_mut(chunk);
+        let chunk = items.len().div_ceil(threads);
+        let mut groups = items.chunks_mut(chunk);
         let first = groups.next().unwrap();
         for group in groups {
-            scope.spawn(move || parse(group));
+            scope.spawn(|| visit(group));
         }
-        parse(first);
+        visit(first);
     });
 }
 

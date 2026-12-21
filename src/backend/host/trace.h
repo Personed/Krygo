@@ -39,24 +39,34 @@ static int unhex(int c) {
     mismatch("invalid trace encoding");
     return 0;
 }
+/* Like stdin, only this single-threaded runtime consumes the trace. */
+static int trace_byte(void) {
+#if defined(__APPLE__) || defined(__linux__)
+    return getc_unlocked(trace_file);
+#else
+    return fgetc(trace_file);
+#endif
+}
 static void next_line(int c) {
-    if (c=='\r') c=fgetc(trace_file);
+    if (c=='\r') c=trace_byte();
     if (c!='\n' && c!=EOF) mismatch("invalid trace line");
 }
-static __attribute__((cold,noinline)) Buffer read_event(const char *kind) {
+static __attribute__((noinline)) Buffer read_event_into(const char *kind,Buffer b) {
     ++event_id;
     if (replay_step && strcmp(kind,"end")) replay_prompt(kind);
-    while (*kind) if (fgetc(trace_file)!=*kind++) mismatch("replay mismatch");
-    if (fgetc(trace_file)!='\t') mismatch("invalid event");
-    Buffer b={0};
+    while (*kind) if (trace_byte()!=*kind++) mismatch("replay mismatch");
+    if (trace_byte()!='\t') mismatch("invalid event");
     for (;;) {
-        int c=fgetc(trace_file);
+        int c=trace_byte();
         if (c==EOF || c=='\n' || c=='\r') { next_line(c); break; }
         int h=unhex(c);
-        put_byte(&b,(char)(16*h+unhex(fgetc(trace_file))));
+        put_byte(&b,(char)(16*h+unhex(trace_byte())));
     }
     if (ferror(trace_file) || (b.n && !utf8(b.p,b.n))) mismatch("invalid trace text");
     return b;
+}
+static Buffer read_event(const char *kind) {
+    return read_event_into(kind,(Buffer){0});
 }
 static __attribute__((cold,noinline)) void write_event(const char *kind,const char *s,size_t n) {
     static const char digits[]="0123456789abcdef";
@@ -82,16 +92,19 @@ static void finish_trace(void) {
 static void check_output(const char *s,size_t n) {
     if (!trace_file) return;
     if (replaying) {
-        Buffer b=read_event("out");
+        /* Preserve full decoding and UTF-8 validation without allocating a
+         * heap buffer for each scalar or short line. Larger events spill. */
+        char local[256];
+        Buffer b=read_event_into("out",(Buffer){.p=local,.cap=sizeof local,.borrowed=true});
         if (n!=b.n || (n && memcmp(s,b.p,n))) mismatch("output mismatch");
-        free(b.p);
+        if (!b.borrowed) free(b.p);
     } else write_event("out",s,n);
 }
 static V k_input(void) {
     if (replaying) {
-        Buffer b=read_event("in");
-        V result=text(b.p,b.n);
-        free(b.p);
+        char local[256];
+        Buffer b=read_event_into("in",(Buffer){.p=local,.cap=sizeof local,.borrowed=true});
+        V result=take_text(&b);
         completed_event();
         return result;
     }

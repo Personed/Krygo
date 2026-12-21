@@ -81,6 +81,11 @@ def reports():
         assert not run(*page, fail=True).stdout
     Path("report.ktr").write_bytes(recording([]))
     assert json.loads(run(*export, "--redacted").stdout)["events"] == 0
+    Path("full.ktr").write_bytes(data.replace(b"\n", b"\r\n"))
+    run(CLI, "trace", "verify", "full.ktr")
+    for left, right in [("report.ktr", "full.ktr"), ("full.ktr", "report.ktr")]:
+        diff = run(CLI, "trace", "diff", left, right, fail=True)
+        assert b"event 1" in diff.stderr and b"SENSITIVE" not in diff.stderr
 
 
 def controls():
@@ -138,6 +143,13 @@ fn main() uses Console, Clock, FileRead {
             run(app, "--replay", path, "--until", str(int(n) - 1))
             mismatch = run(app, "--replay", path, "--until", n, fail=True)
             assert loc in mismatch.stderr and b"partial replay" not in mismatch.stderr
+        # Cross the C11 inline buffer boundary in the middle of a UTF-8 scalar.
+        large = b"x" * 255 + "🏁".encode() * 512 + b"\x00end\n"
+        large_log = target + "-long.ktr"
+        long_output = run(app, "--record", large_log, data=large).stdout
+        assert large[:-1] in long_output
+        assert run(app, "--replay", large_log).stdout == long_output
+        assert run(app, "--replay", large_log, "--until", "5").stdout == b"start\n" + large[:-1] + b" missing\n"
     assert run(*replay, "--until", "1", "--target", "native").stdout == b"start\n"
 
 

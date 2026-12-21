@@ -12,7 +12,7 @@ Compile a candidata com `cargo build --release --locked`. O executável fica em 
 - Inspecione uma gravação com `krygo trace stats sessao.ktr` e `krygo trace timeline sessao.ktr`. Para avançar por evento, use `krygo replay examples/session.kg sessao.ktr --step`. Só o replay completo valida a gravação inteira.
 - Gere um relatório com `krygo trace export sessao.ktr --redacted -o resumo.json`. O arquivo original pode conter senhas, variáveis de ambiente e cabeçalhos de autenticação. Mantenha-o em local privado.
 - Defina `KRYGO_HTTP_WORKERS=4` para atender conexões concorrentes. Os handlers continuam em ordem, com fila limitada e prazo de inatividade configurável. O [exemplo de autenticação](../examples/guard.kg) usa uma permissão específica para ler a variável de ambiente do token.
-- A biblioteca padrão ganhou datas, temporizadores, caminhos, bytes, codificações e registros estruturados. Nos geradores diretos, strings dinâmicas e listas usam uma área de 64 MiB até a saída do programa. Para serviços de longa duração, consulte as [opções de runtime](backends.md).
+- A biblioteca padrão ganhou datas, temporizadores, caminhos, bytes, codificações e registros estruturados. Nos geradores diretos, strings dinâmicas e listas usam uma área de 64 MiB que recupera temporários em retornos escalares e laços compatíveis. Para serviços de longa duração, consulte as [opções de runtime](backends.md).
 
 Veja o [guia da 1.3](1.3.md) e a [metodologia de medição](../benchmarks/scale.md).
 

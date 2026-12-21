@@ -228,3 +228,90 @@ fn stdio_handles_byte_counts_diagnostics_recovery_and_eof() {
         assert!(!server(malformed.as_bytes()).status.success());
     }
 }
+
+#[test]
+fn large_leaf_digests_still_detect_content_and_respect_import_changes() {
+    let root = "import left import right fn answer()->Int{return left::score()+right::score()}";
+    let leaf = format!(
+        "// {}\npub fn score()->Int{{return 1}}",
+        "a".repeat(512 * 1024)
+    );
+    let first = checked(
+        check_incremental("main", root, &[], |_, _| Ok(leaf.clone()), None).unwrap(),
+        3,
+    );
+    let updated = leaf.replace("return 1", "return 2");
+    let run = |other: &str, prior| {
+        check_incremental(
+            "main",
+            root,
+            &[],
+            |_, name| {
+                Ok(if name == "left" {
+                    updated.clone()
+                } else {
+                    other.to_owned()
+                })
+            },
+            prior,
+        )
+    };
+    let second = checked(run(&leaf, Some(&first)).unwrap(), 1);
+    let error = run(&leaf.replace("return 1", "return false"), Some(&second))
+        .err()
+        .unwrap();
+    assert_eq!((error.at.file, error.code), (2, "E030"));
+
+    let removed = "fn answer()->Int{return 0}";
+    let result = check_incremental(
+        "main",
+        removed,
+        &[],
+        |_, _| panic!("removed import"),
+        Some(&second),
+    )
+    .unwrap();
+    checked(result, 1);
+}
+
+#[test]
+fn cache_keys_include_package_aliases_even_for_library_clients() {
+    let root = "import lib fn f()->Int{return lib::value()}";
+    let sibling = "pub fn value()->Int{return 1}";
+    let before = ["unrelated".to_owned()];
+    let after = ["lib".to_owned()];
+    let old = checked(
+        check_incremental("main", root, &before, |_, _| Ok(sibling.into()), None).unwrap(),
+        2,
+    );
+    assert!(krygo::check_package_unchanged(
+        "main",
+        root,
+        &before,
+        &old,
+        |_, _| Ok(sibling.into())
+    ));
+    assert!(!krygo::check_unchanged("main", root, &old, |_, _| Ok(
+        sibling.into()
+    )));
+    assert!(!krygo::check_package_unchanged(
+        "main",
+        root,
+        &after,
+        &old,
+        |_, _| Ok(sibling.into())
+    ));
+    let error = check_incremental(
+        "main",
+        root,
+        &after,
+        |_, key| {
+            assert_eq!(key, "lib::lib");
+            Ok("pub fn value()->Bool{return true}".into())
+        },
+        Some(&old),
+    )
+    .err()
+    .unwrap();
+    assert_eq!(error.code, "E030");
+}

@@ -5,7 +5,7 @@ import struct
 import subprocess
 import tempfile
 
-from direct import CLI, LOCAL, verify_macho
+from direct import CLI, LOCAL, ROOT, verify_macho
 
 PROGRAM = r'''
 struct Driver { name: String, number: Int }
@@ -105,6 +105,26 @@ fn main() uses Console {
     let empties: List<Int> = []
     assert(!contains(empties, 3))
     assert_eq(empties, [])
+    var times = [11, 22, 33]
+    times = set(times, 0, 42).unwrap_or(times)
+    let saved_times = times
+    times = set(times, 1, 43).unwrap_or(times)
+    let saved_option = Some(times)
+    times = set(times, 2, 44).unwrap_or(times)
+    let longer = push(times, 45)
+    times = set(times, -1, 0).unwrap_or(times)
+    times = set(times, 0, 46).unwrap_or(times)
+    assert_eq(saved_times, [42, 22, 33])
+    assert_eq(saved_option, Some([42, 43, 33]))
+    assert_eq(longer, [42, 43, 44, 45])
+    assert_eq(times, [46, 43, 44])
+    var index = 0
+    for t in times {
+        times = set(times, 1, t).unwrap_or(times)
+        if index == 1 { assert_eq(t, 43) }
+        index = index + 1
+    }
+    assert_eq(times, [46, 44, 44])
 }
 
 test "direct option snapshots and early return" {
@@ -247,6 +267,9 @@ def exercise(root):
         assert actual == EXPECTED.encode(), (target, actual)
         assert b"1 passed" in execute(CLI, "test", "values.kg", "--target", target)
         assert execute(CLI, "run", "stress.kg", "--target", target) == b"719400\n83\n"
+        for case, expected in [("list", 737130486), ("gc", 62040586285), ("inspect", 368503818)]:
+            source = ROOT / "benchmarks" / "host" / f"{case}.kg"
+            assert execute(CLI, "run", source, "--target", target) == f"{expected}\n".encode()
         failed = execute(CLI, "run", "limit.kg", "--target", target, fail=True)
         assert (b"WebAssembly" if target == "wasm" else b"direct memory limit") in failed, failed
     if LOCAL:
