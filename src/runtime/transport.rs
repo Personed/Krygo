@@ -22,10 +22,15 @@ impl Transport {
             Self::Tls(_) => "https",
         }
     }
-    fn wrap(&self, stream: TcpStream) -> Result<Connection, String> {
+    fn wrap(&self, stream: TcpStream, try_immediate: bool) -> Result<Connection, String> {
         let io = Deadline {
-            socket: stream,
             start: Instant::now(),
+            // A queued request and a small final reply often need no wait.
+            // Only plain, single-use sockets can take this shortcut.
+            immediate: try_immediate
+                && matches!(self, Self::Off)
+                && stream.set_nonblocking(true).is_ok(),
+            socket: stream,
         };
         match self {
             Self::Off => Ok(Connection::Plain(io)),
@@ -46,6 +51,7 @@ impl Transport {
 struct Deadline {
     socket: TcpStream,
     start: Instant,
+    immediate: bool,
 }
 impl Deadline {
     fn remaining(&self) -> io::Result<Duration> {
@@ -56,17 +62,37 @@ impl Deadline {
             Ok(left)
         }
     }
+
+    fn transfer(
+        &mut self,
+        set_timeout: fn(&TcpStream, Option<Duration>) -> io::Result<()>,
+        mut op: impl FnMut(&mut TcpStream) -> io::Result<usize>,
+    ) -> io::Result<usize> {
+        let mut left = self.remaining()?;
+        if self.immediate {
+            match op(&mut self.socket) {
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                    // A fragment is missing or the send queue is full. Fall
+                    // back once, without restarting the request/reply clock.
+                    self.socket.set_nonblocking(false)?;
+                    self.immediate = false;
+                    left = self.remaining()?;
+                }
+                result => return result,
+            }
+        }
+        set_timeout(&self.socket, Some(left))?;
+        op(&mut self.socket)
+    }
 }
 impl io::Read for Deadline {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        self.socket.set_read_timeout(Some(self.remaining()?))?;
-        self.socket.read(buf)
+        self.transfer(TcpStream::set_read_timeout, |socket| socket.read(buf))
     }
 }
 impl io::Write for Deadline {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        self.socket.set_write_timeout(Some(self.remaining()?))?;
-        self.socket.write(buf)
+        self.transfer(TcpStream::set_write_timeout, |socket| socket.write(buf))
     }
     fn flush(&mut self) -> io::Result<()> {
         self.socket.flush()

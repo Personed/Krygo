@@ -544,6 +544,7 @@ impl Runtime {
         let mut served = 0;
         let mut connection = None;
         let mut carry = Vec::new();
+        let mut blocking_left = 0;
         while limit == 0 || served < limit {
             let mut parsed = None;
             let frame = self.exchange("server.request", &[], || loop {
@@ -554,13 +555,16 @@ impl Runtime {
                         .unwrap()
                         .accept()
                         .map_err(|e| format!("accept: {e}"))?;
-                    connection = Some(self.transport.wrap(stream)?);
+                    connection = Some(
+                        self.transport
+                            .wrap(stream, !EXTENDED && blocking_left == 0)?,
+                    );
                 }
                 let stream = connection.as_mut().unwrap();
                 if idle {
                     stream.restart()
                 }
-                match receive_frame::<EXTENDED>(
+                let result = receive_frame::<EXTENDED>(
                     stream,
                     std::mem::take(&mut wire),
                     &mut carry,
@@ -568,7 +572,17 @@ impl Runtime {
                     &mut bytes,
                     idle,
                     live,
-                ) {
+                );
+                // When clients connect before sending, avoid repeatedly
+                // switching modes. Probe again after three blocking reads.
+                if !EXTENDED {
+                    if blocking_left > 0 {
+                        blocking_left -= 1;
+                    } else if matches!(stream, Connection::Plain(io) if !io.immediate) {
+                        blocking_left = 3;
+                    }
+                }
+                match result {
                     Ok(Some((data, req))) => {
                         parsed = Some(req);
                         return Ok(data);

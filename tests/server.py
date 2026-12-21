@@ -46,7 +46,7 @@ def raw(port, message):
             return status, bytes(headers) + body
 
 
-def start(root, file, grants=(), *, record=True):
+def start(root, file, grants=(), *, record=True, env=None):
     # Compile before launching, so there is no compiler child left by a timeout.
     binary = root / ("app.exe" if os.name == "nt" else "app")
     subprocess.run([CLI, "build", file, "-o", binary], cwd=root, check=True, timeout=90)
@@ -54,7 +54,7 @@ def start(root, file, grants=(), *, record=True):
     assert "Listen denied" in denied.stdout, denied
     tracing = ["--record", "http.ktr"] if record else []
     return subprocess.Popen([binary, "--allow-listen", ADDR, *tracing, *grants],
-                            cwd=root, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                            cwd=root, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
 
 
 def port(server):
@@ -161,17 +161,27 @@ fn route(req: HttpRequest) -> HttpReply {
     return http::text(200, "{req.method}|{req.path}|{req.query}|{host}|{req.body}")
 }
 fn main() uses Listen, Console {
-    match http::serve("127.0.0.1:0", 11, route) {
+    match http::serve("127.0.0.1:0", 14, route) {
         Ok(n) => { print(n) }
         Err(msg) => { print(msg) }
     }
 }
 """, encoding="utf-8")
-    server = start(root, "main.kg", record=False)
+    server = start(root, "main.kg", record=False,
+                   env=dict(os.environ, KRYGO_HTTP_TIMEOUT_MS="1000"))
     try:
         address = port(server)
         get = b"GET /ok?x HTTP/1.1\r\nHoST: first\r\n"
         post = b"POST /data HTTP/1.1\r\nhost: second\r\ncOnTeNt-LeNgTh: 3\r\n\r\n"
+        # Wait for the server without completing the request. Both an empty
+        # socket and a missing body must time out, close and free the listener.
+        for prefix in (b"", post + b"a"):
+            with socket.create_connection(("127.0.0.1", address), timeout=5) as stalled:
+                if prefix:
+                    stalled.sendall(prefix)
+                with stalled.makefile("rb") as stream:
+                    error = stream.read()
+                assert error.startswith(b"HTTP/1.1 408 "), error
         # Exercise a final write larger than the socket's usual send buffer.
         # raw() checks both the complete response and the subsequent EOF.
         large = b"0123456789abcdef" * 16384
@@ -179,6 +189,8 @@ fn main() uses Listen, Console {
         for parts, status, body in [
             (get + b"\r\n", 200, b"GET|/ok|x|first|"),
             ((post, b"a\xc3", b"\xa9"), 200, b"POST|/data||second|a\xc3\xa9"),
+            # Send nothing initially. A would-block is not itself a timeout.
+            ((b"", get, b"\r\n"), 200, b"GET|/ok|x|first|"),
             (get + b"Host: second\r\n\r\n", 400, None),
             (get + b"ExPeCt: 100-continue\r\n\r\n", 417, None),
             (get + b"transfer-encoding: chunked\r\n\r\n", 400, None),
@@ -194,7 +206,7 @@ fn main() uses Listen, Console {
             if body is not None:
                 assert reply.split(b"\r\n\r\n", 1)[1] == body, reply
         out, err = server.communicate(timeout=5)
-        assert server.returncode == 0 and out.strip() == b"11", (out, err)
+        assert server.returncode == 0 and out.strip() == b"14", (out, err)
     finally:
         if server.poll() is None:
             server.kill()
