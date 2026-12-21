@@ -128,10 +128,9 @@ impl Connection {
                 if rejected {
                     return Self::finish_rejection(stream.socket);
                 }
-                // On Windows signal the end of the response before the
-                // final socket close, as on the secure transport.
-                #[cfg(windows)]
-                stream.socket.shutdown(std::net::Shutdown::Write)?;
+                // The complete plain response is queued and send owns
+                // the socket. Close it once, without a second Winsock
+                // call for a half-close immediately before drop.
                 Ok(())
             }
             #[cfg(feature = "krygo_tls")]

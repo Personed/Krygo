@@ -162,7 +162,7 @@ fn returned(e: &Expr, previous: &[Stmt], owned: &[String]) -> String {
         Kind::Var(_)
             | Kind::Record(_)
             | Kind::Variant(..)
-            | Kind::Op(Op::Push | Op::Put, _)
+            | Kind::Op(Op::Push | Op::Put | Op::Values, _)
             | Kind::Match(..)
     ) {
         return expr(e);
@@ -468,6 +468,16 @@ fn builtin(op: Op, args: &[Expr], loc: &str, moves: &[&str]) -> String {
         Get => format!("sequence_get(&({}),{})", host(), arg(1)),
         Set => format!("sequence_set({},{},{})", arg(0), arg(1), arg(2)),
         Push => format!("{{let mut xs={}; xs.push({}); xs}}", arg(0), arg(1)),
+        // A snapshot update can discard a whole record tree. Borrow only
+        // when both operands are simple reads, never across a mutating arm.
+        Put if matches!(args[2].ty, Ty::Named(..) | Ty::List(_) | Ty::Map(..))
+            && matches!(args[0].kind, Kind::Var(_) | Kind::Field(..))
+            && !matches!(&args[0].kind, Kind::Var(n) if moves.contains(&n.as_str()))
+            && matches!(args[1].kind, Kind::Var(_) | Kind::Text(_) | Kind::Int(_))
+            && matches!(args[2].kind, Kind::Var(_)) =>
+        {
+            format!("map_snapshot(&({}),{},{})", host(), arg(1), arg(2))
+        }
         Put => format!(
             "{{let mut xs={}; xs.insert({},{}); xs}}",
             arg(0),
@@ -480,6 +490,9 @@ fn builtin(op: Op, args: &[Expr], loc: &str, moves: &[&str]) -> String {
         }
         Contains => format!("({}).contains(&({}))", host(), arg(1)),
         Keys => format!("({}).keys().cloned().collect::<Vec<_>>()", host()),
+        Values if matches!(&args[0].kind, Kind::Var(n) if moves.contains(&n.as_str())) => {
+            format!("({}).into_values().collect::<Vec<_>>()", host())
+        }
         Values => format!("({}).values().cloned().collect::<Vec<_>>()", host()),
         IsSome => format!("({}).is_some()", host()),
         IsOk => format!("({}).is_ok()", host()),
@@ -639,6 +652,20 @@ fn scoped_block(stmts: &[Stmt], functions: &[Function], owned: &[String]) -> Str
                 if let Kind::Var(src) = &v.kind {
                     if owned.contains(src) && fusion::dead_after(&stmts[index + 1..], src, src) {
                         writeln!(out, "v_{n} = v_{src};").unwrap();
+                        continue;
+                    }
+                }
+                // This block owns the fresh record. A final insertion can
+                // move it after evaluating the key against the original map.
+                if let (Kind::Op(Op::Put, args), [.., Stmt::Let(item, false, init)]) =
+                    (&v.kind, &stmts[..index])
+                {
+                    if index + 1 == stmts.len()
+                        && matches!(init.kind, Kind::Record(_))
+                        && lists::binding(&args[0], n)
+                        && lists::binding(&args[2], item)
+                    {
+                        writeln!(out, "{{let key={}; v_{n}.insert(key,v_{item});}}", expr(&args[1])).unwrap();
                         continue;
                     }
                 }

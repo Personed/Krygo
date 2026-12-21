@@ -664,3 +664,49 @@ fn borrowed_input_survives_nested_calls_escapes_and_replay() {
     assert_eq!(p.ok(&["replay", "main.kg", "read.ktr"]), expected);
     failed(p.run(&["run"], "one\n"), "unexpected end of input");
 }
+
+#[test]
+fn map_snapshots_keep_old_records_and_preserve_key_order() {
+    let src = r#"
+        struct Row { name:String, cells:List<Int> }
+        fn save(m:Map<Int,Row>, k:Int, row:Row)->Map<Int,Row> {
+            return put(m,k,row)
+        }
+        fn ordered(m:Map<Int,Row>)->List<Row> {
+            return values(m)
+        }
+        fn make(n:Int)->List<Row> {
+            var rows:Map<Int,Row>={}
+            for i in 0..n {
+                let item=Row(name:"row",cells:[i,len(rows)])
+                rows=put(rows,n-len(rows),item)
+            }
+            return values(rows)
+        }
+        fn main() {
+            let a=Row(name:"A",cells:[1])
+            let b=Row(name:"B",cells:[2,3])
+            let empty:Map<Int,Row>={}
+            let one=save(empty,7,a)
+            let other=save(one,7,b)
+            let both=save(one,3,b)
+            let replaced=save(both,3,a)
+            assert_eq(len(empty),0)
+            assert_eq(ordered(other),[b])
+            assert_eq(ordered(replaced),[a,a])
+            assert_eq(ordered(both),[b,a])
+            assert_eq(ordered(one),[a])
+            assert_eq(make(2),[Row(name:"row",cells:[1,1]),Row(name:"row",cells:[0,0])])
+            var seen:Map<String,Row>={}
+            let kept=Row(name:"x",cells:[4])
+            seen=put(seen,kept.name,kept)
+            assert_eq(seen[kept.name],Some(kept))
+        }
+    "#;
+    let code = krygo::compile(src, krygo::Target::Application).unwrap();
+    assert!(code.contains("map_snapshot(&(v_m)"));
+    assert!(code.contains("v_rows.insert(key,v_item)"));
+    assert!(code.contains("(v_rows).into_values()"));
+    assert!(code.contains("(v_m).values().cloned()"));
+    success(built(&Project::new(src)));
+}

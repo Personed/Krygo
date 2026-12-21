@@ -482,6 +482,23 @@ fn append_range(mut first: i64, end: i64, items: &mut Vec<i64>, mut value: impl 
     }
 }
 
+// When the sole entry is replaced, none of its (potentially nested)
+// data belongs in the result. Preserve the normal tree clone for other
+// updates so a large map never needs to be rebuilt entry by entry.
+fn map_snapshot<K: Ord + Clone, V: Clone>(
+    source: &std::collections::BTreeMap<K, V>,
+    key: K,
+    item: V,
+) -> std::collections::BTreeMap<K, V> {
+    let mut result = if source.len() == 1 && source.contains_key(&key) {
+        std::collections::BTreeMap::new()
+    } else {
+        source.clone()
+    };
+    result.insert(key, item);
+    result
+}
+
 fn sequence_ref<T>(items: &[T], index: i64) -> Option<&T> {
     items.get(usize::try_from(index).ok()?)
 }

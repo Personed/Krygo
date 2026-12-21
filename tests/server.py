@@ -161,7 +161,7 @@ fn route(req: HttpRequest) -> HttpReply {
     return http::text(200, "{req.method}|{req.path}|{req.query}|{host}|{req.body}")
 }
 fn main() uses Listen, Console {
-    match http::serve("127.0.0.1:0", 10, route) {
+    match http::serve("127.0.0.1:0", 11, route) {
         Ok(n) => { print(n) }
         Err(msg) => { print(msg) }
     }
@@ -172,6 +172,10 @@ fn main() uses Listen, Console {
         address = port(server)
         get = b"GET /ok?x HTTP/1.1\r\nHoST: first\r\n"
         post = b"POST /data HTTP/1.1\r\nhost: second\r\ncOnTeNt-LeNgTh: 3\r\n\r\n"
+        # Exercise a final write larger than the socket's usual send buffer.
+        # raw() checks both the complete response and the subsequent EOF.
+        large = b"0123456789abcdef" * 16384
+        echo = b"POST /echo HTTP/1.1\r\nHost: test\r\nContent-Length: %d\r\n\r\n" % len(large)
         for parts, status, body in [
             (get + b"\r\n", 200, b"GET|/ok|x|first|"),
             ((post, b"a\xc3", b"\xa9"), 200, b"POST|/data||second|a\xc3\xa9"),
@@ -181,6 +185,7 @@ fn main() uses Listen, Console {
             ((get + b"\r", b"\n"), 200, b"GET|/ok|x|first|"),
             (get + b"X: " + b"z" * 5000 + b"\r\n\r\n", 200, b"GET|/ok|x|first|"),
             (post + b"abc", 200, b"POST|/data||second|abc"),
+            (echo + large, 200, b"POST|/echo||test|" + large),
             (b"GET / HTTP/1.1\r\nHost: \t\r\n\r\n", 400, None),
             (get + b"Content-Length: 0\r\n\r\n", 200, b"GET|/ok|x|first|"),
         ]:
@@ -189,7 +194,7 @@ fn main() uses Listen, Console {
             if body is not None:
                 assert reply.split(b"\r\n\r\n", 1)[1] == body, reply
         out, err = server.communicate(timeout=5)
-        assert server.returncode == 0 and out.strip() == b"10", (out, err)
+        assert server.returncode == 0 and out.strip() == b"11", (out, err)
     finally:
         if server.poll() is None:
             server.kill()
