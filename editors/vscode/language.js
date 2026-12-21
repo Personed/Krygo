@@ -8,7 +8,9 @@ const { snapshot, modules, completions, scalarColumn, utf16 } = require('./core'
 
 const uri = file => pathToFileURL(file).href;
 const words = 'fn uses let var if else while for in return true false struct test enum match import pub extern'.split(' ');
-const builtins = ['Int', 'Bool', 'String', 'Float', 'List', 'Option', 'Result', 'Map', 'Console', 'print', 'input', 'len', 'assert_eq'];
+const builtins = ['Int', 'Bool', 'String', 'Float', 'List', 'Option', 'Result', 'Map',
+    'Console', 'Clock', 'Env', 'FileRead', 'FileWrite', 'Network', 'Listen', 'Foreign',
+    'print', 'input', 'len', 'assert_eq'];
 const offset = (s, p) => {
     const rows = s.split('\n');
     if (!Number.isInteger(p.line) || !Number.isInteger(p.character) ||

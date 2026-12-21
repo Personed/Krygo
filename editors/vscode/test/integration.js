@@ -11,7 +11,8 @@ exports.run = async function () {
     await ext.activate();
     assert.equal(doc.languageId, 'krygo');
     const commands = await vscode.commands.getCommands(true);
-    for (const op of ['check', 'test', 'run', 'build', 'dependencies', 'trace']) assert.ok(commands.includes('krygo.' + op));
+    for (const op of ['check', 'test', 'run', 'build', 'dependencies', 'trace', 'timeline'])
+        assert.ok(commands.includes('krygo.' + op));
     const edits = await vscode.commands.executeCommand('vscode.executeFormatDocumentProvider',
         uri, { insertSpaces: true, tabSize: 4 });
     assert.ok(edits?.length, 'no formatting edits');
@@ -52,5 +53,12 @@ exports.run = async function () {
     assert.ok(found.some(s => s.name === 'score' && s.location.uri.path.endsWith('/cup.kg')
         && s.location.range.start.character === 7), 'missing imported workspace symbol');
     await doc.save();
+    const recording = vscode.Uri.joinPath(vscode.workspace.workspaceFolders[0].uri, 'sample.ktr');
+    await vscode.workspace.fs.writeFile(recording, Buffer.from('krygo-trace 1\nout\t78\nend\t\n'));
+    await vscode.commands.executeCommand('krygo.timeline', recording);
+    const open = () => vscode.window.tabGroups.all.some(group =>
+        group.tabs.some(tab => tab.label === 'Krygo Recording'));
+    for (let i = 0; i < 50 && !open(); i++) await new Promise(resolve => setTimeout(resolve, 100));
+    assert.ok(open(), 'missing recording timeline webview');
     console.log('Krygo VSIX verified in VS Code');
 };

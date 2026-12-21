@@ -1,0 +1,53 @@
+import std::env
+import std::http
+import std::log
+
+fn guarded(req: HttpRequest, expected: String) -> HttpReply {
+    if !http::route(req, "GET", "/private") {
+        return http::text(404, "No such route")
+    }
+    if !http::bearer(req, expected) {
+        return HttpReply(status: 401, headers: {"WWW-Authenticate": "Bearer"}, body: "Unauthorized")
+    }
+    return http::text(200, "Welcome")
+}
+
+fn handle(req: HttpRequest) -> HttpReply uses Console, Env {
+    let token = env::get("KRYGO_API_TOKEN").unwrap_or("")
+    let reply = guarded(req, token)
+    log::info("Request handled", {"status": str(reply.status)})
+    return reply
+}
+
+fn main() uses Listen, Console, Env {
+    match http::serve("127.0.0.1:8080", 1, handle) {
+        Ok(count) => {
+            print("Served {count} requests")
+        }
+        Err(message) => {
+            print(message)
+        }
+    }
+}
+
+test "only the configured route accepts a valid bearer token" {
+    let req = HttpRequest(method: "GET", path: "/private", query: "page=2", headers: {"authorization": "bEaReR demo-token"}, body: "")
+    assert_eq(guarded(req, "demo-token").status, 200)
+    assert_eq(guarded(req, "Demo-token").status, 401)
+    assert_eq(guarded(req, "").status, 401)
+    assert(!http::route(req, "POST", "/private"))
+    assert(!http::route(req, "GET", "/private/"))
+    let missing = HttpRequest(method: "GET", path: "/private", query: "", headers: {}, body: "")
+    assert_eq(guarded(missing, "demo-token").status, 401)
+    let other = HttpRequest(method: "GET", path: "/public", query: "", headers: {}, body: "")
+    assert_eq(guarded(other, "demo-token").status, 404)
+}
+
+test "malformed credentials fail closed" {
+    for header in ["Basic demo-token", "Bearer ", "Bearer demo-token extra", "Bearer demo-token,other", "Bearer demo-token="] {
+        let req = HttpRequest(method: "GET", path: "/private", query: "", headers: {"authorization": header}, body: "")
+        assert(!http::bearer(req, "demo-token"))
+    }
+    let empty = HttpRequest(method: "GET", path: "/private", query: "", headers: {"authorization": "Bearer "}, body: "")
+    assert(!http::bearer(empty, ""))
+}

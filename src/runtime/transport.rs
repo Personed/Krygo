@@ -224,4 +224,36 @@ impl Connection {
             }
         }
     }
+
+    fn socket(&self) -> &TcpStream {
+        match self {
+            Self::Plain(io) => &io.socket,
+            #[cfg(feature = "krygo_tls")]
+            Self::Secure(io) => &io.sock.socket,
+        }
+    }
+
+    fn immediate_plain(&mut self) -> Option<&mut Deadline> {
+        match self {
+            Self::Plain(io) if io.immediate || io.socket.set_nonblocking(true).is_ok() => {
+                io.immediate = true;
+                Some(io)
+            }
+            _ => None,
+        }
+    }
+
+    // A TLS record can carry more plaintext than receive_frame requested.
+    // Read from rustls' buffer only. TCP cannot see these decrypted bytes.
+    fn buffered(&mut self, _carry: &mut Vec<u8>) -> bool {
+        #[cfg(feature = "krygo_tls")]
+        if let Self::Secure(io) = self {
+            let mut bytes = [0; 4096];
+            if let Ok(n) = io.conn.reader().read(&mut bytes) {
+                _carry.extend_from_slice(&bytes[..n]);
+                return n > 0;
+            }
+        }
+        false
+    }
 }

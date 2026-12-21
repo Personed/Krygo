@@ -1,6 +1,10 @@
 use super::*;
+mod runtime;
+mod values;
 use crate::ir::{ArmBody, Effect, Expr, Kind, Op, Pattern, Stmt, Ty};
+use runtime::{Builder, Routine, Runtime};
 use std::collections::{HashMap, HashSet};
+pub(super) use values::reclaim;
 
 fn unsupported(at: Pos, what: impl std::fmt::Display) -> crate::Diagnostic {
     at.error(
@@ -13,8 +17,33 @@ fn scalar(ty: &Ty) -> bool {
 }
 
 pub(super) fn lower(program: &ir::Program, target: Target, backend: Backend) -> Result<Unit> {
+    // Keep the compact scalar representation when the entire module fits.
+    // A second pass gives all functions the same internal value ABI.
+    match lower_with(program, target, backend, false) {
+        Err(err) if err.code == "E101" && backend != Backend::Object => {
+            lower_with(program, target, backend, true)
+        }
+        result => result,
+    }
+}
+
+fn lower_with(
+    program: &ir::Program,
+    target: Target,
+    backend: Backend,
+    managed: bool,
+) -> Result<Unit> {
     let mut unit = Unit::default();
-    let pool = flat::vocabulary(program);
+    let mut runtime = Runtime::new(
+        managed,
+        program.functions.len() + usize::from(target == Target::Tests),
+    );
+    let pool = if managed {
+        vec![]
+    } else {
+        flat::vocabulary(program)
+    };
+    let supports = |ty: &Ty| scalar(ty) || managed && values::supported(&program.types, ty);
     let indices: HashMap<_, _> = program
         .functions
         .iter()
@@ -46,10 +75,14 @@ pub(super) fn lower(program: &ir::Program, target: Target, backend: Backend) -> 
                 .error("E100", format!("duplicate external symbol '{name}'")));
         }
         if ((foreign || export && matches!(backend, Backend::Wasm | Backend::Object))
-            && (sig.params.iter().any(|(_, t)| *t == Ty::Text) || sig.result == Ty::Text))
+            && (sig
+                .params
+                .iter()
+                .any(|(_, t)| !matches!(t, Ty::Int | Ty::Bool))
+                || !matches!(sig.result, Ty::Int | Ty::Bool | Ty::Unit)))
             || !sig.generics.is_empty()
-            || sig.params.iter().any(|(_, t)| !scalar(t))
-            || (!scalar(&sig.result) && sig.result != Ty::Unit)
+            || sig.params.iter().any(|(_, t)| !supports(t))
+            || (!supports(&sig.result) && sig.result != Ty::Unit)
         {
             return Err(unsupported(f.at, format!("signature of '{}'", sig.name)));
         }
@@ -78,7 +111,7 @@ pub(super) fn lower(program: &ir::Program, target: Target, backend: Backend) -> 
         if main {
             unit.entry = Some(unit.functions.len());
         }
-        let mut cx = Lower::new(&mut unit, &indices, &pool);
+        let mut cx = Lower::new(&mut unit, &indices, &pool, &program.types, &mut runtime);
         let mut body = vec![];
         for (param, ty) in &sig.params {
             let slot = cx.alloc();
@@ -102,7 +135,7 @@ pub(super) fn lower(program: &ir::Program, target: Target, backend: Backend) -> 
     }
     if target == Target::Tests {
         unit.entry = Some(unit.functions.len());
-        let mut cx = Lower::new(&mut unit, &indices, &pool);
+        let mut cx = Lower::new(&mut unit, &indices, &pool, &program.types, &mut runtime);
         let mut body = vec![];
         for (name, test) in &program.tests {
             cx.text(&format!("test {name}\n"), &mut body);
@@ -133,7 +166,7 @@ pub(super) fn lower(program: &ir::Program, target: Target, backend: Backend) -> 
         return Err(start.error("E024", "missing entry point fn main()"));
     }
     if backend == Backend::Wasm
-        && !unit.text.is_empty()
+        && unit.console
         && unit
             .functions
             .iter()
@@ -141,6 +174,7 @@ pub(super) fn lower(program: &ir::Program, target: Target, backend: Backend) -> 
     {
         return Err(start.error("E101", "the WebAssembly console reserves the memory export"));
     }
+    runtime.emit(&mut unit);
     Ok(unit)
 }
 
@@ -152,17 +186,37 @@ struct Lower<'a> {
     unit: &'a mut Unit,
     indices: &'a HashMap<&'a str, usize>,
     pool: &'a [String],
+    types: &'a [ir::Data],
+    runtime: &'a mut Runtime,
     vars: Vec<(String, Binding)>,
     slots: usize,
+    published: Vec<Slot>,
 }
 impl<'a> Lower<'a> {
-    fn new(unit: &'a mut Unit, indices: &'a HashMap<&'a str, usize>, pool: &'a [String]) -> Self {
+    fn new(
+        unit: &'a mut Unit,
+        indices: &'a HashMap<&'a str, usize>,
+        pool: &'a [String],
+        types: &'a [ir::Data],
+        runtime: &'a mut Runtime,
+    ) -> Self {
         Self {
             unit,
             indices,
             pool,
+            types,
+            runtime,
             vars: vec![],
             slots: 0,
+            published: vec![],
+        }
+    }
+    fn builder<'b>(&'b mut self, out: &'b mut Block) -> Builder<'b> {
+        Builder {
+            unit: self.unit,
+            runtime: self.runtime,
+            slots: &mut self.slots,
+            out,
         }
     }
     fn alloc(&mut self) -> Slot {
@@ -194,6 +248,7 @@ impl<'a> Lower<'a> {
         if s.is_empty() {
             return;
         }
+        self.unit.console = true;
         let offset = self.unit.text.len();
         self.unit.text.extend_from_slice(s.as_bytes());
         out.push(Step::Text(offset, s.len()));
@@ -273,6 +328,13 @@ impl<'a> Lower<'a> {
                 }
             }
             Kind::Op(Op::Str, args) => self.print(&args[0], out)?,
+            _ if e.ty == Ty::Text && self.runtime.enabled => {
+                let text = self.value(e, out)?;
+                let mut b = self.builder(out);
+                let ptr = b.text_data(text);
+                let len = b.word(text, 0);
+                b.out.push(Step::Span(ptr, len));
+            }
             _ if e.ty == Ty::Text => {
                 let key = self.value(e, out)?;
                 if self.pool.len() > 256 {
@@ -375,15 +437,48 @@ impl<'a> Lower<'a> {
         tests.push((check, test));
         Ok(())
     }
+    // A loop with no reference assignment to an enclosing binding only
+    // needs its temporary storage for one iteration. The final test may
+    // allocate too. Its mark is restored once more on normal loop exit.
+    fn repeat(
+        &mut self,
+        scope: (usize, usize),
+        tests: Vec<(Block, Slot)>,
+        mut body: Block,
+        out: &mut Block,
+    ) {
+        let (first, prior) = scope;
+        if self.runtime.enabled
+            && self.published[prior..].iter().all(|&s| s >= first)
+            && (opt::calls(&body) || tests.iter().any(|(test, _)| opt::calls(test)))
+        {
+            self.unit.arena = true;
+            let arena = self.alloc();
+            let mark = self.alloc();
+            out.push(Step::Address(arena, Address::Arena));
+            out.push(Step::Load(mark, arena, Width::Word));
+            let rewind = Step::Store(arena, mark, Width::Word);
+            body.push(rewind.clone());
+            out.push(Step::Loop(tests, body));
+            out.push(rewind);
+        } else {
+            out.push(Step::Loop(tests, body));
+        }
+    }
     fn block(&mut self, stmts: &ir::Block, out: &mut Block) -> Result<()> {
         let before = self.vars.len();
         for stmt in stmts {
+            let scope = (self.slots, self.published.len());
             match stmt {
-                Stmt::Let(n, _, e) if matches!(e.ty, Ty::Array(..) | Ty::Named(..)) => {
+                Stmt::Let(n, _, e)
+                    if !self.runtime.enabled && matches!(e.ty, Ty::Array(..) | Ty::Named(..)) =>
+                {
                     let parts = self.snapshot(e, out)?;
                     self.vars.push((n.clone(), Binding::Fields(parts)));
                 }
-                Stmt::Set(n, e) if matches!(e.ty, Ty::Array(..) | Ty::Named(..)) => {
+                Stmt::Set(n, e)
+                    if !self.runtime.enabled && matches!(e.ty, Ty::Array(..) | Ty::Named(..)) =>
+                {
                     let parts = self.snapshot(e, out)?;
                     let Binding::Fields(dest) = self.get(n) else {
                         return Err(unsupported(e.at, "aggregate assignment"));
@@ -406,6 +501,9 @@ impl<'a> Lower<'a> {
                 }
                 Stmt::Set(n, e) => {
                     let dest = self.var(n, e.at)?;
+                    if self.runtime.enabled && !matches!(e.ty, Ty::Int | Ty::Bool) {
+                        self.published.push(dest);
+                    }
                     let first_temp = self.slots;
                     let value = self.value(e, out)?;
                     // A straight-line expression may write its final result
@@ -445,7 +543,7 @@ impl<'a> Lower<'a> {
                     let (mut tests, mut repeat) = (vec![], vec![]);
                     self.loop_tests(cond, &mut tests)?;
                     self.block(body, &mut repeat)?;
-                    out.push(Step::Loop(tests, repeat));
+                    self.repeat(scope, tests, repeat, out);
                 }
                 Stmt::For(n, start, Some(end), body) => {
                     let first = self.value(start, out)?;
@@ -459,10 +557,34 @@ impl<'a> Lower<'a> {
                     self.block(body, &mut repeat)?;
                     self.vars.pop();
                     repeat.push(Step::Calc(index, "+".into(), index, one));
-                    out.push(Step::Loop(
+                    self.repeat(
+                        scope,
                         vec![(vec![Step::Calc(test, "<".into(), index, bound)], test)],
                         repeat,
-                    ));
+                        out,
+                    );
+                }
+                Stmt::For(name, e, None, body) if self.runtime.enabled && e.ty.item().is_some() => {
+                    let value = self.value(e, out)?;
+                    let seq = self.alloc();
+                    out.push(Step::Copy(seq, value));
+                    let mut b = self.builder(out);
+                    let index = b.lit(0);
+                    let bound = b.word(seq, 0);
+                    let one = b.lit(1);
+                    let test = b.slot();
+                    let mut repeat = vec![];
+                    let item = self.builder(&mut repeat).item(seq, index);
+                    self.vars.push((name.clone(), Binding::Value(item)));
+                    self.block(body, &mut repeat)?;
+                    self.vars.pop();
+                    repeat.push(Step::Calc(index, "+".into(), index, one));
+                    self.repeat(
+                        scope,
+                        vec![(vec![Step::Calc(test, "<".into(), index, bound)], test)],
+                        repeat,
+                        out,
+                    );
                 }
                 Stmt::For(name, e, None, body) if matches!(e.ty, Ty::Array(..)) => {
                     let values = self.snapshot(e, out)?;
@@ -476,10 +598,12 @@ impl<'a> Lower<'a> {
                     self.block(body, &mut repeat)?;
                     self.vars.pop();
                     repeat.push(Step::Calc(index, "+".into(), index, one));
-                    out.push(Step::Loop(
+                    self.repeat(
+                        scope,
                         vec![(vec![Step::Calc(test, "<".into(), index, bound)], test)],
                         repeat,
-                    ));
+                        out,
+                    );
                 }
                 Stmt::For(_, e, None, _) => return Err(unsupported(e.at, "collection iteration")),
             }
@@ -515,8 +639,11 @@ impl<'a> Lower<'a> {
             Kind::Op(Op::AssertEq, args) => {
                 let a = self.value(&args[0], out)?;
                 let b = self.value(&args[1], out)?;
-                let test = self.alloc();
-                out.push(Step::Calc(test, "==".into(), a, b));
+                let test = if self.runtime.enabled {
+                    self.equal(&args[0].ty, a, b, out)
+                } else {
+                    self.builder(out).calc(a, "==", b)
+                };
                 out.push(Step::Check(test));
             }
             Kind::Match(subject, arms) => self.branch(subject, arms, None, out)?,
@@ -531,19 +658,34 @@ impl<'a> Lower<'a> {
         dst: Option<Slot>,
         out: &mut Block,
     ) -> Result<()> {
-        if subject.ty != Ty::Bool {
-            return Err(unsupported(subject.at, "non-boolean match"));
+        let sum =
+            subject.ty.as_named("Option").is_some() || subject.ty.as_named("Result").is_some();
+        if subject.ty != Ty::Bool && !(sum && self.runtime.enabled) {
+            return Err(unsupported(subject.at, "this match subject"));
         }
-        let test = self.value(subject, out)?;
+        let subject_slot = self.value(subject, out)?;
+        let test = if sum {
+            self.builder(out).word(subject_slot, 0)
+        } else {
+            subject_slot
+        };
         let mut lower_arm = |value: bool| -> Result<Block> {
             let arm = arms
                 .iter()
                 .find(|arm| {
                     matches!(arm.pattern, Pattern::Wildcard)
                         || matches!(arm.pattern,Pattern::Bool(v) if v==value)
+                        || matches!(&arm.pattern,Pattern::Variant(tag,_) if matches!(tag.as_str(),"Some"|"Ok")==value)
                 })
                 .expect("exhaustive match");
             let mut body = vec![];
+            let saved = self.vars.len();
+            if let Pattern::Variant(_, bindings) = &arm.pattern {
+                if let Some(name) = bindings.first().filter(|n| n.as_str() != "_") {
+                    let item = self.builder(&mut body).word(subject_slot, 1);
+                    self.vars.push((name.clone(), Binding::Value(item)));
+                }
+            }
             match &arm.body {
                 ArmBody::Block(b, _) => self.block(b, &mut body)?,
                 ArmBody::Value(v) => {
@@ -555,6 +697,7 @@ impl<'a> Lower<'a> {
                     }
                 }
             }
+            self.vars.truncate(saved);
             Ok(body)
         };
         if arms.len() == 1 {
@@ -565,7 +708,14 @@ impl<'a> Lower<'a> {
         Ok(())
     }
     fn value(&mut self, e: &Expr, out: &mut Block) -> Result<Slot> {
-        if !scalar(&e.ty) {
+        if self.runtime.enabled {
+            if !values::supported(self.types, &e.ty) {
+                return Err(unsupported(e.at, &e.ty));
+            }
+            if let Some(slot) = self.managed(e, out)? {
+                return Ok(slot);
+            }
+        } else if !scalar(&e.ty) {
             return Err(unsupported(e.at, &e.ty));
         }
         match &e.kind {

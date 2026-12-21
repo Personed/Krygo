@@ -44,14 +44,24 @@ impl Options {
         if tls
             || !args.is_empty()
                 && (!local
-                    || args.chunks_exact(2).any(|pair| {
+                    || args.chunks(2).any(|pair| {
+                        // The CLI appends the standalone replay switch last.
+                        if pair.len() == 1 {
+                            return cmd != "replay" || pair[0] != "--step";
+                        }
                         !matches!(
                             pair[0].to_str(),
-                            Some("--allow-read" | "--allow-write" | "--replay" | "--record")
+                            Some(
+                                "--allow-read"
+                                    | "--allow-write"
+                                    | "--replay"
+                                    | "--record"
+                                    | "--until"
+                            )
                         )
                     }))
         {
-            return Err("TLS and network grants require --target rust. Traces and file grants require rust, native or host".into());
+            return Err("TLS, environment and network grants require --target rust. Traces and file grants require rust, native or host".into());
         }
         let linux = cfg!(all(target_os = "linux", target_arch = "x86_64"));
         match target {

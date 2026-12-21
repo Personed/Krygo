@@ -93,6 +93,20 @@ static unsigned long process_id(void) { return (unsigned long)getpid(); }
 static void free_grants(void) { free((void *)read_root); free((void *)write_root); }
 #endif
 static bool replaying;
+#ifdef KG_TRACE
+static bool replay_step;
+static size_t replay_until;
+static size_t parse_until(const char *s) {
+    size_t value=0;
+    for (; *s; ++s) {
+        size_t digit=(size_t)(*s-'0');
+        if (digit>9 || value>(SIZE_MAX-digit)/10) die("invalid --until event number");
+        value=value*10+digit;
+    }
+    if (!value) die("expected a positive event number for --until");
+    return value;
+}
+#endif
 static bool active_recording(const char *path) {
     if (!trace_file || replaying) return false;
 #ifdef _WIN32
@@ -131,28 +145,45 @@ static __attribute__((cold,noinline)) void startup(int argc, char **argv) {
 #ifdef KG_TRACE
     const char *trace_path=NULL;
 #endif
-    for (int i=1; i<argc; i+=2) {
-        if (i+1>=argc) die("expected option value");
-        if (!strcmp(argv[i],"--record") || !strcmp(argv[i],"--replay")) {
+    for (int i=1; i<argc;) {
+        char *flag=argv[i++];
+#ifdef KG_TRACE
+        if (!strcmp(flag,"--step") && !replay_step) {
+            replay_step=true;
+#ifdef _WIN32
+            free(flag);
+#endif
+            continue;
+        }
+#endif
+        if (i>=argc) die("expected option value");
+        char *value=argv[i++];
+#ifdef KG_TRACE
+        if (!strcmp(flag,"--until") && !replay_until) {
+            replay_until=parse_until(value);
+#ifdef _WIN32
+            free(flag);
+            free(value);
+#endif
+            continue;
+        }
+#endif
+        if (!strcmp(flag,"--record") || !strcmp(flag,"--replay")) {
 #ifndef KG_TRACE
             die("rebuild with --with-replay to record or replay");
 #else
             if (trace_path) die("duplicate trace option");
-            replaying=!strcmp(argv[i],"--replay");
-            if (replaying && argc!=3) die("replay takes no grants");
-            trace_path=argv[i+1];
-#ifdef _WIN32
-            free(argv[i]);
+            replaying=!strcmp(flag,"--replay");
+            trace_path=value;
 #endif
-            continue;
-#endif
+        } else {
+            if (path_type(value)!=KG_DIRECTORY) die("expected a grant directory");
+            if (!strcmp(flag,"--allow-read") && !read_root) read_root=value;
+            else if (!strcmp(flag,"--allow-write") && !write_root) write_root=value;
+            else die("expected --allow-read DIR or --allow-write DIR once each");
         }
-        if (path_type(argv[i+1])!=KG_DIRECTORY) die("expected a grant directory");
-        if (!strcmp(argv[i],"--allow-read") && !read_root) read_root=argv[i+1];
-        else if (!strcmp(argv[i],"--allow-write") && !write_root) write_root=argv[i+1];
-        else die("expected --allow-read DIR or --allow-write DIR once each");
 #ifdef _WIN32
-        free(argv[i]);
+        free(flag);
 #endif
     }
 #ifdef _WIN32
@@ -160,6 +191,8 @@ static __attribute__((cold,noinline)) void startup(int argc, char **argv) {
     atexit(free_grants);
 #endif
 #ifdef KG_TRACE
+    if ((replay_step || replay_until) && !replaying) die("--step and --until require --replay");
+    if (replaying && (read_root || write_root)) die("replay takes no grants");
     if (trace_path) {
         if (replaying && path_type(trace_path)!=KG_REGULAR) die("expected regular trace");
         trace_file=open_file(trace_path,!replaying);

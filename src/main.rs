@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+mod check_server;
 mod direct;
 mod embedded;
 mod format_cli;
@@ -39,14 +40,18 @@ Krygo — a native programming language with checked effects
   krygo bench [PATH] [--samples N] [--target BACKEND] [--json] [--report FILE]
   krygo lsp                         Start the language server over stdio
   krygo check [PATH] [--json] [--stdin|--buffers] [--incremental DIR]
+  krygo check-server [PATH]         Check or emit Wasm repeatedly over stdio
   krygo symbols [PATH] [--json] [--stdin|--buffers]  Index project declarations
   krygo definition FILE LINE COLUMN [--stdin|--buffers]  Find a declaration as JSON
   krygo fmt [--check] [PATH]        Format a source or project, or use --stdin
   krygo run [PATH] [OPTIONS]        Compile and run a program
-  krygo replay PATH LOG [--target host|rust|native]   Replay without file or network effects
+  krygo replay PATH LOG [--target host|rust|native] [--until N] [--step]
   krygo trace inspect LOG [--show-values]   List recorded events
   krygo trace diff LEFT RIGHT       Locate the first differing event
   krygo trace verify LOG            Check trace structure without execution
+  krygo trace stats LOG [--json]    Count events, bytes and recorded errors
+  krygo trace timeline LOG [--from N] [--limit N] [--json]
+  krygo trace export LOG --redacted [-o FILE]   Share a value-free JSON report
   krygo test [PATH]                 Run pure tests across all imports
   krygo build [PATH] [--tls] [--with-replay] [-o FILE]  Build an optimized native program
   krygo build --target object FILE [--header FILE] [-o FILE]
@@ -55,10 +60,10 @@ Krygo — a native programming language with checked effects
 Build, run and test accept --target rust (default), native, host, elf, pe, macho or wasm
 and --incremental DIR. Use --link FILE.o with native on Linux x86-64.
 PATH is a file or project directory, defaulting to the current directory.
-Run options are --record LOG, --allow-read DIR, --allow-write DIR and
---allow-net ORIGIN or --allow-listen IP:PORT (both repeatable).
+Run options are --record LOG, --allow-read DIR and --allow-write DIR.
+Repeat --allow-env KEY, --allow-net ORIGIN or --allow-listen IP:PORT as needed.
 Pass --tls-cert CHAIN.pem --tls-key KEY.pem to run a TLS server.
-File and network access are disabled by default.
+File, environment and network access are disabled by default.
 Native tries ELF (Linux x64), PE (Windows x64) or Mach-O (macOS ARM64), then host.
 Host needs GCC or Clang. Direct elf, pe, macho, object and wasm support scalar code.
 Traces contain full payloads.";
@@ -251,6 +256,7 @@ fn run(args: Vec<OsString>) -> Result<u8> {
             println!("{HELP}");
             return Ok(0);
         }
+        ("check-server", args) => return check_server::run(args),
         ("trace", args) => return trace::run(args),
         ("fmt", args) => return format_cli::run(args),
         ("workspace" | "bench" | "publish" | "outdated" | "doc" | "clean" | "lsp", args) => {
@@ -392,15 +398,33 @@ fn run(args: Vec<OsString>) -> Result<u8> {
         let [path, trace, options @ ..] = rest else {
             return Err(bad_args());
         };
-        match options {
-            [] => (),
-            [flag, target] if flag == "--target" => {
-                opts.target = Some(target.to_str().ok_or_else(bad_args)?.to_string())
-            }
-            _ => return Err(bad_args()),
-        }
         input = Some(Path::new(path));
         runtime_args.extend([std::ffi::OsStr::new("--replay"), trace.as_os_str()]);
+        let mut step = false;
+        let mut until = false;
+        let mut options = options.iter();
+        while let Some(flag) = options.next() {
+            match flag.to_str() {
+                Some("--target") if opts.target.is_none() => {
+                    let value = options
+                        .next()
+                        .and_then(|v| v.to_str())
+                        .ok_or_else(bad_args)?;
+                    opts.target = Some(value.to_owned());
+                }
+                Some("--until") if !until => {
+                    let value = options.next().ok_or_else(bad_args)?;
+                    trace::positive(value, "--until")?;
+                    runtime_args.extend([flag.as_os_str(), value.as_os_str()]);
+                    until = true;
+                }
+                Some("--step") if !step => step = true,
+                _ => return Err(bad_args()),
+            }
+        }
+        if step {
+            runtime_args.push(std::ffi::OsStr::new("--step"));
+        }
     } else if matches!(cmd, "check" | "symbols" | "run" | "test" | "build") {
         let mut iter = rest.iter();
         while let Some(arg) = iter.next() {
@@ -408,7 +432,7 @@ fn run(args: Vec<OsString>) -> Result<u8> {
                 (
                     "run",
                     "--allow-read" | "--allow-write" | "--allow-net" | "--allow-listen"
-                    | "--record",
+                    | "--allow-env" | "--record",
                 ) => {
                     let value = iter.next().ok_or_else(bad_args)?;
                     runtime_args.extend([arg.as_os_str(), value.as_os_str()]);
@@ -627,7 +651,7 @@ fn run(args: Vec<OsString>) -> Result<u8> {
         return Ok(0);
     }
     let code = if cmd == "check" && cache.enabled() {
-        let key = format!("check-6 {file:?} {packages:?}");
+        let key = format!("check-7 {file:?} {packages:?}");
         let previous = cache.check_record(key.as_bytes(), |prefix| {
             krygo::check_unchanged(root, &src, prefix, |id, name| read(Some(id), name))
         });
@@ -674,7 +698,7 @@ fn run(args: Vec<OsString>) -> Result<u8> {
                 (p, t)
             };
             if json {
-                let output=format!("{{\"ok\":false,\"file\":{},\"line\":{},\"column\":{},\"code\":\"{}\",\"message\":{}}}",json_string(&path.to_string_lossy()),d.at.line,d.at.column,d.code,json_string(&d.message));
+                let output = diagnostic_json(path, &d);
                 if let Some(key) =
                     failures.filter(|_| d.code != "E080" && names.len() == imports.len())
                 {
@@ -727,6 +751,17 @@ fn checked(file: &Path, json: bool) -> Result<u8> {
         println!("checked {}", file.display())
     }
     Ok(0)
+}
+
+fn diagnostic_json(path: &Path, d: &krygo::Diagnostic) -> String {
+    format!(
+        "{{\"ok\":false,\"file\":{},\"line\":{},\"column\":{},\"code\":\"{}\",\"message\":{}}}",
+        json_string(&path.to_string_lossy()),
+        d.at.line,
+        d.at.column,
+        d.code,
+        json_string(&d.message)
+    )
 }
 
 fn json_string(value: &str) -> String {

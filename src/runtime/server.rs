@@ -213,7 +213,7 @@ fn read_fragment(
     }
 }
 
-fn receive_frame<const EXTENDED: bool>(
+fn receive_frame<const EXTENDED: bool, const BUFFERED: bool>(
     stream: &mut Connection,
     spare: String,
     carry: &mut Vec<u8>,
@@ -228,7 +228,11 @@ fn receive_frame<const EXTENDED: bool>(
     // in place. A live handler only needs the parsed fields, while a
     // recording still needs the exact frame, including header spelling.
     if EXTENDED {
-        buf.append(carry);
+        if buf.capacity() == 0 {
+            buf = std::mem::take(carry);
+        } else {
+            buf.append(carry);
+        }
     }
     let mut initial = if !EXTENDED && live {
         read_fragment(stream, bytes, false)?.ok_or(400u16)?
@@ -298,6 +302,12 @@ fn receive_frame<const EXTENDED: bool>(
             }
             required = Some((req, start, length))
         }
+        // A dispatcher may parse an already-buffered frame without
+        // waiting on the client. A worker resumes incomplete frames.
+        if BUFFERED {
+            *carry = buf;
+            return Ok(None);
+        }
         offset = buf.len().saturating_sub(3);
         let Some(n) = read_fragment(stream, bytes, idle && buf.is_empty())? else {
             return Ok(None);
@@ -344,6 +354,10 @@ enum Handler {
 struct ReplyBuffers {
     headers: Cell<BTreeMap<String, String>>,
     body: Cell<String>,
+    // Control is local to the active handler. Tasks and batch workers
+    // receive their own runtime, even when executed inline.
+    deadline: Cell<Option<Instant>>,
+    stopping: Cell<bool>,
 }
 impl ReplyBuffers {
     fn body(&self, text: &str) -> String {
@@ -526,35 +540,91 @@ impl Runtime {
             body,
         )
     }
+    fn http_cancelled(&self) -> bool {
+        let value = self.event("server.cancelled", || {
+            let cancelled = self.reply_buffers.stopping.get()
+                || self
+                    .reply_buffers
+                    .deadline
+                    .get()
+                    .is_some_and(|end| Instant::now() >= end);
+            if cancelled {
+                "1".into()
+            } else {
+                "0".into()
+            }
+        });
+        let cancelled = match value.as_str() {
+            "1" => true,
+            "0" => false,
+            _ => fail("invalid cancellation flag in trace"),
+        };
+        self.completed();
+        cancelled
+    }
+    fn http_shutdown(&self) -> bool {
+        self.reply_buffers.deadline.get().is_some() && !self.reply_buffers.stopping.replace(true)
+    }
     fn serve(&self, addr: String, limit: i64, handler: Handler) -> Result<i64, String> {
         if limit < 0 {
             return Err("expected a non-negative request count".into());
         }
         let mut socket = None;
+        let mut pool = None;
+        let mut handler_time = Duration::from_secs(10);
+        let live = matches!(*self.trace.borrow(), Trace::Live);
         self.exchange("server.bind", &[&addr, &limit.to_string()], || {
             let address = addr.parse::<SocketAddr>().map_err(|_| "expected IP:PORT")?;
             if !self.listeners.contains(&address) {
                 return Err("Listen denied: pass --allow-listen IP:PORT".into());
             }
+            let workers = http_setting("KRYGO_HTTP_WORKERS", 32)?;
+            let queue = http_setting("KRYGO_HTTP_QUEUE", 1024)?;
+            let idle = http_setting("KRYGO_HTTP_IDLE_TIMEOUT_MS", 300_000)?;
+            if let Some(ms) = http_setting("KRYGO_HTTP_HANDLER_TIMEOUT_MS", 300_000)? {
+                handler_time = Duration::from_millis(ms as u64);
+            }
             let listener = TcpListener::bind(address).map_err(|e| e.to_string())?;
             let local = listener.local_addr().map_err(|e| e.to_string())?;
+            if workers.is_some() || queue.is_some() || idle.is_some() {
+                pool = Some(
+                    HttpPool::new(
+                        listener,
+                        workers.unwrap_or(1),
+                        queue.unwrap_or(64),
+                        Duration::from_millis(idle.unwrap_or(10_000) as u64),
+                        !matches!(handler, Handler::Once(_)),
+                        live,
+                    )
+                    .map_err(|e| format!("HTTP pool: {e}"))?,
+                );
+            } else {
+                socket = Some(listener);
+            }
             eprintln!("krygo: listening on {}://{local}", self.transport.scheme());
-            socket = Some(listener);
             Ok(String::new())
         })?;
         // Specialize framing and connection management once per listener.
         // Ordinary serve never needs a pipeline, idle reads or chunk parsing.
-        match handler {
-            Handler::Once(_) => self.serve_loop::<false>(socket, limit, handler),
-            _ => self.serve_loop::<true>(socket, limit, handler),
-        }
+        let result = match handler {
+            Handler::Once(_) => {
+                self.serve_loop::<false>(socket, pool, limit, handler, handler_time)
+            }
+            _ => self.serve_loop::<true>(socket, pool, limit, handler, handler_time),
+        };
+        self.reply_buffers.deadline.set(None);
+        self.reply_buffers.stopping.set(false);
+        result
     }
     fn serve_loop<const EXTENDED: bool>(
         &self,
         socket: Option<TcpListener>,
+        mut pool: Option<HttpPool>,
         limit: i64,
         handler: Handler,
+        handler_time: Duration,
     ) -> Result<i64, String> {
+        let server_site = self.effect_site.get();
         let live = matches!(*self.trace.borrow(), Trace::Live);
         let mut wire = String::new();
         let mut buffers = RequestBuffers::default();
@@ -574,7 +644,16 @@ impl Runtime {
         let mut probe_interval = 4;
         while limit == 0 || served < limit {
             let mut parsed = None;
+            self.effect_site.set(server_site);
             let frame = self.exchange("server.request", &[], || loop {
+                if let Some(pool) = &mut pool {
+                    let (session, frame) = pool.next(&self.transport, &mut buffers, &mut bytes)?;
+                    connection = Some(session.stream);
+                    carry = session.carry;
+                    let (data, request) = frame.map_err(|code| code.to_string())?;
+                    parsed = Some(request);
+                    return Ok(data);
+                }
                 let idle = EXTENDED && connection.is_some();
                 if !idle {
                     let stream = socket
@@ -588,7 +667,7 @@ impl Runtime {
                 if idle {
                     stream.restart()
                 }
-                let result = receive_frame::<EXTENDED>(
+                let result = receive_frame::<EXTENDED, false>(
                     stream,
                     std::mem::take(&mut wire),
                     &mut carry,
@@ -643,9 +722,13 @@ impl Runtime {
                             s.split(',').any(|x| x.trim().eq_ignore_ascii_case("close"))
                         });
                     wire = data;
+                    self.reply_buffers
+                        .deadline
+                        .set(Some(Instant::now() + handler_time));
                     match handler {
                         Handler::Once(route) | Handler::Persistent(route) => {
                             let reply = route(self, &request);
+                            keep &= !self.reply_buffers.stopping.get();
                             completed = Some(request);
                             (Some(reply), head)
                         }
@@ -697,6 +780,20 @@ impl Runtime {
             loop {
                 // Store the exact bytes and delivery outcome for each write.
                 let last = producer.is_none();
+                self.effect_site.set(server_site);
+                // Live final writes can complete on a worker. Recordings
+                // and generators observe delivery before the next effect.
+                if last && live {
+                    if let Some(pool) = &mut pool {
+                        let session = HttpSession {
+                            stream: connection.take().unwrap(),
+                            carry: std::mem::take(&mut carry),
+                            reused: true,
+                        };
+                        pool.finish(session, &mut wire, keep, rejected)?;
+                        break;
+                    }
+                }
                 let delivered = self.exchange("server.reply", &[&wire], || {
                     if last && !keep {
                         connection.take().unwrap().send(wire.as_bytes(), rejected)
@@ -714,6 +811,7 @@ impl Runtime {
                     break;
                 };
                 let part = generate(self, request, index);
+                keep &= !self.reply_buffers.stopping.get();
                 wire.clear();
                 if part.is_empty() {
                     wire.push_str("0\r\n\r\n");
@@ -739,10 +837,23 @@ impl Runtime {
                 connection = None;
                 carry.clear()
             }
+            if let (Some(pool), true) = (&mut pool, keep) {
+                if let Some(stream) = connection.take() {
+                    pool.park(HttpSession {
+                        stream,
+                        carry: std::mem::take(&mut carry),
+                        reused: true,
+                    })?;
+                }
+            }
             if wire.capacity() > HEADER_LIMIT {
                 wire = String::new()
             }
+            self.reply_buffers.deadline.set(None);
             served += 1;
+            if self.reply_buffers.stopping.get() {
+                break;
+            }
         }
         Ok(served)
     }

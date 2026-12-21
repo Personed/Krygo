@@ -101,6 +101,11 @@
       {
         "command": "krygo.trace",
         "title": "Krygo: Inspect Recording (Redacted)"
+      },
+      {
+        "command": "krygo.timeline",
+        "title": "Krygo: View Recording Timeline (Redacted)",
+        "enablement": "isWorkspaceTrusted"
       }
     ],
     "menus": {
@@ -115,6 +120,10 @@
         {
           "command": "krygo.trace",
           "when": "resourceExtname == .ktr"
+        },
+        {
+          "command": "krygo.timeline",
+          "when": "resourceExtname == .ktr && isWorkspaceTrusted"
         }
       ]
     },

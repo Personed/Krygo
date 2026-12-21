@@ -3,7 +3,7 @@
 use sha2::{Digest, Sha256};
 
 const BASE: u64 = 1 << 32;
-const PAGE: usize = 16 * 1024;
+pub(super) const PAGE: usize = 16 * 1024;
 pub(super) const START: usize = 4096;
 const IMPORTS: [&str; 3] = ["_write", "_exit", "___error"];
 
@@ -39,13 +39,19 @@ fn segment(
     size: usize,
     prot: usize,
     sections: &[Section],
+    arena: usize,
 ) {
     words(v, &[0x19, 72 + 80 * sections.len()]);
     name(v, seg);
     let (addr, vm_size) = if seg == "__PAGEZERO" {
         (0, BASE)
     } else {
-        (BASE + offset as u64, size.next_multiple_of(PAGE) as u64)
+        let shift = if seg == "__LINKEDIT" { arena } else { 0 };
+        let extra = if seg == "__DATA" { arena } else { 0 };
+        (
+            BASE + (offset + shift) as u64,
+            (size.next_multiple_of(PAGE) + extra) as u64,
+        )
     };
     for n in [addr, vm_size, offset as u64, size as u64] {
         v.extend(n.to_le_bytes());
@@ -56,7 +62,8 @@ fn segment(
         name(v, seg);
         v.extend((BASE + s.offset as u64).to_le_bytes());
         v.extend((s.size as u64).to_le_bytes());
-        words(v, &[s.offset, s.align, 0, 0, s.flags, 0, 0, 0]);
+        let file_offset = if s.flags == 1 { 0 } else { s.offset };
+        words(v, &[file_offset, s.align, 0, 0, s.flags, 0, 0, 0]);
     }
 }
 
@@ -116,7 +123,8 @@ fn sign(out: &mut Vec<u8>, text_size: usize) {
     debug_assert_eq!(out.len(), limit + size);
 }
 
-pub(super) fn executable(code: &[u8], literals: &[u8]) -> Vec<u8> {
+pub(super) fn executable(code: &[u8], literals: &[u8], has_arena: bool) -> Vec<u8> {
+    let arena = if has_arena { super::ARENA_SIZE } else { 0 };
     let data = got(code.len() + literals.len());
     let link = data + PAGE;
     // BIND_OPCODE: libSystem (ordinal 1), pointer, segment 2 + 0.
@@ -152,7 +160,7 @@ pub(super) fn executable(code: &[u8], literals: &[u8]) -> Vec<u8> {
     let sizeofcmds = out.len();
     words(&mut out, &[0, 0x200085, 0]);
     let commands_start = out.len();
-    segment(&mut out, "__PAGEZERO", 0, 0, 0, &[]);
+    segment(&mut out, "__PAGEZERO", 0, 0, 0, &[], 0);
     segment(
         &mut out,
         "__TEXT",
@@ -175,22 +183,34 @@ pub(super) fn executable(code: &[u8], literals: &[u8]) -> Vec<u8> {
                 flags: 0,
             },
         ],
+        0,
     );
+    let mut writable = vec![Section {
+        name: "__got",
+        offset: data,
+        size: 8 * IMPORTS.len(),
+        align: 3,
+        flags: 6,
+    }];
+    if has_arena {
+        writable.push(Section {
+            name: "__bss",
+            offset: data + PAGE,
+            size: arena,
+            align: 3,
+            flags: 1,
+        });
+    }
+    segment(&mut out, "__DATA", data, PAGE, 3, &writable, arena);
     segment(
         &mut out,
-        "__DATA",
-        data,
-        PAGE,
-        3,
-        &[Section {
-            name: "__got",
-            offset: data,
-            size: 8 * IMPORTS.len(),
-            align: 3,
-            flags: 6,
-        }],
+        "__LINKEDIT",
+        link,
+        info.len() + sig,
+        1,
+        &[],
+        arena,
     );
-    segment(&mut out, "__LINKEDIT", link, info.len() + sig, 1, &[]);
     words(
         &mut out,
         &[0x80000022, 48, 0, 0, link, bind_size, 0, 0, 0, 0, 0, 0],

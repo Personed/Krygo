@@ -102,6 +102,10 @@ fn generic(p: &ast::Generic) -> Generic {
     }
 }
 impl Symbols {
+    pub fn function(&self, symbol: &str) -> Option<&Signature> {
+        self.functions.get(self.access.function(symbol)?)
+    }
+
     pub fn data(&self, name: &str) -> Option<&Data> {
         self.data.iter().find(|d| d.name == name)
     }
@@ -296,6 +300,7 @@ impl Symbols {
                 unique(&mut seen, e)?;
                 effects.push(match e.text.as_str() {
                     "Clock" => Effect::Clock,
+                    "Env" => Effect::Env,
                     "Console" => Effect::Console,
                     "FileRead" => Effect::FileRead,
                     "FileWrite" => Effect::FileWrite,
@@ -306,7 +311,7 @@ impl Symbols {
                         return Err(e.at.error(
                             "E023",
                             format!(
-                                "unknown effect '{}', expected Console, Clock, FileRead, FileWrite, Network, Listen or Foreign",
+                                "unknown effect '{}', expected Console, Clock, Env, FileRead, FileWrite, Network, Listen or Foreign",
                                 e.text
                             ),
                         ))

@@ -149,6 +149,10 @@ struct Runtime {
     trace: RefCell<Trace>,
     index: Cell<usize>,
     effect_site: Cell<Option<(usize, usize)>>,
+    step: Cell<bool>,
+    until: usize,
+    deadline: WorkerDeadline,
+    env_keys: Vec<String>,
     read_root: Option<PathBuf>,
     write_root: Option<PathBuf>,
     origins: Vec<String>,
@@ -160,9 +164,13 @@ struct Runtime {
 }
 
 fn encode(s: &str) -> String {
+    hex_encode(s.as_bytes())
+}
+
+fn hex_encode(s: &[u8]) -> String {
     let mut result = String::with_capacity(s.len() * 2);
     const HEX: &[u8; 16] = b"0123456789abcdef";
-    for byte in s.bytes() {
+    for &byte in s {
         result.push(HEX[(byte >> 4) as usize] as char);
         result.push(HEX[(byte & 15) as usize] as char);
     }
@@ -170,6 +178,10 @@ fn encode(s: &str) -> String {
 }
 
 fn decode(s: &str) -> Option<String> {
+    String::from_utf8(hex_decode(s)?).ok()
+}
+
+fn hex_decode(s: &str) -> Option<Vec<u8>> {
     fn nibble(b: u8) -> Option<u8> {
         match b {
             b'0'..=b'9' => Some(b - b'0'),
@@ -185,7 +197,7 @@ fn decode(s: &str) -> Option<String> {
     for pair in s.as_bytes().chunks_exact(2) {
         bytes.push(nibble(pair[0])? << 4 | nibble(pair[1])?);
     }
-    String::from_utf8(bytes).ok()
+    Some(bytes)
 }
 
 impl Runtime {
@@ -214,6 +226,10 @@ impl Runtime {
             trace: RefCell::new(Trace::Live),
             index: Cell::new(0),
             effect_site: Cell::new(None),
+            step: Cell::new(false),
+            until: 0,
+            deadline: Default::default(),
+            env_keys: vec![],
             read_root: None,
             write_root: None,
             origins: vec![],
@@ -237,9 +253,9 @@ impl Runtime {
     #[cold]
     fn configured(mut args: std::env::ArgsOs) -> Self {
         let count = args.len();
-        if count % 2 != 0 {
-            fail("expected flag and value pairs")
-        }
+        let mut step = false;
+        let mut until = 0;
+        let mut env_keys = vec![];
         let mut read_root = None;
         let mut write_root = None;
         let mut origins = vec![];
@@ -250,11 +266,34 @@ impl Runtime {
         let mut log = None;
         while let Some(option) = args.next() {
             let flag = option.to_str().unwrap_or("");
-            let value = args.next().expect("checked flag pairs");
+            if flag == "--step" && !step {
+                step = true;
+                continue;
+            }
+            let value = args.next().unwrap_or_else(|| fail("expected option value"));
             let path = Path::new(&value);
             match flag {
+                "--until" if until == 0 => {
+                    until = value
+                        .to_str()
+                        .filter(|s| s.bytes().all(|c| c.is_ascii_digit()))
+                        .and_then(|s| s.parse::<usize>().ok())
+                        .filter(|n| *n > 0)
+                        .unwrap_or_else(|| fail("expected a positive event number for --until"));
+                }
                 "--record" | "--replay" if log.is_none() => {
                     log = Some((flag == "--replay", PathBuf::from(value)))
+                }
+                "--allow-env" => {
+                    let name = value.to_str().unwrap_or("");
+                    if name.is_empty()
+                        || !name.bytes().enumerate().all(|(i, b)| {
+                            b == b'_' || b.is_ascii_alphabetic() || (i != 0 && b.is_ascii_digit())
+                        })
+                    {
+                        fail("expected --allow-env KEY with a portable variable name")
+                    }
+                    env_keys.push(name.to_owned());
                 }
                 "--allow-read" if read_root.is_none() => read_root = Some(grant_root(path)),
                 "--allow-write" if write_root.is_none() => write_root = Some(grant_root(path)),
@@ -281,6 +320,9 @@ impl Runtime {
                 _ => fail(format_args!("unknown or duplicate option {flag}")),
             }
         }
+        if (step || until > 0) && !matches!(log, Some((true, _))) {
+            fail("--step and --until require --replay")
+        }
         let transport = Transport::configure(cert, key, matches!(log, Some((true, _))));
         let trace = match log {
             None => Trace::Live,
@@ -299,7 +341,7 @@ impl Runtime {
                 recording = Some(io_or_fail(path.canonicalize()));
                 Trace::Record(file)
             }
-            Some((true, path)) if count == 2 => {
+            Some((true, path)) if count == 2 + usize::from(step) + 2 * usize::from(until > 0) => {
                 let file = File::open(&path)
                     .unwrap_or_else(|e| fail(format_args!("cannot open trace {path:?}: {e}")));
                 let mut lines = BufReader::new(file).lines();
@@ -314,6 +356,10 @@ impl Runtime {
             trace: RefCell::new(trace),
             index: Cell::new(0),
             effect_site: Cell::new(None),
+            step: Cell::new(step),
+            until,
+            deadline: Default::default(),
+            env_keys,
             read_root,
             write_root,
             origins,
@@ -322,6 +368,43 @@ impl Runtime {
             reply_buffers: Default::default(),
             transport,
             recording,
+        }
+    }
+
+    #[cold]
+    fn stop_replay(count: usize) -> ! {
+        io_or_fail(io::stdout().flush());
+        let unit = if count == 1 { "event" } else { "events" };
+        eprintln!("replay stopped after {count} {unit} (partial replay)");
+        std::process::exit(0)
+    }
+
+    // Call after the operation has checked its arguments and any output.
+    #[inline]
+    fn completed(&self) {
+        if self.until != 0 && self.index.get() == self.until {
+            Self::stop_replay(self.until)
+        }
+    }
+
+    #[cold]
+    fn prompt(&self, id: usize, kind: &str) {
+        eprint!("event {id} {kind}");
+        if let Some((line, col)) = self.effect_site.get() {
+            eprint!(" at line {line}:{col}");
+        }
+        loop {
+            eprintln!(" [Enter] step  [c] continue  [q] quit");
+            let mut command = String::new();
+            if io_or_fail(io::stdin().read_line(&mut command)) == 0 {
+                fail("unexpected end of replay commands")
+            }
+            match command.trim_end_matches(['\r', '\n']) {
+                "" => return,
+                "c" => return self.step.set(false),
+                "q" => Self::stop_replay(id - 1),
+                _ => eprint!("unknown replay command"),
+            }
         }
     }
 
@@ -382,6 +465,9 @@ impl Runtime {
                 value.to_owned()
             }
             Trace::Replay(lines) => {
+                if self.step.get() && kind != "end" {
+                    self.prompt(id, kind);
+                }
                 let line = io_or_fail(lines.next().transpose()).unwrap_or_else(|| {
                     fail(format_args!("trace ended before event {id} ({kind})"))
                 });
@@ -425,13 +511,21 @@ impl Runtime {
                 self.index.get()
             ))
         });
-        if let Some(s) = value.strip_prefix('+') {
+        let result = if let Some(s) = value.strip_prefix('+') {
+            if !trace_success(kind, s) {
+                self.replay_mismatch(format_args!(
+                    "invalid {kind} trace result at event {}",
+                    self.index.get()
+                ))
+            }
             Ok(s.to_owned())
         } else if let Some(e) = value.strip_prefix('-') {
             Err(e.to_owned())
         } else {
             fail(format_args!("invalid {kind} trace result"))
-        }
+        };
+        self.completed();
+        result
     }
 
     fn output(&self, s: String) {
@@ -442,18 +536,24 @@ impl Runtime {
             ));
         }
         io_or_fail(writeln!(io::stdout().lock(), "{s}"));
+        self.completed();
     }
 
     fn now_ms(&self) -> i64 {
-        self.event("clock", || {
+        let timestamp = self.event("clock", || {
             SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .unwrap_or_else(|_| fail("system clock precedes the Unix epoch"))
                 .as_millis()
                 .to_string()
-        })
-        .parse()
-        .unwrap_or_else(|_| fail("invalid timestamp in trace"))
+        });
+        let ms = timestamp
+            .parse::<i64>()
+            .ok()
+            .filter(|_| timestamp.bytes().all(|b| b.is_ascii_digit()))
+            .unwrap_or_else(|| fail("invalid timestamp in trace"));
+        self.completed();
+        ms
     }
     fn finish(&self) {
         self.effect_site.set(None);
@@ -464,6 +564,9 @@ impl Runtime {
             Trace::Replay(lines) => {
                 if io_or_fail(lines.next().transpose()).is_some() {
                     fail("unexpected data after trace terminator");
+                }
+                if self.until > 0 {
+                    fail("--until is past the last recorded event")
                 }
                 eprintln!("replay verified ({} events)", self.index.get() - 1);
             }

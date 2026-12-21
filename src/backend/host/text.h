@@ -230,6 +230,7 @@ static V k_print_text(V v) {
     check_output(bytes(v),byte_length(v));
     if (fwrite(bytes(v),1,byte_length(v),stdout)!=byte_length(v) ||
         putchar('\n')==EOF || fflush(stdout)) die("console write failed");
+    completed_event();
     return unit();
 }
 #ifdef KG_MATH

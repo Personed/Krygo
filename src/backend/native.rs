@@ -50,6 +50,8 @@ impl Plan {
                     }
                     Step::Calc(d, ..)
                     | Step::Select(d, ..)
+                    | Step::Load(d, ..)
+                    | Step::Address(d, _)
                     | Step::Copy(d, _)
                     | Step::Call(Some(d), ..)
                     | Step::Const(d, _)
@@ -80,7 +82,12 @@ impl Plan {
                 Step::Const(d, n) => (*d, Value::Literal(*n)),
                 Step::Calc(d, op, ..) => {
                     let next = match body.get(i + 1) {
-                        Some(Step::If(s, ..) | Step::Check(s) | Step::Select(_, s, ..)) => Some(*s),
+                        Some(
+                            Step::If(s, ..)
+                            | Step::Check(s)
+                            | Step::Capacity(s)
+                            | Step::Select(_, s, ..),
+                        ) => Some(*s),
                         None => test,
                         _ => None,
                     };
@@ -89,9 +96,11 @@ impl Plan {
                         && matches!(op.as_str(), "==" | "!=" | "<" | "<=" | ">" | ">=");
                     (*d, if flags { Value::Flags } else { Value::Stored })
                 }
-                Step::Copy(d, _) | Step::Call(Some(d), ..) | Step::Select(d, ..) => {
-                    (*d, Value::Stored)
-                }
+                Step::Copy(d, _)
+                | Step::Call(Some(d), ..)
+                | Step::Select(d, ..)
+                | Step::Load(d, ..)
+                | Step::Address(d, _) => (*d, Value::Stored),
                 Step::If(_, yes, no) => {
                     self.visit(yes, None, reads);
                     self.visit(no, None, reads);

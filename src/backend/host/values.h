@@ -273,10 +273,12 @@ static V k_math_sqrt(V x) {
 
 #ifdef KG_TRACE
 static void check_output(const char *,size_t);
+static void completed_event(void);
 static FILE *trace_file;
 #else
 static FILE *const trace_file=NULL;
 #define check_output(s,n) ((void)0)
+#define completed_event() ((void)0)
 #endif
 static V k_print_int(V v) {
     if (trace_file) {
@@ -285,11 +287,13 @@ static V k_print_int(V v) {
         check_output(buf,(size_t)len);
     }
     if (printf("%" PRId64 "\n",v.i)<0 || fflush(stdout)) die("console write failed");
+    completed_event();
     return unit();
 }
 static V k_print_bool(V v) {
     check_output(v.i?"true":"false",v.i?4:5);
     if (puts(v.i ? "true" : "false")==EOF || fflush(stdout)) die("console write failed");
+    completed_event();
     return unit();
 }
 static V k_count(V v) { return integer((int64_t)count(v)); }

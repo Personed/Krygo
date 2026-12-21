@@ -266,9 +266,50 @@ impl Code {
                     }
                 }
                 Step::Return(v) => self.ret(*v),
-                Step::Check(s) => {
+                Step::Address(d, address) => {
+                    let target = if matches!(address, Address::Arena) {
+                        ARENA
+                    } else {
+                        DATA
+                    };
+                    self.reference(&[0x48, 0x8d, 0x05], target); // lea rax,[rip+rel32]
+                    if let Address::Literal(offset) = address {
+                        self.immediate(0, 0, *offset as i32);
+                    }
+                    self.save(*d);
+                }
+                Step::Load(d, ptr, width) => {
+                    self.load(0, *ptr);
+                    self.emit(match width {
+                        Width::Byte => &[0x0f, 0xb6, 0x00], // movzx eax,byte [rax]
+                        Width::Word => &[0x48, 0x8b, 0x00],
+                    });
+                    self.save(*d);
+                }
+                Step::Store(ptr, value, width) => {
+                    self.load(0, *ptr);
+                    self.load(1, *value);
+                    self.emit(match width {
+                        Width::Byte => &[0x88, 0x08], // mov [rax],cl
+                        Width::Word => &[0x48, 0x89, 0x08],
+                    });
+                }
+                Step::Span(ptr, len) => {
+                    self.load(6, *ptr);
+                    self.load(2, *len);
+                    self.emit(&[0x48, 0x85, 0xd2, 0x74, 5]); // empty writes are a no-op
+                    self.reference(&[0xe8], WRITE);
+                }
+                Step::Check(s) | Step::Capacity(s) => {
                     let cc = self.condition(*s);
-                    self.reference(&[0x0f, 0x80 | (cc ^ 1)], ASSERT);
+                    self.reference(
+                        &[0x0f, 0x80 | (cc ^ 1)],
+                        if matches!(op, Step::Check(_)) {
+                            ASSERT
+                        } else {
+                            LIMIT
+                        },
+                    );
                 }
                 Step::If(s, yes, no) => {
                     let skip = self.unless(*s);
@@ -428,7 +469,7 @@ pub(super) fn encode(unit: &Unit, backend: Backend, cache: &mut dyn CodeCache) -
             layout.push((0, 0));
             continue;
         }
-        let part = fragment("sysv6", f, unit.functions.len(), cache, || {
+        let part = fragment("sysv7", f, unit.functions.len(), cache, || {
             let c = Code::function(f);
             Fragment {
                 bytes: c.b,
@@ -448,9 +489,10 @@ pub(super) fn encode(unit: &Unit, backend: Backend, cache: &mut dyn CodeCache) -
     let number = unit.numbers.then(|| code.number());
     let arith = needs_arith.then(|| code.error(b"krygo: integer overflow or division by zero\n"));
     let assertion = needs_assert.then(|| code.error(b"krygo: assertion failed\n"));
+    let limit = unit.arena.then(|| code.error(LIMIT_MESSAGE));
     let data = code.b.len();
     code.emit(&unit.text);
-    if code.b.len() > i32::MAX as usize {
+    if code.b.len() > i32::MAX as usize - 4096 {
         return Err(Pos {
             file: 0,
             line: 1,
@@ -461,6 +503,8 @@ pub(super) fn encode(unit: &Unit, backend: Backend, cache: &mut dyn CodeCache) -
     let mut unresolved = vec![];
     for (at, id) in std::mem::take(&mut code.refs) {
         let address = match id {
+            ARENA => elf::arena(code.b.len()),
+            LIMIT => limit.unwrap(),
             DATA => data,
             WRITE => write.unwrap(),
             NUMBER => number.unwrap(),
@@ -475,7 +519,7 @@ pub(super) fn encode(unit: &Unit, backend: Backend, cache: &mut dyn CodeCache) -
         code.patch(at, address);
     }
     Ok(if backend == Backend::Native {
-        elf::executable(&code.b)
+        elf::executable(&code.b, unit.arena)
     } else {
         elf::object(unit, &code.b, &layout, &unresolved)
     })

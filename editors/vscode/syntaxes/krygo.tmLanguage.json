@@ -35,7 +35,7 @@
     },
     {
       "name": "storage.modifier.effect.krygo",
-      "match": "\\b(Console|Clock|FileRead|FileWrite|Network|Listen|Foreign)\\b"
+      "match": "\\b(Console|Clock|Env|FileRead|FileWrite|Network|Listen|Foreign)\\b"
     },
     {
       "name": "constant.language.krygo",

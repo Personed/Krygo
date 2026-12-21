@@ -6,6 +6,30 @@ use std::sync::{
 };
 use std::thread::JoinHandle;
 
+// The timed batch owns one monotonic budget for all of its waves. During
+// replay the trace supplies every decision, including polls inside workers.
+#[derive(Clone, Copy)]
+struct TaskDeadline {
+    start: Option<std::time::Instant>,
+    duration: std::time::Duration,
+}
+type WorkerDeadline = Option<TaskDeadline>;
+
+impl TaskDeadline {
+    fn expired(self, rt: &Runtime, kind: &str) -> bool {
+        let elapsed = || self.start.unwrap().elapsed() >= self.duration;
+        if matches!(*rt.trace.borrow(), Trace::Live) {
+            return elapsed();
+        }
+        let value = rt.event(kind, || elapsed().to_string());
+        let expired = value
+            .parse()
+            .unwrap_or_else(|_| fail("invalid task deadline event"));
+        rt.completed();
+        expired
+    }
+}
+
 static ACTIVE_TASKS: AtomicUsize = AtomicUsize::new(0);
 fn worker_budget() -> usize {
     static LIMIT: OnceLock<usize> = OnceLock::new();
@@ -110,6 +134,9 @@ impl Runtime {
         task.0.cancel.store(true, Ordering::Release);
     }
     fn task_cancelled(&self) -> bool {
+        if let Some(deadline) = self.deadline {
+            return deadline.expired(self, "task.cancelled");
+        }
         CANCELLATION.with_borrow(|flag| flag.as_ref().is_some_and(|x| x.load(Ordering::Acquire)))
     }
     fn task_join<T: Clone>(&self, task: Data_Task<T>) -> T {
@@ -144,8 +171,9 @@ fn parallel_map<T: Send + 'static, U: Clone + Send + 'static>(
 }
 
 impl Runtime {
-    fn batch_worker(&self) -> Runtime {
+    fn batch_worker(&self, deadline: WorkerDeadline) -> Runtime {
         let mut child = Runtime::live();
+        child.deadline = deadline;
         child.read_root = self.read_root.clone();
         child.origins = self.origins.clone();
         child.recording = self.recording.clone();
@@ -190,6 +218,7 @@ impl Runtime {
             limit,
             worker,
             "batch",
+            None,
             Ok::<_, std::convert::Infallible>,
         )
         .unwrap()
@@ -201,7 +230,46 @@ impl Runtime {
         limit: i64,
         worker: fn(&Runtime, T) -> Result<U, E>,
     ) -> Result<Vec<U>, E> {
-        self.task_waves(items, limit, worker, "try_map", std::convert::identity)
+        self.task_waves(
+            items,
+            limit,
+            worker,
+            "try_map",
+            None,
+            std::convert::identity,
+        )
+    }
+
+    fn task_batch_until<T: Send + 'static, U: Send + 'static>(
+        &self,
+        items: Vec<T>,
+        limit: i64,
+        worker: fn(&Runtime, T) -> Option<U>,
+    ) -> Option<Vec<U>> {
+        self.task_waves(items, limit, worker, "batch_until", None, |value| {
+            value.ok_or(())
+        })
+        .ok()
+    }
+
+    fn task_batch_timeout<T: Send + 'static, U: Send + 'static>(
+        &self,
+        items: Vec<T>,
+        limit: i64,
+        ms: i64,
+        worker: fn(&Runtime, T) -> U,
+    ) -> Result<Vec<U>, String> {
+        if ms < 0 {
+            return Err("negative batch timeout".into());
+        }
+        self.task_waves(
+            items,
+            limit,
+            worker,
+            "batch_timeout",
+            Some((ms, "batch deadline exceeded".into())),
+            Ok,
+        )
     }
 
     // Logical wave boundaries must not depend on the number of CPUs. Join
@@ -212,23 +280,52 @@ impl Runtime {
         limit: i64,
         worker: fn(&Runtime, T) -> U,
         operation: &str,
+        timeout: Option<(i64, E)>,
         unpack: fn(U) -> Result<V, E>,
     ) -> Result<Vec<V>, E> {
         let width = limit.clamp(1, 32) as usize;
-        let header = format!("{operation}:{}:{limit}", items.len());
+        let mut header = format!("{operation}:{}:{limit}", items.len());
+        let deadline = timeout.as_ref().map(|(ms, _)| {
+            write!(header, ":{ms}").unwrap();
+            let replay = matches!(
+                *self.trace.borrow(),
+                Trace::Replay(_) | Trace::Playback { .. }
+            );
+            TaskDeadline {
+                start: (!replay).then(std::time::Instant::now),
+                duration: std::time::Duration::from_millis(*ms as u64),
+            }
+        });
         if self.event("task.batch", || header.clone()) != header {
-            fail("task batch arguments changed")
+            self.replay_mismatch(format_args!(
+                "task batch arguments changed at event {}",
+                self.index.get()
+            ))
         }
+        self.completed();
         let mut results = Vec::with_capacity(items.len());
         let mut input = items.into_iter();
-        while input.len() > 0 {
+        loop {
+            if deadline.is_some_and(|d| d.expired(self, "task.deadline")) {
+                return Err(timeout.unwrap().1);
+            }
+            if input.len() == 0 {
+                return Ok(results);
+            }
             let mut jobs = Vec::with_capacity(width.min(input.len()));
             for item in input.by_ref().take(width) {
-                let child = self.batch_worker();
-                jobs.push(schedule(move || {
+                let child = self.batch_worker(deadline);
+                let job = schedule(move || {
                     let value = worker(&child, item);
                     (value, child.worker_log())
-                }));
+                });
+                // A step includes the worker and all its nested replay checks.
+                if self.until != 0 || self.step.get() {
+                    jobs.push(Work::Ready(job.wait()));
+                    self.completed();
+                } else {
+                    jobs.push(job);
+                }
             }
             let mut error = None;
             for job in jobs {
@@ -247,6 +344,5 @@ impl Runtime {
                 return Err(e);
             }
         }
-        Ok(results)
     }
 }

@@ -72,7 +72,8 @@ pub(crate) fn validate(
     access: crate::project::Access,
     target: Target,
 ) -> Result<Program> {
-    validate_bodies(m, access, target)
+    let mut table = Symbols::collect(m, access, target)?;
+    validate_cached(m, &mut table, None, &[], false).map(|(program, _)| program)
 }
 
 /// Validate body semantics without building a retained program. Object and
@@ -98,7 +99,7 @@ pub(crate) fn validate_selected(m: &ast::Module, table: &Symbols, skip: &[bool])
     let validate = |range: std::ops::Range<usize>| -> Result<()> {
         for i in range {
             let f = &m.functions[i];
-            if f.foreign.is_none() && !skip.get(f.name.at.file).copied().unwrap_or(false) {
+            if f.foreign.is_none() && !skip.get(i).copied().unwrap_or(false) {
                 check_body(table, Some(i), f.name.at, &f.body)?;
             }
         }
@@ -128,8 +129,8 @@ pub(crate) fn validate_selected(m: &ast::Module, table: &Symbols, skip: &[bool])
     } else {
         validate(0..m.functions.len())?;
     }
-    for (name, body) in &m.tests {
-        if !skip.get(name.at.file).copied().unwrap_or(false) {
+    for (i, (name, body)) in m.tests.iter().enumerate() {
+        if !skip.get(m.functions.len() + i).copied().unwrap_or(false) {
             check_body(table, None, name.at, body)?;
         }
     }
@@ -146,6 +147,16 @@ pub(crate) fn check_body(
     if signature.is_some_and(|sig| expression::scalar_return(sig, body)) {
         return Ok(());
     }
+    typed_body(table, index, at, body).map(drop)
+}
+
+pub(crate) fn typed_body(
+    table: &Symbols,
+    index: Option<usize>,
+    at: Pos,
+    body: &ast::Block,
+) -> Result<Block> {
+    let signature = index.map(|i| &table.functions[i]);
     let mut cx = Context::new(table, signature);
     if let Some(sig) = signature {
         // Symbols::collect has already validated the parameter declarations.
@@ -159,7 +170,7 @@ pub(crate) fn check_body(
             );
         }
     }
-    let (_, returns) = cx.body(body)?;
+    let (typed, returns) = cx.body(body)?;
     if let Some(sig) = signature {
         if sig.result != Ty::Unit && !returns {
             return Err(at.error(
@@ -168,18 +179,39 @@ pub(crate) fn check_body(
             ));
         }
     }
-    Ok(())
+    Ok(typed)
 }
 
-fn validate_bodies(
+// Move unchanged typed bodies only after every new body has succeeded.
+// A failed edit leaves the caller's last good program entirely intact.
+pub(crate) fn validate_cached(
     m: &ast::Module,
-    access: crate::project::Access,
-    target: Target,
-) -> Result<Program> {
-    let table = Symbols::collect(m, access, target)?;
-    let mut functions = Vec::new();
-    for (f, sig) in m.functions.iter().zip(&table.functions) {
-        let mut cx = Context::new(&table, Some(sig));
+    table: &mut Symbols,
+    previous: Option<&mut Program>,
+    skip: &[bool],
+    retain_types: bool,
+) -> Result<(Program, usize)> {
+    let mut functions = Vec::with_capacity(m.functions.len());
+    let mut reused = Vec::new();
+    let mut checked = 0;
+    for (i, (f, sig)) in m.functions.iter().zip(&table.functions).enumerate() {
+        if skip.get(i) == Some(&true)
+            && previous
+                .as_ref()
+                .filter(|p| p.functions.len() == m.functions.len())
+                .and_then(|p| p.functions.get(i))
+                .is_some_and(|prior| {
+                    prior.at == f.name.at
+                        && prior.sig == *sig
+                        && prior.foreign == f.foreign
+                        && prior.exported == (f.exported && f.name.at.file == 0)
+                })
+        {
+            reused.push(i);
+            continue;
+        }
+        checked += usize::from(f.foreign.is_none());
+        let mut cx = Context::new(table, Some(sig));
         for ((name, _), (_, ty)) in f.params.iter().zip(&sig.params) {
             cx.bind(name, ty, false)?;
         }
@@ -200,20 +232,42 @@ fn validate_bodies(
     }
     let mut tests = vec![];
     for (name, body) in &m.tests {
-        let mut cx = Context::new(&table, None);
+        let mut cx = Context::new(table, None);
         let stmts = cx.body(body)?.0;
         tests.push((name.text.clone(), stmts));
     }
-    Ok(Program {
-        // Option and Result use the native representation. Emit all other types.
-        types: table
-            .data
+    if let Some(old) = previous.filter(|_| !reused.is_empty()) {
+        let mut fresh = functions.into_iter();
+        let mut keep = reused.into_iter().peekable();
+        functions = std::mem::take(&mut old.functions)
             .into_iter()
-            .filter(|d| !matches!(d.name.as_str(), "Option" | "Result" | "Task"))
-            .collect(),
-        functions,
-        tests,
-    })
+            .enumerate()
+            .map(|(i, f)| {
+                if keep.next_if_eq(&i).is_some() {
+                    f
+                } else {
+                    fresh.next().expect("newly checked function")
+                }
+            })
+            .collect();
+    }
+    let data = if retain_types {
+        table.data.clone()
+    } else {
+        std::mem::take(&mut table.data)
+    };
+    Ok((
+        Program {
+            // Option and Result use the native representation. Emit all other types.
+            types: data
+                .into_iter()
+                .filter(|d| !matches!(d.name.as_str(), "Option" | "Result" | "Task"))
+                .collect(),
+            functions,
+            tests,
+        },
+        checked + m.tests.len(),
+    ))
 }
 
 struct Binding {

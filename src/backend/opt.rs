@@ -190,7 +190,7 @@ fn fold(body: Block, known: &mut [Option<i64>]) -> Block {
                 known[d] = known[test].and_then(|c| known[if c != 0 { a } else { b }]);
                 known[d].map_or(step, |x| Step::Const(d, x))
             }
-            Step::Call(Some(d), ..) => {
+            Step::Call(Some(d), ..) | Step::Load(d, ..) | Step::Address(d, _) => {
                 known[d] = None;
                 step
             }
@@ -265,7 +265,7 @@ fn prune(body: &mut Block, reads: &[u64], changed: &mut bool) {
 // are calls too. A failed check or arithmetic trap never returns.
 pub(super) fn calls(body: &Block) -> bool {
     body.iter().any(|op| match op {
-        Step::Call(..) | Step::Text(..) | Step::Number(..) => true,
+        Step::Call(..) | Step::Text(..) | Step::Number(..) | Step::Span(..) => true,
         Step::If(_, a, b) => calls(a) || calls(b),
         Step::Loop(tests, b) => tests.iter().any(|(a, _)| calls(a)) || calls(b),
         _ => false,
@@ -278,16 +278,19 @@ pub(super) fn count_reads(body: &Block, reads: &mut [u64], weight: u64, scale: u
     let bump = |scores: &mut [u64], s: Slot, w: u64| scores[s] = scores[s].saturating_add(w);
     for step in body {
         match step {
-            Step::Const(..) | Step::Text(..) | Step::Return(None) => (),
-            Step::Copy(_, s) | Step::Return(Some(s)) | Step::Number(s) | Step::Check(s) => {
-                bump(reads, *s, weight)
-            }
+            Step::Const(..) | Step::Address(..) | Step::Text(..) | Step::Return(None) => (),
+            Step::Copy(_, s)
+            | Step::Return(Some(s))
+            | Step::Number(s)
+            | Step::Check(s)
+            | Step::Load(_, s, _)
+            | Step::Capacity(s) => bump(reads, *s, weight),
             Step::Select(_, s, l, r) => {
                 bump(reads, *s, weight);
                 bump(reads, *l, weight);
                 bump(reads, *r, weight);
             }
-            Step::Calc(_, _, l, r) => {
+            Step::Calc(_, _, l, r) | Step::Store(l, r, _) | Step::Span(l, r) => {
                 bump(reads, *l, weight);
                 bump(reads, *r, weight);
             }

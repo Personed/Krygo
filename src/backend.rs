@@ -60,6 +60,21 @@ impl CodeCache for () {
 
 type Slot = usize;
 type Block = Vec<Step>;
+
+/// Managed values use internal pointers. The checked source language has
+/// no operation that turns an integer into a pointer.
+#[derive(Debug, Clone, Copy)]
+enum Address {
+    Literal(usize),
+    Arena,
+}
+#[derive(Debug, Clone, Copy)]
+enum Width {
+    Byte,
+    Word,
+}
+const ARENA_SIZE: usize = 64 << 20;
+const LIMIT_MESSAGE: &[u8] = b"krygo: direct memory limit exceeded\n";
 #[derive(Debug, Clone)]
 enum Step {
     Const(Slot, i64),
@@ -72,6 +87,11 @@ enum Step {
     Loop(Vec<(Block, Slot)>, Block),
     Select(Slot, Slot, Slot, Slot),
     Check(Slot),
+    Capacity(Slot),
+    Address(Slot, Address),
+    Load(Slot, Slot, Width),
+    Store(Slot, Slot, Width),
+    Span(Slot, Slot),
     Text(usize, usize),
     Number(Slot),
 }
@@ -92,6 +112,8 @@ struct Unit {
     entry: Option<usize>,
     text: Vec<u8>,
     numbers: bool,
+    console: bool,
+    arena: bool,
 }
 
 pub(crate) fn compile(
@@ -102,6 +124,9 @@ pub(crate) fn compile(
 ) -> Result<Binary> {
     let mut unit = lower::lower(program, target, backend)?;
     opt::optimize_calls(&mut unit.functions);
+    if unit.arena {
+        lower::reclaim(program, &mut unit);
+    }
     let header = if backend == Backend::Object {
         elf::header(&unit)
     } else {
@@ -120,6 +145,8 @@ const NUMBER: u32 = WRITE - 1;
 const DATA: u32 = WRITE - 2;
 const ARITH: u32 = WRITE - 3;
 const ASSERT: u32 = WRITE - 4;
+const ARENA: u32 = ASSERT - 1;
+const LIMIT: u32 = ASSERT - 2;
 
 // Cache unresolved machine code, never absolute addresses. Every build
 // relinks the fragments, including when another function has moved.
@@ -148,7 +175,7 @@ impl Fragment {
         for _ in 0..len {
             let offset = words.next()? as usize;
             let id = words.next()?;
-            if offset.checked_add(4)? > body.len() || (id as usize >= count && id < ASSERT) {
+            if offset.checked_add(4)? > body.len() || (id as usize >= count && id < LIMIT) {
                 return None;
             }
             refs.push((offset, id));
