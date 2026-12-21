@@ -26,15 +26,15 @@ test "names keep their accents" {
 
 This is [a complete program](examples/session.kg). The greeting has no external effects. The compiler checks that every caller of an effectful function declares the effects it uses, including indirect calls.
 
-## Preview Krygo 1.2.0
+## Krygo 1.2.0
 
-[Try the new features](docs/1.2.md) and [compare the candidate with 1.1.0](benchmarks/results/v1.2.0/README.md). Record a session with C11, replay it with Rust, inspect the first difference, or run the [direct driver](examples/native/driver.kg) and [streaming HTTP server](examples/stream.kg). The downloads below are for the stable release.
+[Try the new features](docs/1.2.md) and [compare performance with 1.1.0](benchmarks/results/v1.2.0/README.md). Record a session with C11, replay it with Rust, inspect the first difference, or run the [direct driver](examples/native/driver.kg) and [streaming HTTP server](examples/stream.kg).
 
-## Krygo 1.1.0
+### Downloads
 
-[Linux x86-64](https://github.com/Personed/Krygo/releases/download/v1.1.0/krygo-1.1.0-linux-x86_64.zip) · [Windows x86-64](https://github.com/Personed/Krygo/releases/download/v1.1.0/krygo-1.1.0-windows-x86_64.zip) · [macOS ARM64](https://github.com/Personed/Krygo/releases/download/v1.1.0/krygo-1.1.0-macos-arm64.zip) · [VS Code](https://github.com/Personed/Krygo/releases/download/v1.1.0/krygo-1.1.0.vsix) · [SHA256SUMS](https://github.com/Personed/Krygo/releases/download/v1.1.0/SHA256SUMS) · [Sigstore](https://github.com/Personed/Krygo/releases/download/v1.1.0/SHA256SUMS.sigstore.json) · [SBOM](https://github.com/Personed/Krygo/releases/download/v1.1.0/krygo-1.1.0.spdx.json)
+[Linux x86-64](https://github.com/Personed/Krygo/releases/download/v1.2.0/krygo-1.2.0-linux-x86_64.zip) · [Windows x86-64](https://github.com/Personed/Krygo/releases/download/v1.2.0/krygo-1.2.0-windows-x86_64.zip) · [macOS ARM64](https://github.com/Personed/Krygo/releases/download/v1.2.0/krygo-1.2.0-macos-arm64.zip) · [VS Code](https://github.com/Personed/Krygo/releases/download/v1.2.0/krygo-1.2.0.vsix) · [SHA256SUMS](https://github.com/Personed/Krygo/releases/download/v1.2.0/SHA256SUMS) · [Sigstore](https://github.com/Personed/Krygo/releases/download/v1.2.0/SHA256SUMS.sigstore.json) · [SBOM](https://github.com/Personed/Krygo/releases/download/v1.2.0/krygo-1.2.0.spdx.json)
 
-[Read the release notes](https://github.com/Personed/Krygo/releases/tag/v1.1.0), [verify the signature](docs/1.1.md#reproduce-and-verify) and [rebuild your programs](docs/compatibility.md). Krygo 1.1 preserves 1.0 source, package and recording formats.
+[Read the release notes](https://github.com/Personed/Krygo/releases/tag/v1.2.0), [verify the signature](docs/1.1.md#reproduce-and-verify) and [rebuild your programs](docs/compatibility.md). Krygo 1.2 preserves 1.1 source, package and recording formats.
 
 The [1.1 guide](docs/1.1.md) covers function-level checks, the language server, workspace commands and reproducible builds. Start `krygo lsp` with Node.js 20 or later, or install the VS Code extension with the built-in service.
 

@@ -2,7 +2,7 @@
 
 Krygo's goal is to keep effects visible as programs grow. For a proposed feature, consider how it reads, how failures are diagnosed and what a recording must contain to replay it. Future milestones are proposals without release dates.
 
-## 1.2.0 candidate
+## Implemented in 1.2.0
 
 - [Run the direct encoders with UTF-8, records and arrays](1.2.md), compare recordings between Rust and C11, and inspect traces offline.
 - Stream HTTP responses, reuse connections and request worker cancellation.

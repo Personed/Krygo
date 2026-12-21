@@ -1,6 +1,6 @@
 {
-  "sha256": "9186bf1af428aa6f833e18b3e10c28795676e7cdd9d371ba9d319e0f22818fee",
-  "commit": "dcb05b772de78e715b9b612211f158f7699d3e05",
+  "sha256": "a5126e2da4d60b94313f55cdfe5fdc431b108d0437a59c6cad15c03dd1929d02",
+  "commit": "cf6c8f2198de311367814fd22af9d2369cca0010",
   "platform": "Windows-X64",
   "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25)\nbinary: rustc\ncommit-hash: 20ddd01716a87c0fcf06ae4752d85a4abc15bcdf\ncommit-date: 2026-11-25\nhost: x86_64-pc-windows-msvc\nrelease: 1.100.1\nLLVM version: 23.1.5",
   "version": "krygo 1.2.0"

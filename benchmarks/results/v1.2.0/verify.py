@@ -20,11 +20,16 @@ from api import phases
 import keepalive
 
 BASE = "e4d6d2234defff1e7d7df68f0929e595ad69afde"
-HEAD = "bc950440ff89805cae834743ecbd368e1b1a9359"
-TEST_MERGE = "dcb05b772de78e715b9b612211f158f7699d3e05"
-RUN = 50705574883
-HISTORY = {"b7b1f56": 50701903846, "57b61ba": 50702893174, "51feb26": 50705060901}
-LEVELS = {"api": (1, 8, 32, 128), "confirmation": (1, 8, 32), "balanced": (1, 8)}
+HEAD = "559f04de1d0055baf12466f146aa233fad9d1739"
+TEST_MERGE = "cf6c8f2198de311367814fd22af9d2369cca0010"
+RUN = 50711694653
+HISTORY = {"b7b1f56": 50701903846, "57b61ba": 50702893174, "51feb26": 50705060901,
+           "bc95044": 50705574883, "c75532e": 50706830851, "21601d3": 50711026463}
+EARLIER_BUILDS = {"bc95044": "dcb05b772de78e715b9b612211f158f7699d3e05",
+                  "c75532e": "d8d99024700408fa67ffa43814e7c4ab43f5b081",
+                  "21601d3": "e2be4448ee4672c68e8b3edcbdd616fa8a651daa"}
+LEVELS = {"api": (1, 8, 32, 128), "confirmation": (1, 8, 32, 128), "balanced": (1, 8),
+          "early_confirmation": (1, 8, 32)}
 SYSTEMS = {
     "linux": ("Linux", "Linux", "x86_64"),
     "windows": ("Windows", "Windows", "AMD64"),
@@ -124,10 +129,10 @@ def provenance():
     assert (manifest["run"], manifest["head"], manifest["merge"], manifest["baseline"]) == (
         RUN, HEAD, TEST_MERGE, BASE)
     archives = manifest["archives"]
-    assert len(archives) == len({a["id"] for a in archives.values()}) == 25
+    assert len(archives) == len({a["id"] for a in archives.values()}) == 34
     files = {f.relative_to(HERE).as_posix() for folder in (*SYSTEMS, "previous")
              for f in (HERE / folder).rglob("*") if f.is_file()}
-    assert len(files) == 85 and files == manifest["files"].keys()
+    assert len(files) == 97 and files == manifest["files"].keys()
     assert {m["archive"] for m in manifest["files"].values()} == archives.keys()
     for filename, meta in manifest["files"].items():
         content = (HERE / filename).read_bytes()
@@ -136,7 +141,7 @@ def provenance():
             assert hashlib.sha256(content.replace(b"\n", b"\r\n")).hexdigest() == meta["original_sha256"]
         archive = archives[meta["archive"]]
         expected = 50701032674 if filename.startswith("previous/") else RUN
-        assert archive["run"] == HISTORY.get(Path(filename).stem.removesuffix("-confirmation"), expected)
+        assert archive["run"] == HISTORY.get(Path(filename).stem.split("-")[0], expected)
         assert archive["id"] > 0 and len(bytes.fromhex(archive["digest"].removeprefix("sha256:"))) == 32
 
 
@@ -281,7 +286,7 @@ def geometric_change(series):
 def tables(data, rows):
     out = ["# Paired measurements", "",
            "[Interpretation](README.md) · [CSV](comparison.csv) · [Archive manifest](sources.json)", "",
-           "Each cell reads from 1.1.0 to the 1.2.0 candidate. Times are in milliseconds unless marked otherwise. "
+           "Each cell reads from 1.1.0 to the measured 1.2.0 build. Times are in milliseconds unless marked otherwise. "
            "Lower times are faster. Each percentage compares two medians on the same runner.", ""]
     index = {tuple(r[:4]): r for r in rows}
     assert len(index) == len(rows)
@@ -351,7 +356,11 @@ def tables(data, rows):
                 "Only the last two rows contribute to the current CSV.", ""])
     runs = []
     for rev, run in HISTORY.items():
-        labels = ["api", "confirmation"] if rev == "51feb26" else ["api"]
+        labels = ["api"]
+        if rev in ("51feb26", "bc95044", "c75532e"):
+            labels.append("early_confirmation")
+        elif rev in EARLIER_BUILDS:
+            labels.append("confirmation")
         for label in labels:
             suffix = "" if label == "api" else "-confirmation"
             path = f"previous/macos/{rev}{suffix}.json"
@@ -361,7 +370,14 @@ def tables(data, rows):
     for label in ("api", "confirmation"):
         path = index[("macos", label, "/health x8", "wall")][-1]
         runs.append((HEAD[:7], RUN, path, data["macos"]["api"][label]))
+
+    def paired(a, b):
+        assert len(a) == len(b) and a
+        slower = sum(y > x for x, y in zip(a, b))
+        return f"{percent(100 * (median(b)/median(a)-1))} ({slower}/{len(a)})"
+
     body = []
+    profiles = []
     for rev, run, path, api in runs:
         link = f"https://github.com/Personed/Krygo/actions/runs/{run}"
         rounds = len(api["startups_ns"]["after"])
@@ -369,12 +385,41 @@ def tables(data, rows):
         for clients, metric in [(8, "wall_ns"), (32, "wall_ns"), (32, "p95_ns")]:
             pair = regressions.http_pairs(api["rows"], "/health", clients)
             a, b = [[r[metric] for r in side] for side in pair]
-            slower = sum(y > x for x, y in zip(a, b))
-            cells.append(f"{percent(100 * (median(b)/median(a)-1))} ({slower}/{len(a)})")
+            cells.append(paired(a, b))
         calls = [median(api["allocations"][side]["/health"]) for side in SIDES]
         cells.append(f"{calls[0]:g} → {calls[1]:g}")
         body.append(cells)
+        if rev in EARLIER_BUILDS or rev == HEAD[:7]:
+            if rounds == 12 and rev in ("bc95044", "c75532e"):
+                continue
+            pair = regressions.http_pairs(api["rows"], "/profile", 128)
+            timings = [paired(*[[r[m] for r in side] for side in pair]) for m in ("wall_ns", "p95_ns")]
+            calls = [median(api["allocations"][side]["/profile"]) for side in SIDES]
+            profiles.append([*cells[:2], *timings, f"{calls[0]:g} → {calls[1]:g}"])
     table(["Revision", "Rounds", "8 · wall", "32 · wall", "32 · p95", "Allocation calls"], body)
+    out.extend(["## macOS profile at 128 clients", "",
+                "The first two revisions stopped at 32 clients in the twelve-round test. "
+                "Since 21601d3, both series include 128 clients. Counts show slower pairs.", ""])
+    table(["Revision", "Rounds", "Wall", "P95", "Allocation calls"], profiles)
+    out.extend(["## macOS Rust build of race", "",
+                "Each runner builds fresh outputs for both compilers. Counts show slower pairs.", ""])
+    body = []
+    for rev, merge in [*EARLIER_BUILDS.items(), (HEAD[:7], TEST_MERGE)]:
+        cells = [rev]
+        for suite, count in (("rust", 6), ("repeat", 8)):
+            path = (f"macos/{suite}/samples.json" if rev == HEAD[:7]
+                    else f"previous/macos/{rev}-{suite}.json")
+            raw = json.loads((HERE / path).read_bytes())
+            assert (raw["baseline"], raw["environment"]["revision"]) == (BASE, merge)
+            assert raw["environment"]["system"] == "Darwin" and raw["target"] == "rust"
+            [row] = [r for r in raw["rows"] if r["workload"] == "race"]
+            assert row["expected"] == host.WORKLOADS["race"]
+            a, b = values(row, "build_ns")
+            check_series(a, count)
+            check_series(b, count)
+            cells.append(f"[{paired(a, b)}]({path})")
+        body.append(cells)
+    table(["Revision", "Main runner", "Second runner"], body)
     for title, label, metric in [
         ("HTTP wall time across four rounds", "api", "wall"),
         ("HTTP p95 across four rounds", "api", "p95"),
@@ -407,7 +452,7 @@ def tables(data, rows):
         body.append([clients, *[f"{stats[k]['median_wall_ms']:.3f}" for k in (*SIDES, "control")]])
     table(["/health clients", "1.1.0 wall", "1.2.0 wall", "1.1.0 copy wall"], body)
     raw = (HERE / "keepalive.json").read_bytes()
-    assert hashlib.sha256(raw).hexdigest() == "f290a1b3b111eeaf4d397a400db0a2624b9381089093b063ce832da84d611026"
+    assert hashlib.sha256(raw).hexdigest() == "b4d4ae0dd7d1456f64e1111ea9b299be04210ba73ff637a99754e001ff5274ba"
     local = json.loads(raw)
     assert local["compilers"] == ["bec58b6646cc65af8c119bc07c070b1ef20c10e2ea07d9d4fa202015ad70bbac",
                                   json.loads((HERE / "linux/build.json").read_bytes())["sha256"]]
@@ -464,6 +509,10 @@ def main():
     provenance()
     data = load()
     rows = list(measurements(data))
+    assert len(rows) == 879
+    requests = sum(len(row["samples_ns"]) for suites in data.values()
+                   for api in suites["api"].values() for row in api["rows"] if row["name"] in SIDES)
+    assert requests == 172800
     for path, text in [("comparison.csv", csv_text(rows)), ("measurements.md", tables(data, rows))]:
         dest = HERE / path
         if args.write:

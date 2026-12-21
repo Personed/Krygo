@@ -2,17 +2,17 @@
 
 [Interpretation](README.md) · [CSV](comparison.csv) · [Archive manifest](sources.json)
 
-Each cell reads from 1.1.0 to the 1.2.0 candidate. Times are in milliseconds unless marked otherwise. Lower times are faster. Each percentage compares two medians on the same runner.
+Each cell reads from 1.1.0 to the measured 1.2.0 build. Times are in milliseconds unless marked otherwise. Lower times are faster. Each percentage compares two medians on the same runner.
 
 ## Compiler and project checks
 
 | Measurement | Linux x86-64 | Windows x86-64 | macOS ARM64 |
 | --- | ---: | ---: | ---: |
-| Clean compiler build | 5,114.030 → 5,065.848 (-0.9%) | 11,749.045 → 12,300.575 (+4.7%) | 10,963.042 → 12,353.654 (+12.7%) |
-| Compiler bytes | 1,709,592 → 1,634,376 (-4.4%) | 1,401,344 → 1,290,752 (-7.9%) | 1,372,496 → 1,431,856 (+4.3%) |
-| Check 2,304 functions | 9.224 → 9.608 (+4.2%) | 19.772 → 20.446 (+3.4%) | 15.620 → 14.868 (-4.8%) |
-| Unchanged graph | 1.766 → 1.814 (+2.7%) | 10.486 → 10.511 (+0.2%) | 5.812 → 5.698 (-2.0%) |
-| Edit one function | 2.397 → 2.434 (+1.5%) | 13.376 → 13.226 (-1.1%) | 7.125 → 7.030 (-1.3%) |
+| Clean compiler build | 6,480.484 → 6,562.749 (+1.3%) | 11,000.326 → 11,947.534 (+8.6%) | 8,635.570 → 9,169.120 (+6.2%) |
+| Compiler bytes | 1,709,592 → 1,636,576 (-4.3%) | 1,401,344 → 1,293,312 (-7.7%) | 1,372,496 → 1,450,400 (+5.7%) |
+| Check 2,304 functions | 6.652 → 6.799 (+2.2%) | 23.846 → 24.062 (+0.9%) | 12.638 → 14.320 (+13.3%) |
+| Unchanged graph | 1.304 → 1.329 (+1.9%) | 14.653 → 14.638 (-0.1%) | 5.992 → 6.323 (+5.5%) |
+| Edit one function | 1.968 → 1.949 (-1.0%) | 19.080 → 18.806 (-1.4%) | 8.099 → 8.230 (+1.6%) |
 | Graph cache bytes | 4,594 → 4,594 (0.0%) | 4,594 → 4,594 (0.0%) | 4,594 → 4,594 (0.0%) |
 | 24-package cache bytes | 5,140 → 5,140 (0.0%) | 5,140 → 5,140 (0.0%) | 5,140 → 5,140 (0.0%) |
 
@@ -20,17 +20,17 @@ Each cell reads from 1.1.0 to the 1.2.0 candidate. Times are in milliseconds unl
 
 | Measurement | Linux x86-64 | Windows x86-64 | macOS ARM64 |
 | --- | ---: | ---: | ---: |
-| info | 1.144 → 1.149 (+0.4%) | 8.560 → 8.623 (+0.7%) | 4.769 → 4.641 (-2.7%) |
-| check | 7.336 → 7.548 (+2.9%) | 17.109 → 17.319 (+1.2%) | 9.223 → 9.386 (+1.8%) |
-| cold | 8.476 → 8.783 (+3.6%) | 20.504 → 21.296 (+3.9%) | 11.153 → 11.873 (+6.5%) |
-| unchanged | 1.541 → 1.570 (+1.9%) | 9.511 → 9.553 (+0.4%) | 5.687 → 5.584 (-1.8%) |
-| edited | 1.976 → 1.994 (+0.9%) | 11.846 → 11.758 (-0.7%) | 6.123 → 6.443 (+5.2%) |
-| last | 2.073 → 2.081 (+0.4%) | 11.682 → 11.654 (-0.2%) | 7.222 → 6.915 (-4.3%) |
-| buffer | 2.294 → 2.331 (+1.6%) | 12.323 → 12.222 (-0.8%) | 6.560 → 6.246 (-4.8%) |
-| multiple | 2.058 → 2.069 (+0.5%) | 12.012 → 11.970 (-0.3%) | 6.418 → 6.546 (+2.0%) |
-| interface | 8.355 → 8.729 (+4.5%) | 19.760 → 20.141 (+1.9%) | 11.443 → 11.689 (+2.1%) |
-| symbols | 7.706 → 7.922 (+2.8%) | 18.325 → 18.426 (+0.5%) | 11.979 → 10.633 (-11.2%) |
-| tree | 1.142 → 1.142 (0.0%) | 6.860 → 6.845 (-0.2%) | 4.432 → 4.471 (+0.9%) |
+| info | 0.706 → 0.719 (+1.9%) | 9.729 → 9.781 (+0.5%) | 3.229 → 3.210 (-0.6%) |
+| check | 5.047 → 5.515 (+9.3%) | 19.019 → 19.467 (+2.4%) | 6.421 → 6.565 (+2.2%) |
+| cold | 5.777 → 6.268 (+8.5%) | 23.279 → 23.663 (+1.6%) | 9.114 → 9.308 (+2.1%) |
+| unchanged | 0.932 → 0.943 (+1.3%) | 10.559 → 10.616 (+0.5%) | 3.583 → 3.531 (-1.5%) |
+| edited | 1.201 → 1.207 (+0.5%) | 13.544 → 13.533 (-0.1%) | 4.590 → 4.647 (+1.2%) |
+| last | 1.270 → 1.276 (+0.5%) | 13.499 → 13.584 (+0.6%) | 4.335 → 4.351 (+0.4%) |
+| buffer | 1.456 → 1.489 (+2.3%) | 14.476 → 14.533 (+0.4%) | 4.202 → 4.153 (-1.2%) |
+| multiple | 1.259 → 1.262 (+0.3%) | 13.994 → 13.941 (-0.4%) | 4.124 → 4.106 (-0.4%) |
+| interface | 5.708 → 6.163 (+8.0%) | 29.872 → 30.330 (+1.5%) | 8.380 → 8.529 (+1.8%) |
+| symbols | 5.221 → 5.892 (+12.9%) | 24.724 → 23.036 (-6.8%) | 7.190 → 7.164 (-0.4%) |
+| tree | 0.654 → 0.660 (+0.9%) | 8.313 → 8.253 (-0.7%) | 2.747 → 2.744 (-0.1%) |
 
 ## Execution and build time by backend
 
@@ -38,33 +38,33 @@ Geometric mean of workload median ratios. Each workload has equal weight within 
 
 | Suite · metric (programs) | Linux x86-64 | Windows x86-64 | macOS ARM64 |
 | --- | ---: | ---: | ---: |
-| rust · process (10) | +0.3% | -0.1% | +1.9% |
-| rust · build (10) | +2.6% | +2.1% | -3.7% |
-| repeat · process (10) | +1.9% | 0.0% | +1.6% |
-| repeat · build (10) | +2.2% | +1.2% | +0.7% |
-| host · process (10) | -1.3% | -1.4% | -0.7% |
-| host · build (10) | +2.1% | +1.2% | +4.1% |
-| native · process (4) | 0.0% | 0.0% | +1.1% |
-| native · build (4) | +2.7% | +0.8% | -1.2% |
-| vertice · process (1) | +7.3% | -0.4% | -3.8% |
-| vertice · build (1) | +3.0% | +3.8% | +9.7% |
-| large · process (2) | -0.5% | -0.3% | +6.8% |
-| large · build (2) | +2.3% | +2.4% | +5.1% |
+| rust · process (10) | -0.1% | +0.1% | +2.3% |
+| rust · build (10) | +0.9% | +1.1% | +1.4% |
+| repeat · process (10) | -0.2% | -0.3% | +0.5% |
+| repeat · build (10) | +0.9% | +0.7% | +1.2% |
+| host · process (10) | -0.7% | -1.0% | +2.5% |
+| host · build (10) | +1.9% | +1.2% | +0.8% |
+| native · process (4) | -0.1% | +0.2% | +7.7% |
+| native · build (4) | +3.0% | +0.8% | -6.1% |
+| vertice · process (1) | -11.7% | -8.7% | -15.5% |
+| vertice · build (1) | -1.5% | -2.8% | -2.7% |
+| large · process (2) | 0.0% | -0.4% | +2.5% |
+| large · build (2) | +0.7% | +0.3% | +16.1% |
 
 ## Default Rust backend
 
 | Measurement | Linux x86-64 | Windows x86-64 | macOS ARM64 |
 | --- | ---: | ---: | ---: |
-| race | 4.643 → 4.653 (+0.2%) | 9.924 → 9.950 (+0.3%) | 10.010 → 10.039 (+0.3%) |
-| fib | 1.862 → 1.882 (+1.1%) | 7.016 → 7.083 (+1.0%) | 6.348 → 7.812 (+23.1%) |
-| primes | 39.974 → 40.085 (+0.3%) | 45.805 → 45.828 (+0.1%) | 41.472 → 48.113 (+16.0%) |
-| laps | 6.216 → 6.219 (+0.1%) | 11.639 → 11.589 (-0.4%) | 18.872 → 18.366 (-2.7%) |
-| utf8 | 11.425 → 11.670 (+2.1%) | 43.076 → 43.106 (+0.1%) | 24.594 → 24.672 (+0.3%) |
-| list | 0.739 → 0.734 (-0.6%) | 6.024 → 5.937 (-1.4%) | 3.861 → 3.742 (-3.1%) |
-| map | 0.923 → 0.917 (-0.6%) | 6.364 → 6.419 (+0.9%) | 3.892 → 3.667 (-5.8%) |
-| strings | 6.571 → 6.594 (+0.3%) | 14.868 → 14.717 (-1.0%) | 18.600 → 18.511 (-0.5%) |
-| gc | 4.060 → 4.034 (-0.6%) | 16.073 → 16.032 (-0.3%) | 12.080 → 11.938 (-1.2%) |
-| inspect | 0.710 → 0.713 (+0.5%) | 6.004 → 5.998 (-0.1%) | 3.719 → 3.591 (-3.4%) |
+| race | 4.260 → 4.258 (0.0%) | 11.005 → 11.008 (0.0%) | 7.474 → 8.119 (+8.6%) |
+| fib | 1.910 → 1.869 (-2.1%) | 7.738 → 7.794 (+0.7%) | 6.226 → 6.664 (+7.0%) |
+| primes | 38.189 → 38.178 (0.0%) | 51.492 → 51.402 (-0.2%) | 41.232 → 41.436 (+0.5%) |
+| laps | 6.137 → 6.152 (+0.2%) | 13.039 → 12.996 (-0.3%) | 14.383 → 14.012 (-2.6%) |
+| utf8 | 10.931 → 11.017 (+0.8%) | 48.138 → 48.576 (+0.9%) | 22.573 → 21.942 (-2.8%) |
+| list | 0.587 → 0.592 (+0.8%) | 6.346 → 6.280 (-1.0%) | 2.934 → 3.031 (+3.3%) |
+| map | 0.769 → 0.770 (+0.2%) | 6.881 → 6.836 (-0.7%) | 3.059 → 3.189 (+4.3%) |
+| strings | 5.920 → 5.905 (-0.3%) | 16.381 → 16.423 (+0.3%) | 15.534 → 16.008 (+3.1%) |
+| gc | 3.636 → 3.618 (-0.5%) | 17.527 → 17.766 (+1.4%) | 7.743 → 7.782 (+0.5%) |
+| inspect | 0.593 → 0.592 (-0.2%) | 6.639 → 6.653 (+0.2%) | 2.528 → 2.571 (+1.7%) |
 
 [Linux x86-64 builds and sizes](linux/rust/summary.md) · [Windows x86-64 builds and sizes](windows/rust/summary.md) · [macOS ARM64 builds and sizes](macos/rust/summary.md)
 
@@ -72,16 +72,16 @@ Geometric mean of workload median ratios. Each workload has equal weight within 
 
 | Measurement | Linux x86-64 | Windows x86-64 | macOS ARM64 |
 | --- | ---: | ---: | ---: |
-| race | 3.656 → 3.663 (+0.2%) | 11.431 → 11.507 (+0.7%) | 9.969 → 9.159 (-8.1%) |
-| primes | 33.060 → 33.277 (+0.7%) | 46.771 → 46.848 (+0.2%) | 53.422 → 56.397 (+5.6%) |
-| gc | 3.134 → 3.140 (+0.2%) | 17.202 → 17.422 (+1.3%) | 15.242 → 16.545 (+8.5%) |
-| list | 0.642 → 0.644 (+0.2%) | 6.864 → 6.826 (-0.6%) | 4.189 → 4.634 (+10.6%) |
-| inspect | 0.639 → 0.641 (+0.3%) | 6.356 → 6.381 (+0.4%) | 5.963 → 6.471 (+8.5%) |
-| fib | 1.336 → 1.419 (+6.2%) | 7.932 → 7.919 (-0.2%) | 7.131 → 7.317 (+2.6%) |
-| map | 0.795 → 0.786 (-1.1%) | 7.081 → 7.077 (-0.1%) | 4.506 → 4.403 (-2.3%) |
-| strings | 4.462 → 4.463 (0.0%) | 15.514 → 15.361 (-1.0%) | 20.465 → 19.273 (-5.8%) |
-| utf8 | 7.832 → 8.832 (+12.8%) | 30.954 → 30.986 (+0.1%) | 31.615 → 28.572 (-9.6%) |
-| laps | 5.283 → 5.313 (+0.6%) | 11.880 → 11.827 (-0.4%) | 16.685 → 18.104 (+8.5%) |
+| race | 4.615 → 4.653 (+0.8%) | 9.926 → 9.995 (+0.7%) | 9.517 → 8.839 (-7.1%) |
+| primes | 39.847 → 39.784 (-0.2%) | 45.894 → 45.805 (-0.2%) | 42.229 → 37.902 (-10.2%) |
+| gc | 4.020 → 4.014 (-0.1%) | 16.555 → 16.620 (+0.4%) | 13.812 → 15.614 (+13.0%) |
+| list | 0.730 → 0.727 (-0.4%) | 6.288 → 6.225 (-1.0%) | 5.770 → 5.731 (-0.7%) |
+| inspect | 0.722 → 0.722 (0.0%) | 6.384 → 6.337 (-0.7%) | 4.120 → 4.262 (+3.4%) |
+| fib | 1.833 → 1.787 (-2.5%) | 7.747 → 7.829 (+1.1%) | 5.884 → 5.927 (+0.7%) |
+| map | 0.907 → 0.906 (-0.1%) | 6.473 → 6.433 (-0.6%) | 3.834 → 3.813 (-0.6%) |
+| strings | 6.512 → 6.542 (+0.5%) | 15.695 → 15.672 (-0.1%) | 14.778 → 14.540 (-1.6%) |
+| utf8 | 11.372 → 11.466 (+0.8%) | 31.619 → 31.768 (+0.5%) | 27.232 → 30.095 (+10.5%) |
+| laps | 6.168 → 6.133 (-0.6%) | 11.831 → 11.533 (-2.5%) | 16.026 → 15.935 (-0.6%) |
 
 [Linux x86-64 builds and sizes](linux/repeat/summary.md) · [Windows x86-64 builds and sizes](windows/repeat/summary.md) · [macOS ARM64 builds and sizes](macos/repeat/summary.md)
 
@@ -89,16 +89,16 @@ Geometric mean of workload median ratios. Each workload has equal weight within 
 
 | Measurement | Linux x86-64 | Windows x86-64 | macOS ARM64 |
 | --- | ---: | ---: | ---: |
-| race | 10.840 → 10.842 (0.0%) | 16.944 → 16.972 (+0.2%) | 16.770 → 16.973 (+1.2%) |
-| fib | 6.691 → 6.672 (-0.3%) | 11.348 → 11.326 (-0.2%) | 8.869 → 8.404 (-5.2%) |
-| primes | 58.675 → 58.716 (+0.1%) | 64.707 → 64.658 (-0.1%) | 48.131 → 51.016 (+6.0%) |
-| laps | 10.368 → 10.604 (+2.3%) | 32.982 → 32.932 (-0.2%) | 12.992 → 13.944 (+7.3%) |
-| utf8 | 20.011 → 19.624 (-1.9%) | 30.862 → 31.818 (+3.1%) | 19.178 → 19.674 (+2.6%) |
-| list | 0.865 → 0.896 (+3.6%) | 6.276 → 6.216 (-0.9%) | 2.771 → 2.821 (+1.8%) |
-| map | 1.434 → 1.433 (-0.1%) | 6.840 → 6.787 (-0.8%) | 2.678 → 2.704 (+1.0%) |
-| strings | 14.053 → 11.655 (-17.1%) | 21.515 → 18.405 (-14.5%) | 12.387 → 10.519 (-15.1%) |
-| gc | 23.015 → 23.927 (+4.0%) | 32.709 → 33.239 (+1.6%) | 15.760 → 15.321 (-2.8%) |
-| inspect | 0.747 → 0.737 (-1.3%) | 6.124 → 6.048 (-1.2%) | 2.493 → 2.438 (-2.2%) |
+| race | 11.899 → 11.891 (-0.1%) | 19.109 → 19.294 (+1.0%) | 23.333 → 24.087 (+3.2%) |
+| fib | 5.462 → 5.463 (0.0%) | 12.858 → 12.873 (+0.1%) | 18.956 → 19.581 (+3.3%) |
+| primes | 55.900 → 55.916 (0.0%) | 73.591 → 73.904 (+0.4%) | 60.281 → 59.235 (-1.7%) |
+| laps | 9.450 → 9.422 (-0.3%) | 36.938 → 37.105 (+0.5%) | 18.252 → 18.708 (+2.5%) |
+| utf8 | 16.704 → 16.532 (-1.0%) | 35.162 → 35.871 (+2.0%) | 23.508 → 24.328 (+3.5%) |
+| list | 0.693 → 0.701 (+1.2%) | 6.793 → 6.822 (+0.4%) | 3.847 → 4.403 (+14.5%) |
+| map | 2.473 → 2.604 (+5.3%) | 7.392 → 7.441 (+0.7%) | 3.565 → 3.664 (+2.8%) |
+| strings | 11.503 → 9.842 (-14.4%) | 24.047 → 20.612 (-14.3%) | 18.274 → 16.237 (-11.1%) |
+| gc | 19.164 → 20.020 (+4.5%) | 36.247 → 36.727 (+1.3%) | 16.660 → 16.902 (+1.5%) |
+| inspect | 0.593 → 0.586 (-1.2%) | 6.770 → 6.722 (-0.7%) | 3.779 → 4.090 (+8.2%) |
 
 [Linux x86-64 builds and sizes](linux/host/summary.md) · [Windows x86-64 builds and sizes](windows/host/summary.md) · [macOS ARM64 builds and sizes](macos/host/summary.md)
 
@@ -106,10 +106,10 @@ Geometric mean of workload median ratios. Each workload has equal weight within 
 
 | Measurement | Linux x86-64 | Windows x86-64 | macOS ARM64 |
 | --- | ---: | ---: | ---: |
-| race | 8.595 → 8.589 (-0.1%) | 13.266 → 13.235 (-0.2%) | 16.495 → 16.647 (+0.9%) |
-| fib | 6.366 → 6.365 (0.0%) | 10.937 → 10.972 (+0.3%) | 9.161 → 9.315 (+1.7%) |
-| primes | 58.268 → 58.255 (0.0%) | 63.778 → 63.727 (-0.1%) | 48.844 → 50.673 (+3.7%) |
-| calls | 4.813 → 4.810 (0.0%) | 9.432 → 9.426 (-0.1%) | 13.468 → 13.202 (-2.0%) |
+| race | 13.287 → 13.283 (0.0%) | 14.539 → 14.666 (+0.9%) | 15.730 → 17.030 (+8.3%) |
+| fib | 5.175 → 5.172 (-0.1%) | 11.926 → 12.069 (+1.2%) | 9.691 → 10.336 (+6.7%) |
+| primes | 56.027 → 55.934 (-0.2%) | 70.809 → 70.831 (0.0%) | 53.857 → 58.470 (+8.6%) |
+| calls | 4.124 → 4.120 (-0.1%) | 10.330 → 10.210 (-1.2%) | 13.474 → 14.443 (+7.2%) |
 
 [Linux x86-64 builds and sizes](linux/native/summary.md) · [Windows x86-64 builds and sizes](windows/native/summary.md) · [macOS ARM64 builds and sizes](macos/native/summary.md)
 
@@ -117,7 +117,7 @@ Geometric mean of workload median ratios. Each workload has equal weight within 
 
 | Measurement | Linux x86-64 | Windows x86-64 | macOS ARM64 |
 | --- | ---: | ---: | ---: |
-| vertice | 64.594 → 69.293 (+7.3%) | 122.879 → 122.427 (-0.4%) | 85.272 → 81.997 (-3.8%) |
+| vertice | 50.613 → 44.712 (-11.7%) | 139.720 → 127.611 (-8.7%) | 61.734 → 52.154 (-15.5%) |
 
 [Linux x86-64 builds and sizes](linux/vertice/summary.md) · [Windows x86-64 builds and sizes](windows/vertice/summary.md) · [macOS ARM64 builds and sizes](macos/vertice/summary.md)
 
@@ -125,8 +125,8 @@ Geometric mean of workload median ratios. Each workload has equal weight within 
 
 | Measurement | Linux x86-64 | Windows x86-64 | macOS ARM64 |
 | --- | ---: | ---: | ---: |
-| inspect | 0.651 → 0.653 (+0.3%) | 7.255 → 7.197 (-0.8%) | 5.789 → 5.782 (-0.1%) |
-| list | 0.653 → 0.655 (+0.2%) | 6.955 → 6.911 (-0.6%) | 6.037 → 5.881 (-2.6%) |
+| inspect | 0.728 → 0.723 (-0.7%) | 6.197 → 6.204 (+0.1%) | 4.463 → 4.703 (+5.4%) |
+| list | 0.714 → 0.714 (0.0%) | 6.151 → 6.124 (-0.4%) | 6.595 → 6.209 (-5.9%) |
 
 [Linux x86-64 builds and sizes](linux/original/summary.md) · [Windows x86-64 builds and sizes](windows/original/summary.md) · [macOS ARM64 builds and sizes](macos/original/summary.md)
 
@@ -134,8 +134,8 @@ Geometric mean of workload median ratios. Each workload has equal weight within 
 
 | Measurement | Linux x86-64 | Windows x86-64 | macOS ARM64 |
 | --- | ---: | ---: | ---: |
-| inspect | 1.337 → 1.324 (-1.0%) | 7.808 → 7.781 (-0.3%) | 6.622 → 7.737 (+16.8%) |
-| list | 2.775 → 2.775 (0.0%) | 10.464 → 10.445 (-0.2%) | 13.370 → 13.052 (-2.4%) |
+| inspect | 1.562 → 1.564 (+0.1%) | 7.153 → 7.098 (-0.8%) | 7.837 → 8.668 (+10.6%) |
+| list | 3.717 → 3.712 (-0.1%) | 9.326 → 9.319 (-0.1%) | 13.740 → 13.051 (-5.0%) |
 
 [Linux x86-64 builds and sizes](linux/large/summary.md) · [Windows x86-64 builds and sizes](windows/large/summary.md) · [macOS ARM64 builds and sizes](macos/large/summary.md)
 
@@ -166,77 +166,111 @@ The three /health signals repeated in the first two runs. Each row compares medi
 | [57b61ba](https://github.com/Personed/Krygo/actions/runs/50702893174) | [4](previous/macos/57b61ba.json) | +14.0% (3/4) | +18.7% (4/4) | +16.5% (4/4) | 15 → 15 |
 | [51feb26](https://github.com/Personed/Krygo/actions/runs/50705060901) | [4](previous/macos/51feb26.json) | +15.8% (3/4) | -1.1% (1/4) | -4.7% (1/4) | 15 → 7 |
 | [51feb26](https://github.com/Personed/Krygo/actions/runs/50705060901) | [12](previous/macos/51feb26-confirmation.json) | -14.7% (4/12) | +1.3% (8/12) | +3.9% (6/12) | 15 → 7 |
-| [bc95044](https://github.com/Personed/Krygo/actions/runs/50705574883) | [4](macos/api.json) | +9.9% (2/4) | +9.2% (2/4) | +11.9% (2/4) | 15 → 5 |
-| [bc95044](https://github.com/Personed/Krygo/actions/runs/50705574883) | [12](macos/confirmation/api.json) | -1.5% (6/12) | -6.7% (3/12) | -5.7% (5/12) | 15 → 5 |
+| [bc95044](https://github.com/Personed/Krygo/actions/runs/50705574883) | [4](previous/macos/bc95044.json) | +9.9% (2/4) | +9.2% (2/4) | +11.9% (2/4) | 15 → 5 |
+| [bc95044](https://github.com/Personed/Krygo/actions/runs/50705574883) | [12](previous/macos/bc95044-confirmation.json) | -1.5% (6/12) | -6.7% (3/12) | -5.7% (5/12) | 15 → 5 |
+| [c75532e](https://github.com/Personed/Krygo/actions/runs/50706830851) | [4](previous/macos/c75532e.json) | +6.1% (3/4) | -5.8% (2/4) | -1.5% (2/4) | 15 → 5 |
+| [c75532e](https://github.com/Personed/Krygo/actions/runs/50706830851) | [12](previous/macos/c75532e-confirmation.json) | -18.1% (6/12) | +2.1% (5/12) | +5.3% (5/12) | 15 → 5 |
+| [21601d3](https://github.com/Personed/Krygo/actions/runs/50711026463) | [4](previous/macos/21601d3.json) | +4.5% (1/4) | -15.8% (1/4) | -13.5% (1/4) | 15 → 5 |
+| [21601d3](https://github.com/Personed/Krygo/actions/runs/50711026463) | [12](previous/macos/21601d3-confirmation.json) | -0.3% (5/12) | -20.0% (4/12) | -9.6% (7/12) | 15 → 5 |
+| [559f04d](https://github.com/Personed/Krygo/actions/runs/50711694653) | [4](macos/api.json) | -6.3% (1/4) | -3.1% (1/4) | +3.5% (1/4) | 15 → 5 |
+| [559f04d](https://github.com/Personed/Krygo/actions/runs/50711694653) | [12](macos/confirmation/api.json) | +8.1% (7/12) | +3.0% (6/12) | +6.3% (6/12) | 15 → 5 |
+
+## macOS profile at 128 clients
+
+The first two revisions stopped at 32 clients in the twelve-round test. Since 21601d3, both series include 128 clients. Counts show slower pairs.
+
+| Revision | Rounds | Wall | P95 | Allocation calls |
+| --- | ---: | ---: | ---: | ---: |
+| [bc95044](https://github.com/Personed/Krygo/actions/runs/50705574883) | [4](previous/macos/bc95044.json) | +21.2% (3/4) | +46.6% (3/4) | 1932 → 1922 |
+| [c75532e](https://github.com/Personed/Krygo/actions/runs/50706830851) | [4](previous/macos/c75532e.json) | +10.8% (3/4) | +24.5% (3/4) | 1932 → 1922 |
+| [21601d3](https://github.com/Personed/Krygo/actions/runs/50711026463) | [4](previous/macos/21601d3.json) | -13.0% (1/4) | -11.3% (1/4) | 1932 → 1508 |
+| [21601d3](https://github.com/Personed/Krygo/actions/runs/50711026463) | [12](previous/macos/21601d3-confirmation.json) | +10.0% (8/12) | +22.2% (9/12) | 1932 → 1508 |
+| [559f04d](https://github.com/Personed/Krygo/actions/runs/50711694653) | [4](macos/api.json) | +6.6% (2/4) | +1.0% (3/4) | 1932 → 1196 |
+| [559f04d](https://github.com/Personed/Krygo/actions/runs/50711694653) | [12](macos/confirmation/api.json) | +4.5% (4/12) | +2.1% (5/12) | 1932 → 1196 |
+
+## macOS Rust build of race
+
+Each runner builds fresh outputs for both compilers. Counts show slower pairs.
+
+| Revision | Main runner | Second runner |
+| --- | ---: | ---: |
+| bc95044 | [-28.4% (1/6)](previous/macos/bc95044-rust.json) | [-4.2% (3/8)](previous/macos/bc95044-repeat.json) |
+| c75532e | [+11.0% (5/6)](previous/macos/c75532e-rust.json) | [+4.3% (5/8)](previous/macos/c75532e-repeat.json) |
+| 21601d3 | [+7.1% (4/6)](previous/macos/21601d3-rust.json) | [+3.2% (4/8)](previous/macos/21601d3-repeat.json) |
+| 559f04d | [+7.8% (3/6)](macos/rust/samples.json) | [-1.3% (4/8)](macos/repeat/samples.json) |
 
 ## HTTP wall time across four rounds
 
 | Measurement | Linux x86-64 | Windows x86-64 | macOS ARM64 |
 | --- | ---: | ---: | ---: |
-| /health · 1 client | 56.913 → 56.151 (-1.3%) | 974.094 → 818.881 (-15.9%) | 56.166 → 65.066 (+15.8%) |
-| /health · 8 clients | 61.935 → 61.599 (-0.5%) | 149.091 → 117.030 (-21.5%) | 39.938 → 43.874 (+9.9%) |
-| /health · 32 clients | 62.085 → 61.698 (-0.6%) | 72.924 → 70.751 (-3.0%) | 36.217 → 39.554 (+9.2%) |
-| /health · 128 clients | 65.454 → 65.566 (+0.2%) | 72.947 → 72.587 (-0.5%) | 41.367 → 45.470 (+9.9%) |
-| /profile · 1 client | 90.272 → 88.427 (-2.0%) | 851.005 → 887.066 (+4.2%) | 96.169 → 89.213 (-7.2%) |
-| /profile · 8 clients | 65.326 → 65.464 (+0.2%) | 324.966 → 331.373 (+2.0%) | 35.216 → 56.827 (+61.4%) |
-| /profile · 32 clients | 66.360 → 65.525 (-1.3%) | 143.688 → 142.863 (-0.6%) | 37.515 → 53.233 (+41.9%) |
-| /profile · 128 clients | 68.563 → 69.024 (+0.7%) | 117.359 → 116.945 (-0.4%) | 46.081 → 55.852 (+21.2%) |
+| /health · 1 client | 28.411 → 29.143 (+2.6%) | 408.185 → 689.704 (+69.0%) | 67.108 → 69.986 (+4.3%) |
+| /health · 8 clients | 29.157 → 28.987 (-0.6%) | 110.150 → 111.014 (+0.8%) | 54.680 → 51.259 (-6.3%) |
+| /health · 32 clients | 29.383 → 29.528 (+0.5%) | 90.373 → 90.846 (+0.5%) | 48.778 → 47.286 (-3.1%) |
+| /health · 128 clients | 30.839 → 31.429 (+1.9%) | 96.496 → 96.849 (+0.4%) | 48.445 → 54.025 (+11.5%) |
+| /profile · 1 client | 41.297 → 37.923 (-8.2%) | 573.792 → 626.798 (+9.2%) | 108.226 → 99.377 (-8.2%) |
+| /profile · 8 clients | 31.610 → 32.191 (+1.8%) | 348.921 → 327.724 (-6.1%) | 58.735 → 45.378 (-22.7%) |
+| /profile · 32 clients | 32.378 → 31.383 (-3.1%) | 154.075 → 152.667 (-0.9%) | 53.772 → 49.650 (-7.7%) |
+| /profile · 128 clients | 34.374 → 33.460 (-2.7%) | 150.918 → 147.476 (-2.3%) | 60.135 → 64.115 (+6.6%) |
 
 ## HTTP p95 across four rounds
 
 | Measurement | Linux x86-64 | Windows x86-64 | macOS ARM64 |
 | --- | ---: | ---: | ---: |
-| /health · 1 client | 0.289 → 0.293 (+1.6%) | 15.917 → 15.841 (-0.5%) | 0.408 → 0.441 (+8.2%) |
-| /health · 8 clients | 3.586 → 3.544 (-1.2%) | 20.523 → 16.709 (-18.6%) | 2.735 → 3.276 (+19.8%) |
-| /health · 32 clients | 13.741 → 13.932 (+1.4%) | 16.229 → 15.624 (-3.7%) | 8.946 → 10.011 (+11.9%) |
-| /health · 128 clients | 44.594 → 45.797 (+2.7%) | 51.016 → 49.016 (-3.9%) | 27.511 → 31.416 (+14.2%) |
-| /profile · 1 client | 0.449 → 0.451 (+0.4%) | 16.175 → 16.008 (-1.0%) | 0.885 → 0.706 (-20.2%) |
-| /profile · 8 clients | 3.608 → 3.703 (+2.6%) | 25.836 → 26.307 (+1.8%) | 2.451 → 3.989 (+62.7%) |
-| /profile · 32 clients | 14.069 → 13.915 (-1.1%) | 26.702 → 26.804 (+0.4%) | 8.191 → 13.616 (+66.2%) |
-| /profile · 128 clients | 48.076 → 48.322 (+0.5%) | 72.905 → 69.008 (-5.3%) | 27.616 → 40.487 (+46.6%) |
+| /health · 1 client | 0.152 → 0.181 (+19.5%) | 15.283 → 16.035 (+4.9%) | 0.504 → 0.502 (-0.4%) |
+| /health · 8 clients | 1.682 → 1.651 (-1.8%) | 5.901 → 11.012 (+86.6%) | 3.835 → 3.406 (-11.2%) |
+| /health · 32 clients | 6.335 → 6.420 (+1.3%) | 18.988 → 19.474 (+2.6%) | 11.586 → 11.988 (+3.5%) |
+| /health · 128 clients | 21.612 → 22.026 (+1.9%) | 67.524 → 67.301 (-0.3%) | 35.202 → 38.213 (+8.6%) |
+| /profile · 1 client | 0.230 → 0.219 (-4.9%) | 16.265 → 17.081 (+5.0%) | 0.920 → 0.832 (-9.5%) |
+| /profile · 8 clients | 1.903 → 1.861 (-2.2%) | 26.577 → 26.192 (-1.4%) | 3.460 → 2.898 (-16.2%) |
+| /profile · 32 clients | 6.723 → 6.796 (+1.1%) | 27.238 → 27.489 (+0.9%) | 11.297 → 11.029 (-2.4%) |
+| /profile · 128 clients | 23.366 → 23.774 (+1.7%) | 91.167 → 87.784 (-3.7%) | 34.615 → 34.946 (+1.0%) |
 
 ## HTTP throughput in requests per second
 
 | Measurement | Linux x86-64 | Windows x86-64 | macOS ARM64 |
 | --- | ---: | ---: | ---: |
-| /health · 1 client | 3,517 → 3,563 (+1.3%) | 208 → 250 (+20.2%) | 3,561 → 3,291 (-7.6%) |
-| /health · 8 clients | 3,229 → 3,247 (+0.5%) | 1,345 → 1,709 (+27.1%) | 5,015 → 4,601 (-8.2%) |
-| /health · 32 clients | 3,222 → 3,242 (+0.6%) | 2,743 → 2,827 (+3.1%) | 5,528 → 5,100 (-7.7%) |
-| /health · 128 clients | 3,056 → 3,050 (-0.2%) | 2,742 → 2,755 (+0.5%) | 4,904 → 4,399 (-10.3%) |
-| /profile · 1 client | 2,216 → 2,263 (+2.1%) | 235 → 226 (-3.9%) | 2,081 → 2,242 (+7.7%) |
-| /profile · 8 clients | 3,062 → 3,055 (-0.2%) | 615 → 604 (-1.9%) | 5,689 → 3,521 (-38.1%) |
-| /profile · 32 clients | 3,014 → 3,052 (+1.3%) | 1,392 → 1,400 (+0.6%) | 5,388 → 3,757 (-30.3%) |
-| /profile · 128 clients | 2,917 → 2,898 (-0.7%) | 1,704 → 1,710 (+0.4%) | 4,369 → 3,584 (-18.0%) |
+| /health · 1 client | 7,040 → 6,890 (-2.1%) | 490 → 290 (-40.8%) | 2,983 → 2,858 (-4.2%) |
+| /health · 8 clients | 6,861 → 6,900 (+0.6%) | 1,816 → 1,815 (0.0%) | 3,661 → 3,908 (+6.8%) |
+| /health · 32 clients | 6,807 → 6,773 (-0.5%) | 2,213 → 2,202 (-0.5%) | 4,148 → 4,262 (+2.7%) |
+| /health · 128 clients | 6,487 → 6,364 (-1.9%) | 2,073 → 2,065 (-0.4%) | 4,132 → 3,705 (-10.3%) |
+| /profile · 1 client | 4,852 → 5,291 (+9.0%) | 349 → 320 (-8.2%) | 1,848 → 2,015 (+9.0%) |
+| /profile · 8 clients | 6,328 → 6,213 (-1.8%) | 573 → 610 (+6.5%) | 3,430 → 4,408 (+28.5%) |
+| /profile · 32 clients | 6,177 → 6,374 (+3.2%) | 1,298 → 1,310 (+0.9%) | 3,761 → 4,035 (+7.3%) |
+| /profile · 128 clients | 5,818 → 5,978 (+2.7%) | 1,325 → 1,357 (+2.4%) | 3,326 → 3,141 (-5.6%) |
 
 ## HTTP wall time across twelve confirmation rounds
 
 | Measurement | Linux x86-64 | Windows x86-64 | macOS ARM64 |
 | --- | ---: | ---: | ---: |
-| /health · 1 client | 55.254 → 55.694 (+0.8%) | 883.275 → 981.040 (+11.1%) | 56.111 → 55.852 (-0.5%) |
-| /health · 8 clients | 61.090 → 61.167 (+0.1%) | 141.255 → 164.384 (+16.4%) | 36.640 → 36.090 (-1.5%) |
-| /health · 32 clients | 61.615 → 61.566 (-0.1%) | 72.928 → 75.251 (+3.2%) | 37.055 → 34.587 (-6.7%) |
-| /profile · 1 client | 84.261 → 87.706 (+4.1%) | 928.898 → 929.416 (+0.1%) | 82.362 → 82.036 (-0.4%) |
-| /profile · 8 clients | 65.107 → 64.809 (-0.5%) | 330.595 → 332.105 (+0.5%) | 35.192 → 31.139 (-11.5%) |
-| /profile · 32 clients | 65.349 → 65.313 (-0.1%) | 142.566 → 143.336 (+0.5%) | 37.765 → 36.909 (-2.3%) |
+| /health · 1 client | 27.061 → 27.270 (+0.8%) | 588.307 → 548.141 (-6.8%) | 63.955 → 64.083 (+0.2%) |
+| /health · 8 clients | 28.388 → 28.936 (+1.9%) | 133.630 → 124.448 (-6.9%) | 45.338 → 49.024 (+8.1%) |
+| /health · 32 clients | 28.714 → 29.220 (+1.8%) | 94.116 → 91.937 (-2.3%) | 46.605 → 48.012 (+3.0%) |
+| /health · 128 clients | 30.627 → 30.714 (+0.3%) | 96.991 → 97.832 (+0.9%) | 45.303 → 49.356 (+8.9%) |
+| /profile · 1 client | 43.061 → 39.003 (-9.4%) | 562.291 → 599.265 (+6.6%) | 108.907 → 99.645 (-8.5%) |
+| /profile · 8 clients | 31.048 → 30.978 (-0.2%) | 365.216 → 329.099 (-9.9%) | 51.263 → 51.182 (-0.2%) |
+| /profile · 32 clients | 32.562 → 32.080 (-1.5%) | 155.357 → 156.057 (+0.5%) | 54.344 → 55.500 (+2.1%) |
+| /profile · 128 clients | 34.769 → 32.611 (-6.2%) | 150.211 → 147.123 (-2.1%) | 62.891 → 65.724 (+4.5%) |
 
 ## HTTP p95 across twelve confirmation rounds
 
 | Measurement | Linux x86-64 | Windows x86-64 | macOS ARM64 |
 | --- | ---: | ---: | ---: |
-| /health · 1 client | 0.295 → 0.292 (-0.9%) | 15.829 → 15.874 (+0.3%) | 0.375 → 0.371 (-0.9%) |
-| /health · 8 clients | 3.660 → 3.620 (-1.1%) | 20.246 → 23.133 (+14.3%) | 2.483 → 2.431 (-2.1%) |
-| /health · 32 clients | 13.814 → 13.542 (-2.0%) | 16.368 → 16.871 (+3.1%) | 8.723 → 8.228 (-5.7%) |
-| /profile · 1 client | 0.441 → 0.443 (+0.6%) | 18.752 → 16.181 (-13.7%) | 0.606 → 0.645 (+6.4%) |
-| /profile · 8 clients | 3.648 → 3.591 (-1.6%) | 26.161 → 26.077 (-0.3%) | 2.276 → 1.971 (-13.4%) |
-| /profile · 32 clients | 13.436 → 14.076 (+4.8%) | 26.723 → 26.610 (-0.4%) | 8.492 → 7.566 (-10.9%) |
+| /health · 1 client | 0.145 → 0.147 (+1.9%) | 15.921 → 15.844 (-0.5%) | 0.467 → 0.493 (+5.5%) |
+| /health · 8 clients | 1.604 → 1.651 (+2.9%) | 15.446 → 14.725 (-4.7%) | 3.070 → 3.237 (+5.5%) |
+| /health · 32 clients | 6.352 → 6.443 (+1.4%) | 20.540 → 19.972 (-2.8%) | 11.070 → 11.771 (+6.3%) |
+| /health · 128 clients | 21.665 → 20.971 (-3.2%) | 68.670 → 67.814 (-1.2%) | 30.362 → 36.122 (+19.0%) |
+| /profile · 1 client | 0.241 → 0.215 (-10.8%) | 15.986 → 16.556 (+3.6%) | 0.891 → 0.812 (-8.8%) |
+| /profile · 8 clients | 2.033 → 1.882 (-7.4%) | 26.651 → 26.086 (-2.1%) | 3.212 → 3.180 (-1.0%) |
+| /profile · 32 clients | 6.765 → 7.104 (+5.0%) | 27.732 → 26.487 (-4.5%) | 11.308 → 11.150 (-1.4%) |
+| /profile · 128 clients | 23.185 → 23.559 (+1.6%) | 92.743 → 89.144 (-3.9%) | 38.216 → 39.003 (+2.1%) |
 
 ## HTTP startup and allocations
 
 | Measurement | Linux x86-64 | Windows x86-64 | macOS ARM64 |
 | --- | ---: | ---: | ---: |
-| First response | 1.581 → 1.500 (-5.1%) | 24.206 → 26.076 (+7.7%) | 8.110 → 5.341 (-34.1%) |
+| First response | 1.468 → 1.301 (-11.4%) | 25.730 → 25.205 (-2.0%) | 7.531 → 7.972 (+5.9%) |
 | /health calls | 15 → 5 (-66.7%) | 15 → 5 (-66.7%) | 15 → 5 (-66.7%) |
-| /profile calls | 1,932 → 1,922 (-0.5%) | 1,953 → 1,943 (-0.5%) | 1,932 → 1,922 (-0.5%) |
+| /profile calls | 1,932 → 1,196 (-38.1%) | 1,953 → 1,217 (-37.7%) | 1,932 → 1,196 (-38.1%) |
 
 ## Windows loopback checks
 
@@ -244,15 +278,15 @@ Twelve balanced rounds vary the order of the servers. The separate phase measure
 
 | Route | Balanced p95 | Balanced wall time |
 | --- | ---: | ---: |
-| /health x1 | 15.831 → 15.861 (+0.2%) | 896.182 → 972.126 (+8.5%) |
-| /health x8 | 21.437 → 21.053 (-1.8%) | 148.247 → 134.719 (-9.1%) |
-| /profile x1 | 16.115 → 17.847 (+10.7%) | 857.658 → 911.582 (+6.3%) |
-| /profile x8 | 26.296 → 26.133 (-0.6%) | 332.435 → 325.548 (-2.1%) |
+| /health x1 | 15.895 → 15.942 (+0.3%) | 732.206 → 735.031 (+0.4%) |
+| /health x8 | 20.747 → 22.649 (+9.2%) | 163.613 → 160.112 (-2.1%) |
+| /profile x1 | 18.264 → 20.149 (+10.3%) | 772.137 → 782.763 (+1.4%) |
+| /profile x8 | 26.405 → 26.287 (-0.4%) | 350.821 → 341.424 (-2.7%) |
 
 | /health clients | 1.1.0 wall | 1.2.0 wall | 1.1.0 copy wall |
 | --- | ---: | ---: | ---: |
-| 1 | 759.400 | 826.616 | 777.486 |
-| 8 | 136.374 | 139.928 | 134.127 |
+| 1 | 561.605 | 568.610 | 610.135 |
+| 8 | 127.634 | 120.291 | 122.951 |
 
 ## Local Linux experiment with one sequential client
 
@@ -260,8 +294,8 @@ The same client requests keep-alive in all three modes. The original server clos
 
 | Route | 1.1.0 | 1.2.0 default | 1.2.0 persistent | vs 1.1.0 | vs 1.2.0 default |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| /health | 0.089 | 0.094 | 0.061 | -30.9% | -34.9% |
-| /profile | 0.166 | 0.179 | 0.137 | -17.3% | -23.3% |
+| /health | 0.098 | 0.086 | 0.053 | -46.5% | -38.6% |
+| /profile | 0.175 | 0.158 | 0.115 | -34.0% | -27.1% |
 
 ## Effect of the last compiler changes
 
@@ -269,27 +303,18 @@ Each percentage is relative to 1.1.0 in its own job. The [previous run](previous
 
 | Platform | Previous C11 build | Final C11 build | Previous edit | Final edit |
 | --- | ---: | ---: | ---: | ---: |
-| Linux x86-64 | +64.7% | +2.1% | +0.3% | +1.5% |
-| Windows x86-64 | +301.0% | +1.2% | -0.9% | -1.1% |
-| macOS ARM64 | +29.9% | +4.1% | +22.8% | -1.3% |
+| Linux x86-64 | +64.7% | +1.9% | +0.3% | -1.0% |
+| Windows x86-64 | +301.0% | +1.2% | -0.9% | -1.4% |
+| macOS ARM64 | +29.9% | +0.8% | +22.8% | +1.6% |
 
 ## Slowdown signals
 
-14 series meet both criteria. The median increased at least 10% and at least 75% of the pairs were slower. This screen covers build, process, HTTP wall and p95 times. Related signals can reflect the same underlying workload. Small samples need confirmation.
+5 series meet both criteria. The median increased at least 10% and at least 75% of the pairs were slower. This screen covers build, process, HTTP wall and p95 times. Related signals can reflect the same underlying workload. Small samples need confirmation.
 
 | Platform | Suite | Workload | Metric | Change | Pairs |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| linux | repeat | utf8 | process | +12.8% | 40 |
-| windows | balanced | /profile x1 | p95 | +10.7% | 12 |
-| macos | rebuild | compiler | build | +12.7% | 4 |
-| macos | rust | fib | build | +18.7% | 6 |
-| macos | host | utf8 | build | +18.7% | 6 |
-| macos | host | gc | build | +23.4% | 6 |
-| macos | api | /health x8 | p95 | +19.8% | 4 |
-| macos | api | /health x128 | p95 | +14.2% | 4 |
-| macos | api | /profile x8 | wall | +61.4% | 4 |
-| macos | api | /profile x8 | p95 | +62.7% | 4 |
-| macos | api | /profile x32 | wall | +41.9% | 4 |
-| macos | api | /profile x32 | p95 | +66.2% | 4 |
-| macos | api | /profile x128 | wall | +21.2% | 4 |
-| macos | api | /profile x128 | p95 | +46.6% | 4 |
+| linux | tools | symbols | process | +12.9% | 20 |
+| windows | api | /health x1 | wall | +69.0% | 4 |
+| macos | host | strings | build | +15.8% | 6 |
+| macos | large | list | build | +26.0% | 6 |
+| macos | confirmation | /health x128 | p95 | +19.0% | 12 |
