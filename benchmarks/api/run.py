@@ -106,15 +106,10 @@ def season(port, work):
     return data
 
 
-def measure(proc, port, route, expected, concurrency, count):
-    import psutil
-    memory = psutil.Process(proc.pid)
-
-    def request(_):
-        ns, payload = send(port, route)
-        if payload != expected:
-            raise ValueError('Incorrect HTTP response')
-        return ns
+def request_batch(request, concurrency, count, snapshot):
+    """Use the same warm-up, start gate and clock boundaries in both HTTP probes."""
+    if count < concurrency:
+        raise ValueError("The first wave needs one request per client")
     with ThreadPoolExecutor(concurrency) as pool:
         if concurrency > 8:
             # Force creation of the full worker pool before timing. Use
@@ -126,11 +121,25 @@ def measure(proc, port, route, expected, concurrency, count):
                 gate.wait()
             return request(i)
         list(pool.map(request, range(16)))
-        before = memory.memory_info().rss
+        before = snapshot()
         t = perf_counter_ns()
         times = list(pool.map(timed, range(count)))
         wall = perf_counter_ns()-t
-        after = memory.memory_info().rss
+        after = snapshot()
+    return times, wall, before, after
+
+
+def measure(proc, port, route, expected, concurrency, count):
+    import psutil
+    memory = psutil.Process(proc.pid)
+
+    def request(_):
+        ns, payload = send(port, route)
+        if payload != expected:
+            raise ValueError('Incorrect HTTP response')
+        return ns
+
+    times, wall, before, after = request_batch(request, concurrency, count, lambda: memory.memory_info().rss)
     row = dict(route=route, clients=concurrency, samples_ns=times, wall_ns=wall,
                payload_bytes=len(expected), payload_sha256=hashlib.sha256(expected).hexdigest(),
                rss_before=before, rss_after=after, requests_per_second=count*1e9/wall)

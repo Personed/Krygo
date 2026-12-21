@@ -134,10 +134,10 @@ For a baseline without incremental checks the runner retains the [0.8.0 comparis
 
 ## Diagnosing loopback stalls
 
-After the regular API comparison, Windows PR jobs run [a separate probe](api/phases.py).
+After the regular API comparison, macOS and Windows PR jobs run [a separate probe](api/phases.py).
 It starts a fresh Vértice server for each of 18 rounds per label and rotates all six
-orders three times. The control starts the same executable as the baseline. A single
-worker makes 16 warm-up requests and 200 measured requests to `/health` per round.
+orders three times. The control starts the same executable as the baseline. Each
+workload gets 16 warm-up requests and 200 measured requests per round.
 Each request uses a new connection. The client records setup through connect, sending
 the request, waiting for and parsing headers, reading the body and cleanup. These are
 client-side intervals. They include scheduling and cannot isolate server CPU time.
@@ -146,11 +146,21 @@ The 8 ms count describes long waits and does not change the regression detector.
 ```sh
 python3 benchmarks/api/phases.py path/to/baseline path/to/candidate target/scenarios/phases
 python3 benchmarks/api/phases.py --summarize target/scenarios/phases
+python3 benchmarks/api/phases.py path/to/baseline path/to/candidate target/scenarios/control --matrix
+python3 benchmarks/api/phases.py --matrix --summarize target/scenarios/control
 ```
 
-The Windows scenarios artifact includes the three JSON files under `phases/`.
-Each holds the measured server digest, execution order, elapsed times and all samples
-in nanoseconds. Compare the two baseline series before attributing a stall to code.
+The Windows artifact has `phases/` and `phases-8/` for `/health` at one and eight clients.
+On macOS, `--matrix` exercises `/health` and `/profile` at 1, 8, 32 and 128 clients per
+server. The two bursts use the regular runner's starting gate. This mode uses
+`psutil` to sample server CPU time and Python's process clock for client CPU time
+outside the wall timer. Both clocks include user and system time. Per-request p95
+ends at the last body byte. Cleanup counts toward batch time.
+
+Each directory under `control/` holds the three labels, server and payload digests,
+execution order, elapsed times and all samples in nanoseconds. Compare the two
+baseline series before attributing a stall to code. Concurrent requests overlap,
+so their phase totals can exceed wall time.
 
 ## Share a run
 

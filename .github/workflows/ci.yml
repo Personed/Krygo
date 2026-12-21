@@ -371,6 +371,9 @@ jobs:
           echo "HTTP confirmation (12 alternating rounds)"
           python -X utf8 benchmarks/api/run.py "$old" "$new" target/scenarios/confirmation/api.json --rounds 12
           python benchmarks/regressions.py target/scenarios/confirmation
+          if [[ "$RUNNER_OS" == "macOS" ]]; then
+            python -X utf8 benchmarks/api/phases.py "$old" "$new" target/scenarios/control --matrix
+          fi
           if [[ "$RUNNER_OS" == "Windows" ]]; then
             python -X utf8 benchmarks/api/phases.py "$old" "$new" target/scenarios/phases
             python -X utf8 benchmarks/api/phases.py "$old" "$new" target/scenarios/phases-8 --clients 8
