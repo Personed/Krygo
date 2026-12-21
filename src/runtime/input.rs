@@ -1,3 +1,7 @@
+// A runtime belongs to one execution or worker. Avoid generating a
+// thread-local initializer and destructor just to hold a reusable line.
+type InputBuffer = Cell<String>;
+
 impl Runtime {
     fn read_line(mut s: String) -> String {
         s.clear();
@@ -28,13 +32,10 @@ impl Runtime {
         if !matches!(*self.trace.borrow(), Trace::Live) {
             return use_line(&self.input());
         }
-        thread_local! {
-            static LINE: Cell<String> = const { Cell::new(String::new()) };
-        }
-        let line = Self::read_line(LINE.take());
+        let line = Self::read_line(self.input_buffer.take());
         let result = use_line(&line);
         if line.capacity() <= 16 * 1024 {
-            LINE.set(line);
+            self.input_buffer.set(line);
         }
         result
     }

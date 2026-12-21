@@ -198,21 +198,36 @@ impl JsonReader<'_> {
     }
 }
 fn json_quote(out: &mut String, text: &str) -> Result<(), String> {
+    // Account for the unescaped string and quotes up front. Extra bytes
+    // from escapes also count against the document limit.
+    let mut remaining = MAX_BYTES
+        .saturating_sub(out.len())
+        .checked_sub(text.len() + 2)
+        .ok_or(JSON_SIZE)?;
     out.push('"');
-    for c in text.chars() {
-        if out.len() >= MAX_BYTES {
-            return Err(JSON_SIZE.into());
+    let mut start = 0;
+    for (i, byte) in text.bytes().enumerate() {
+        // All special bytes are ASCII, so both slice ends are UTF-8 boundaries.
+        let escape = match byte {
+            b'"' => "\\\"",
+            b'\\' => "\\\\",
+            b'\n' => "\\n",
+            b'\r' => "\\r",
+            b'\t' => "\\t",
+            0..=31 => "",
+            _ => continue,
+        };
+        let extra = if escape.is_empty() { 5 } else { 1 };
+        remaining = remaining.checked_sub(extra).ok_or(JSON_SIZE)?;
+        out.push_str(&text[start..i]);
+        if escape.is_empty() {
+            write!(out, "\\u{byte:04x}").unwrap();
+        } else {
+            out.push_str(escape);
         }
-        match c {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            c if c < ' ' => write!(out, "\\u{:04x}", c as u32).unwrap(),
-            c => out.push(c),
-        }
+        start = i + 1;
     }
+    out.push_str(&text[start..]);
     out.push('"');
     Ok(())
 }

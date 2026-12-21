@@ -952,10 +952,12 @@ pub(crate) fn rust(mut program: Program, target: Target, mut out: String) -> Str
         "fn main() {{ let rt=Runtime::start();\n{runner}\nrt.finish(); }}"
     )
     .unwrap();
-    // Console output alone does not need stdin or thread-local storage.
+    // Console output alone needs neither stdin nor a line buffer.
     // All generated input sites use one of these two Runtime methods.
     if out.contains("rt.input(") || out.contains("rt.with_input(") {
         out.push_str(&source!("input.rs"));
+    } else {
+        out.push_str("type InputBuffer = ();\n");
     }
     // These independent built-ins can occur without an import (even
     // inside a user type). All Rust references use their explicit Data_
