@@ -20,17 +20,20 @@ from api import phases
 import keepalive
 
 BASE = "e4d6d2234defff1e7d7df68f0929e595ad69afde"
-HEAD = "528326489cb8374881c1fb5432921a5da5828f77"
-TEST_MERGE = "569470c5fb6be18406726319ec0a7e364ebe163c"
-RUN = 50713689216
+HEAD = "c7630f3c66c2bbbb6e72d062b84919f17861df97"
+TEST_MERGE = "bbdb8f92473af16cb504921fd180e58813efac0f"
+RUN = 50719001147
 HISTORY = {"b7b1f56": 50701903846, "57b61ba": 50702893174, "51feb26": 50705060901,
            "bc95044": 50705574883, "c75532e": 50706830851, "21601d3": 50711026463,
-           "559f04d": 50711694653, "c1f46c2": 50712991150}
+           "559f04d": 50711694653, "c1f46c2": 50712991150,
+           "5283264": 50713689216, "7bf5870": 50715044183}
 EARLIER_BUILDS = {"bc95044": "dcb05b772de78e715b9b612211f158f7699d3e05",
                   "c75532e": "d8d99024700408fa67ffa43814e7c4ab43f5b081",
                   "21601d3": "e2be4448ee4672c68e8b3edcbdd616fa8a651daa",
                   "559f04d": "cf6c8f2198de311367814fd22af9d2369cca0010",
-                  "c1f46c2": "062579df79cfc9a869f20e957e02c0776c4f671d"}
+                  "c1f46c2": "062579df79cfc9a869f20e957e02c0776c4f671d",
+                  "5283264": "569470c5fb6be18406726319ec0a7e364ebe163c",
+                  "7bf5870": "1e6ff8df734f0402e09c8b400bc47131052b6bf2"}
 LEVELS = {"api": (1, 8, 32, 128), "confirmation": (1, 8, 32, 128), "balanced": (1, 8),
           "early_confirmation": (1, 8, 32)}
 SYSTEMS = {
@@ -132,10 +135,10 @@ def provenance():
     assert (manifest["run"], manifest["head"], manifest["merge"], manifest["baseline"]) == (
         RUN, HEAD, TEST_MERGE, BASE)
     archives = manifest["archives"]
-    assert len(archives) == len({a["id"] for a in archives.values()}) == 40
+    assert len(archives) == len({a["id"] for a in archives.values()}) == 46
     files = {f.relative_to(HERE).as_posix() for folder in (*SYSTEMS, "previous")
              for f in (HERE / folder).rglob("*") if f.is_file()}
-    assert len(files) == 105 and files == manifest["files"].keys()
+    assert len(files) == 137 and files == manifest["files"].keys()
     assert {m["archive"] for m in manifest["files"].values()} == archives.keys()
     for filename, meta in manifest["files"].items():
         content = (HERE / filename).read_bytes()
@@ -284,6 +287,74 @@ def csv_text(rows):
 
 def geometric_change(series):
     return math.expm1(sum(math.log1p(float(r[8]) / 100) for r in series) / len(series))
+
+
+def control_tables(out, table, paired, api):
+    out.extend(["## macOS loopback controls", "",
+                "Each of 18 rounds starts 1.1.0 twice and 1.2.0 once. The control uses the same 1.1.0 "
+                "executable in a new process. Each of the six launch orders runs three times. "
+                "The [raw data](macos/control/) cover 86,400 timed requests. "
+                "Each cell compares medians against the first baseline label and counts slower pairs. "
+                "Launch order varies, so the baseline label can run last.", ""])
+    comparisons, spread, clocks, intervals = [], [], [], []
+    binaries = {}
+    labels = ("before", "control", "after")
+    expected = {r["route"]: r["payload_sha256"] for r in api["rows"] if r["name"] == "before"}
+    count = 0
+    for case in phases.MATRIX:
+        route, clients = case
+        folder = phases.case_dir(HERE / "macos/control", *case)
+        results = phases.summarize(folder, case)
+        link = f"[{route} × {clients}](macos/control/{folder.name}/)"
+        base = results["before"]
+        row = [link]
+        variation = [link]
+        for metric in ("wall_ns", "p95_ns"):
+            a, control = base[metric], results["control"][metric]
+            gaps = [2 * abs(x - y) / (x + y) for x, y in zip(a, control)]
+            variation.extend([f"{median(gaps):.1%}", f"{sum(gap >= 0.1 for gap in gaps)}/{len(gaps)}"])
+            for label in ("control", "after"):
+                a, b = base[metric], results[label][metric]
+                cell = paired(a, b)
+                row.append(f"**{cell}**" if regressions.compare(metric, a, b) else cell)
+        comparisons.append(row)
+        spread.append(variation)
+        for label in labels:
+            raw = json.loads((folder / (label + ".json")).read_bytes())
+            assert (raw["system"], raw["machine"]) == ("Darwin", "arm64")
+            assert raw["source_sha256"] == api["source_sha256"]
+            assert raw["versions"] == {side: api["versions"][side] for side in SIDES}
+            assert raw["payload_sha256"] == expected[route]
+            digest = raw["binary_sha256"]
+            assert len(bytes.fromhex(digest)) == 32
+            assert binaries.setdefault(label, digest) == digest
+            count += sum(len(r["samples_ns"]) for r in raw["rows"])
+
+        def triple(values, divisor):
+            return " / ".join(f"{n/divisor:.3f}" for n in values)
+
+        clocks.append([link, *[triple((median(results[label][metric]) for label in labels), 1e6)
+                               for metric in ("wall_ns", "p95_ns", "server_cpu_ns", "client_cpu_ns")]])
+        n = phases.SAMPLES * len(phases.ROUNDS)
+        intervals.append([link, *[triple((results[label]["phase_total_ns"][i] for label in labels), n * 1e6)
+                                  for i in range(len(phases.PHASES))]])
+    assert count == 86400 and binaries["before"] == binaries["control"] != binaries["after"]
+    table(["Workload", "Control wall", "1.2 wall", "Control p95", "1.2 p95"], comparisons)
+    out.extend(["Bold results meet the same 10% and 75% rule as the ordinary series. These diagnostics "
+                "stay separate from the original 879 comparisons.", "",
+                "The baseline can vary between launches even when the two medians are close. "
+                "Each gap below is the absolute difference between the two 1.1.0 measurements in a round "
+                "divided by their mean. The table shows the median gap and counts rounds at or above 10% "
+                "in either direction.", ""])
+    table(["Workload", "Wall gap", "Wall ≥ 10%", "P95 gap", "P95 ≥ 10%"], spread)
+    out.extend(["All triples below use **1.1.0 / identical control / 1.2.0** in milliseconds. "
+                "The first table shows medians over 18 rounds. Wall and CPU times cover batches of 200 "
+                "requests. P95 ends at the last body byte. CPU clocks include user and system time.", ""])
+    table(["Workload", "Wall", "P95", "Server CPU", "Client CPU"], clocks)
+    out.extend(["The next table shows mean client intervals per request across all 3,600 samples per label. "
+                "Connect includes client setup. Headers include waiting and parsing. Overlapping requests "
+                "and thread scheduling contribute to these intervals. Summing them cannot recover server CPU time.", ""])
+    table(["Workload", "Connect", "Send", "Headers", "Body", "Cleanup"], intervals)
 
 
 def tables(data, rows):
@@ -438,6 +509,7 @@ def tables(data, rows):
         ("/health calls", "api", "/health", "allocations"),
         ("/profile calls", "api", "/profile", "allocations")
     ])
+    control_tables(out, table, paired, data["macos"]["api"]["api"])
     out.extend(["## Windows loopback checks", "",
                 "Twelve balanced rounds vary the order of the servers. The separate phase measurements use "
                 "18 rounds with a byte-identical copy of the baseline as a control.", ""])
