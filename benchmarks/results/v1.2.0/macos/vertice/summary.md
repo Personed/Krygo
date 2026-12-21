@@ -2,9 +2,9 @@
 
 Baseline `e4d6d2234defff1e7d7df68f0929e595ad69afde`
 
-Candidate `cf6c8f2198de311367814fd22af9d2369cca0010`
+Candidate `569470c5fb6be18406726319ec0a7e364ebe163c`
 
-Apple M1 (Virtual) · Darwin 25.6.0 · 3 available CPU(s) · 2026-12-21T02:08:36+00:00
+Apple M1 (Virtual) · Darwin 25.6.0 · 3 available CPU(s) · 2026-12-21T02:25:51+00:00
 
 Apple clang version 21.0.0 (clang-2100.1.1.101) · rustc 1.100.1 (20ddd0171 2026-11-25) · Python 3.12.10
 
@@ -14,6 +14,6 @@ MAD is the median absolute deviation of process times. Percentages show the chan
 
 | Case | Build ms | Build change | Binary bytes | Size change | Run ms | Speedup | MAD ms |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| vertice | 735.10 → 715.49 | -2.7% | 444336 → 444352 | +0.0% | 61.734 → 52.154 | 1.18× | 1.308 → 0.765 |
+| vertice | 936.60 → 1000.23 | +6.8% | 444336 → 444352 | +0.0% | 79.148 → 71.549 | 1.11× | 10.335 → 7.431 |
 
 Build time includes Rust code generation, rustc and linking. Run time includes process startup. RSS samples are collected on Linux x86-64.

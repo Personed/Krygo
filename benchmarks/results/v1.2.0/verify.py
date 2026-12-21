@@ -20,14 +20,17 @@ from api import phases
 import keepalive
 
 BASE = "e4d6d2234defff1e7d7df68f0929e595ad69afde"
-HEAD = "559f04de1d0055baf12466f146aa233fad9d1739"
-TEST_MERGE = "cf6c8f2198de311367814fd22af9d2369cca0010"
-RUN = 50711694653
+HEAD = "528326489cb8374881c1fb5432921a5da5828f77"
+TEST_MERGE = "569470c5fb6be18406726319ec0a7e364ebe163c"
+RUN = 50713689216
 HISTORY = {"b7b1f56": 50701903846, "57b61ba": 50702893174, "51feb26": 50705060901,
-           "bc95044": 50705574883, "c75532e": 50706830851, "21601d3": 50711026463}
+           "bc95044": 50705574883, "c75532e": 50706830851, "21601d3": 50711026463,
+           "559f04d": 50711694653, "c1f46c2": 50712991150}
 EARLIER_BUILDS = {"bc95044": "dcb05b772de78e715b9b612211f158f7699d3e05",
                   "c75532e": "d8d99024700408fa67ffa43814e7c4ab43f5b081",
-                  "21601d3": "e2be4448ee4672c68e8b3edcbdd616fa8a651daa"}
+                  "21601d3": "e2be4448ee4672c68e8b3edcbdd616fa8a651daa",
+                  "559f04d": "cf6c8f2198de311367814fd22af9d2369cca0010",
+                  "c1f46c2": "062579df79cfc9a869f20e957e02c0776c4f671d"}
 LEVELS = {"api": (1, 8, 32, 128), "confirmation": (1, 8, 32, 128), "balanced": (1, 8),
           "early_confirmation": (1, 8, 32)}
 SYSTEMS = {
@@ -129,10 +132,10 @@ def provenance():
     assert (manifest["run"], manifest["head"], manifest["merge"], manifest["baseline"]) == (
         RUN, HEAD, TEST_MERGE, BASE)
     archives = manifest["archives"]
-    assert len(archives) == len({a["id"] for a in archives.values()}) == 34
+    assert len(archives) == len({a["id"] for a in archives.values()}) == 40
     files = {f.relative_to(HERE).as_posix() for folder in (*SYSTEMS, "previous")
              for f in (HERE / folder).rglob("*") if f.is_file()}
-    assert len(files) == 97 and files == manifest["files"].keys()
+    assert len(files) == 105 and files == manifest["files"].keys()
     assert {m["archive"] for m in manifest["files"].values()} == archives.keys()
     for filename, meta in manifest["files"].items():
         content = (HERE / filename).read_bytes()
@@ -452,7 +455,7 @@ def tables(data, rows):
         body.append([clients, *[f"{stats[k]['median_wall_ms']:.3f}" for k in (*SIDES, "control")]])
     table(["/health clients", "1.1.0 wall", "1.2.0 wall", "1.1.0 copy wall"], body)
     raw = (HERE / "keepalive.json").read_bytes()
-    assert hashlib.sha256(raw).hexdigest() == "b4d4ae0dd7d1456f64e1111ea9b299be04210ba73ff637a99754e001ff5274ba"
+    assert hashlib.sha256(raw).hexdigest() == "3d9647f469b3c0e54b09838e3b1314e57fa4ed0a2d53d481ddca6d27bc39b3bc"
     local = json.loads(raw)
     assert local["compilers"] == ["bec58b6646cc65af8c119bc07c070b1ef20c10e2ea07d9d4fa202015ad70bbac",
                                   json.loads((HERE / "linux/build.json").read_bytes())["sha256"]]

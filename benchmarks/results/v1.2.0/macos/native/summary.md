@@ -2,9 +2,9 @@
 
 Baseline `e4d6d2234defff1e7d7df68f0929e595ad69afde`
 
-Candidate `cf6c8f2198de311367814fd22af9d2369cca0010`
+Candidate `569470c5fb6be18406726319ec0a7e364ebe163c`
 
-Apple M1 (Virtual) · Darwin 25.6.0 · 3 available CPU(s) · 2026-12-21T02:08:36+00:00
+Apple M1 (Virtual) · Darwin 25.6.0 · 3 available CPU(s) · 2026-12-21T02:25:51+00:00
 
 Apple clang version 21.0.0 (clang-2100.1.1.101) · rustc 1.100.1 (20ddd0171 2026-11-25) · Python 3.12.10
 
@@ -14,9 +14,9 @@ MAD is the median absolute deviation of process times. Percentages show the chan
 
 | Case | Build ms | Build change | Binary bytes | Size change | Run ms | Speedup | MAD ms |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| race | 4.48 → 4.58 | +2.3% | 33298 → 33298 | +0.0% | 15.730 → 17.030 | 0.92× | 0.821 → 1.784 |
-| fib | 4.63 → 4.49 | -3.1% | 33298 → 33298 | +0.0% | 9.691 → 10.336 | 0.94× | 1.296 → 1.774 |
-| primes | 8.24 → 6.94 | -15.8% | 33298 → 33298 | +0.0% | 53.857 → 58.470 | 0.92× | 7.608 → 12.221 |
-| calls | 6.13 → 5.70 | -7.0% | 33298 → 33298 | +0.0% | 13.474 → 14.443 | 0.93× | 1.638 → 1.980 |
+| race | 3.81 → 4.05 | +6.3% | 33298 → 33298 | +0.0% | 18.271 → 19.715 | 0.93× | 1.562 → 1.659 |
+| fib | 4.33 → 5.13 | +18.5% | 33298 → 33298 | +0.0% | 11.394 → 11.898 | 0.96× | 0.982 → 1.384 |
+| primes | 4.43 → 3.92 | -11.6% | 33298 → 33298 | +0.0% | 54.654 → 57.185 | 0.96× | 5.206 → 4.410 |
+| calls | 5.83 → 7.00 | +20.1% | 33298 → 33298 | +0.0% | 10.581 → 8.880 | 1.19× | 2.262 → 0.468 |
 
 Native uses the local executable backend selected by each compiler. Timing includes process creation. RSS samples are collected on Linux x86-64.
