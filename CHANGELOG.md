@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.2.0 · Unreleased
+
+- Record and replay console, clock and file events on the C11 runtime. Inspect, verify and compare version 1 logs from the CLI. Replay mismatches include source locations.
+- Compile finite UTF-8 choices, flat records and small fixed arrays directly. The optimizer prioritizes frequently used loop variables and discards unused pure operations while retaining arithmetic traps.
+- Opt into persistent HTTP/1.1 connections, chunked requests, streaming responses and configurable socket timeouts. Cancel spawned tasks cooperatively.
+- Check multiple unsaved modules, complete missing imports, display inlay hints, preview recordings and apply checked declaration refactors. Save JSON benchmark reports with `--report`.
+- Pack the embedded language service, reuse unchanged function indexes and tune C11 text, ordered maps and garbage collection.
+
+See the [1.2 guide](docs/1.2.md) for limits and [paired measurements](benchmarks/results/v1.2.0/README.md) for build and execution tradeoffs.
+
 ## 1.1.0 · December 20, 2026
 
 Krygo 1.1.0 brings function-level checks, a language server and workspace commands to existing 1.0 projects. [Rebuild your programs](docs/compatibility.md) to pick up the runtime changes. Source files, manifests, lockfiles and recordings keep their existing formats.

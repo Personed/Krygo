@@ -26,6 +26,10 @@ test "names keep their accents" {
 
 This is [a complete program](examples/session.kg). The greeting has no external effects. The compiler checks that every caller of an effectful function declares the effects it uses, including indirect calls.
 
+## Preview Krygo 1.2.0
+
+[Try the new features](docs/1.2.md) and [compare the candidate with 1.1.0](benchmarks/results/v1.2.0/README.md). Record a session with C11, replay it with Rust, inspect the first difference, or run the [direct driver](examples/native/driver.kg) and [streaming HTTP server](examples/stream.kg). The downloads below are for the stable release.
+
 ## Krygo 1.1.0
 
 [Linux x86-64](https://github.com/Personed/Krygo/releases/download/v1.1.0/krygo-1.1.0-linux-x86_64.zip) · [Windows x86-64](https://github.com/Personed/Krygo/releases/download/v1.1.0/krygo-1.1.0-windows-x86_64.zip) · [macOS ARM64](https://github.com/Personed/Krygo/releases/download/v1.1.0/krygo-1.1.0-macos-arm64.zip) · [VS Code](https://github.com/Personed/Krygo/releases/download/v1.1.0/krygo-1.1.0.vsix) · [SHA256SUMS](https://github.com/Personed/Krygo/releases/download/v1.1.0/SHA256SUMS) · [Sigstore](https://github.com/Personed/Krygo/releases/download/v1.1.0/SHA256SUMS.sigstore.json) · [SBOM](https://github.com/Personed/Krygo/releases/download/v1.1.0/krygo-1.1.0.spdx.json)
@@ -129,7 +133,7 @@ The C11 runtime supports UTF-8 strings, floats, arrays, lists, ordered maps, rec
 ### Choosing a target
 
 - `native` chooses the system executable format. Eligible programs use direct ELF on Linux x86-64, PE on Windows x86-64 and Mach-O on macOS ARM64. `host` always uses the C toolchain.
-- `elf`, `pe`, `macho`, `object` and `wasm` use direct encoders for a [scalar subset](docs/backends.md#direct-language-subset). The optimizer folds checked constants, prunes unreachable branches and keeps frequently read x86-64 and ARM64 values in registers.
+- `elf`, `pe`, `macho`, `object` and `wasm` use direct encoders for a [bounded subset](docs/backends.md#direct-language-subset). The optimizer folds checked constants, prunes unreachable branches and keeps frequently read x86-64 and ARM64 values in registers.
 - `rust` remains the default for the full runtime, including record/replay, clocks, tasks, HTTP and TLS.
 
 Try [the same scoring function](examples/native/cup.kg) in WebAssembly or run it directly.
@@ -273,7 +277,9 @@ Run the resulting program with `./main` on Linux or macOS, or `.\main.exe` on Wi
 | `krygo init [DIR]`, `krygo info [DIR]` | Initializes or inspects a project |
 | `krygo search [TERM]`, `krygo add NAME [--version RANGE]` | Finds and installs a catalog entry |
 | `krygo tree [DIR] [--json]` | Lists the offline graph with Git pins |
-| `krygo symbols [PATH] [--json] [--stdin]` | Indexes project declarations |
+| `krygo symbols [PATH] [--json] [--stdin]` | Indexes project declarations. Use [`--buffers`](docs/1.2.md#work-across-unsaved-modules) for unsaved imports. |
+| `krygo bench [PATH] --samples N --report FILE` | Saves time samples, median, p95, MAD and executable size in a new JSON file |
+| `krygo build PATH --target host --with-replay` | Builds a standalone C11 recorder |
 | `krygo add NAME DIR`, `krygo remove NAME` | Manages local libraries in `krygo.toml` |
 | `krygo add NAME --git URL [--rev REF] [--subdir DIR]` | Pins a remote library |
 | `krygo fetch [--locked]`, `krygo update [NAME]` | Restores or updates remote packages |
@@ -281,7 +287,8 @@ Run the resulting program with `./main` on Linux or macOS, or `.\main.exe` on Wi
 | `krygo check [PATH] [--incremental DIR]` | Checks the root and its imported modules without invoking the backend |
 | `krygo definition FILE LINE COLUMN [--stdin]` | Returns a declaration location as JSON |
 | `krygo run [FILE] [OPTIONS]` | Runs with optional recording and [explicit grants](docs/stdlib.md) |
-| `krygo replay FILE LOG` | Replays inputs and checks outputs in order |
+| `krygo replay FILE LOG [--target BACKEND]` | Replays inputs and checks outputs in order |
+| `krygo trace inspect LOG`, `trace verify LOG`, `trace diff LEFT RIGHT` | [Inspect and compare recordings](docs/1.2.md) without executing a program |
 | `krygo test [FILE]` | Runs the project's pure tests, stopping on the first failure |
 | `krygo build [FILE] [--tls] [-o PATH]` | Creates an optimized executable at a new path |
 | `--target rust`, `native`, `host`, `elf`, `wasm` | Select a backend for build, run or test |

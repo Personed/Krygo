@@ -30,6 +30,10 @@ test "parallel map" {
 
 Workers receive snapshots of their arguments, including lists and maps. A generic function call can be spawned when its types can be inferred or explicitly supplied to the worker. The final handle waits for unfinished work when it leaves scope. Comparing handles checks task identity. Use `Result` for recoverable failures. Assertions and arithmetic traps still stop the application.
 
+## Cooperative cancellation
+
+`task::cancel(job)` sets a shared flag and returns immediately. A spawned worker polls `task::cancelled()` and decides when and what to return. Outside a spawned worker the flag is false. Copies of the same handle share the flag and result. Cancellation does not preempt a running operation. Keep a normal completion path for inline execution. This flag depends on scheduling, so use deterministic inputs for replay. See the [bounded example](1.2.md#cancel-a-worker-cooperatively).
+
 ## Scheduling and replay
 
 The runtime limits concurrent background workers to the available CPU count clamped to 2 through 32. `map` groups the input into at most that many chunks. A nested spawn with no slot runs on the submitting thread. Small jobs can cost more to schedule than to run directly.

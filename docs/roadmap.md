@@ -2,6 +2,12 @@
 
 Krygo's goal is to keep effects visible as programs grow. For a proposed feature, consider how it reads, how failures are diagnosed and what a recording must contain to replay it. Future milestones are proposals without release dates.
 
+## 1.2.0 candidate
+
+- [Run the direct encoders with UTF-8, records and arrays](1.2.md), compare recordings between Rust and C11, and inspect traces offline.
+- Stream HTTP responses, reuse connections and request worker cancellation.
+- Edit multiple unsaved sources, add imports, refactor declarations and [review measurements against 1.1.0](../benchmarks/results/v1.2.0/README.md).
+
 ## Implemented in 1.1.0
 
 - [Check individual functions and use editor assistance](1.1.md) across a workspace.
@@ -95,11 +101,11 @@ The previous alpha introduced native executables, typed bindings, effect declara
 ## Tools and performance
 
 - Reduce the size and cold-start cost of persistent semantic caches.
-- Extend direct code generation to more managed values and expand replay coverage beyond the Rust runtime.
+- Extend direct code generation to dynamic collections and general string allocation. Explore more shared replay operations across runtimes.
 - Extend service comparisons to authenticated and streaming workloads as backend coverage grows.
 
 ## Research
 
-- Evaluate cooperative cancellation of running tasks and finer network permissions.
-- Explore replay checkpoints, trace redaction and source-level debugging.
+- Evaluate cancellation of task batches and finer network permissions.
+- Explore replay checkpoints, sanitizing a recording for sharing and source-level debugging.
 - Try the same core library in a service and a graphical application before committing to a UI toolkit.

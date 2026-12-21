@@ -4,6 +4,14 @@ A Krygo compila arquivos `.kg` para executáveis nativos e WebAssembly. O compil
 
 Baixe a [versão estável mais recente](https://github.com/Personed/Krygo/releases/latest) para **Linux x86-64**, **Windows x86-64** ou **macOS ARM64**. Confira o ZIP com o `SHA256SUMS` da release, extraia o pacote e siga o `INSTALL.txt`. O `SHA256SUMS` dentro do ZIP permite conferir o executável. O destino padrão usa `rustc` e o linker para compilar programas.
 
+## Prévia da 1.2.0
+
+Compile esta branch com `cargo build --release --locked`. Grave uma sessão com `krygo run examples/session.kg --target host --record volta.ktr`. Verifique a estrutura com `krygo trace verify volta.ktr` e reproduza com `krygo replay examples/session.kg volta.ktr --target rust`. A inspeção com `krygo trace inspect volta.ktr` oculta os valores, mas o arquivo original contém os dados da sessão.
+
+Para gerar um executável C11 que grave e reproduza sessões, use `krygo build examples/session.kg --target host --with-replay -o session`.
+
+O [guia da 1.2](1.2.md) mostra como usar os novos recursos de UTF-8, registros e arrays nos destinos diretos, conexões HTTP persistentes, respostas em blocos, cancelamento de tarefas e edição de vários arquivos sem salvar. Veja a [comparação com a 1.1.0](../benchmarks/results/v1.2.0/README.md) nos três sistemas. Os downloads abaixo são da versão estável.
+
 ## Krygo 1.1.0
 
 [Linux x86-64](https://github.com/Personed/Krygo/releases/download/v1.1.0/krygo-1.1.0-linux-x86_64.zip) · [Windows x86-64](https://github.com/Personed/Krygo/releases/download/v1.1.0/krygo-1.1.0-windows-x86_64.zip) · [macOS ARM64](https://github.com/Personed/Krygo/releases/download/v1.1.0/krygo-1.1.0-macos-arm64.zip) · [VS Code](https://github.com/Personed/Krygo/releases/download/v1.1.0/krygo-1.1.0.vsix) · [SHA256SUMS](https://github.com/Personed/Krygo/releases/download/v1.1.0/SHA256SUMS) · [Sigstore](https://github.com/Personed/Krygo/releases/download/v1.1.0/SHA256SUMS.sigstore.json) · [SBOM](https://github.com/Personed/Krygo/releases/download/v1.1.0/krygo-1.1.0.spdx.json)
@@ -112,7 +120,7 @@ krygo run examples/data.kg --target host
 
 O destino `host` sempre usa a ferramenta C. Ele aceita strings UTF-8, floats, arrays, listas, mapas ordenados, estruturas, genéricos, enums, JSON e arquivos com permissões explícitas. O coletor da Krygo percorre os valores vivos e libera blocos sem referências. Defina `KRYGO_MEMORY_STATS=1` para conferir a memória gerenciada e o número de coletas. Com `KRYGO_GC_STATS=1`, também é possível ver quantos blocos foram reutilizados, o pico de memória com o cache e os bytes que ficaram em cache ao encerrar.
 
-O compilador simplifica constantes e desvios, preserva erros de aritmética e usa registradores para os valores mais lidos. Rede, relógio, tarefas, TLS, gravação e replay continuam no destino padrão `rust`.
+O compilador simplifica constantes e desvios, preserva erros de aritmética e usa registradores para os valores mais lidos. Rede, tarefas e TLS usam o destino padrão `rust`. O destino `host` também suporta relógio, gravação e replay para console e arquivos.
 
 ### Testar no Windows, Linux ou macOS
 

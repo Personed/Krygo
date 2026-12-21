@@ -1,5 +1,7 @@
 # Comparing Krygo with Kotlin, Rust, Python, Go and C++
 
+The [1.2 candidate report](results/v1.2.0/README.md) compares the compiler, generated programs and Vértice with 1.1.0. The four-round API run now exercises both versions at 1, 8, 32 and 128 clients. The 12-round confirmation and other language controls retain 1 and 8. The [separate connection reuse experiment](results/v1.2.0/keepalive.py) checks that a single HTTP/1.1 client keeps its socket.
+
 [Published results and raw samples](results/README.md) · [Runner](run.py) · [Compiler CI](https://github.com/Personed/Krygo/actions/workflows/ci.yml)
 
 The suite measures command-line programs from process creation to exit on Linux x86-64. Each implementation solves the same problem, prints one integer and exits. An incorrect answer, failed command or timeout stops the run. Timing differences never fail CI.

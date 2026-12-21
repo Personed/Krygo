@@ -52,7 +52,15 @@ A handler is a named, non-generic function receiving one `HttpRequest`. Its effe
 
 Return `http::text(status, body)`, `http::html(status, body)` or `http::json(status, encodedBody)`. All three produce an `HttpReply`. Encode dynamic JSON with `json::stringify` first. Construct `HttpReply(status: 201, headers: {"X-Result": "created"}, body: data)` for custom headers. A plain `HttpResponse` also works and defaults to UTF-8 text.
 
-The server writes the content length and closes each connection. HEAD suppresses the body. Replies with an invalid status, invalid or reserved transport headers, or oversized output become HTTP 500. The runtime rejects duplicate request headers, transfer encoding, missing HTTP/1.1 Host, malformed lengths and invalid text. Request headers are limited to 16 KiB and input has a 10-second deadline. Both body directions have a 1 MiB limit.
+The original `http::serve` mode writes the content length and closes each connection. HEAD suppresses the body. Replies with an invalid status, invalid or reserved transport headers, or oversized output become HTTP 500. The runtime rejects duplicate request headers, transfer encoding, missing HTTP/1.1 Host, malformed lengths and invalid text. Request headers are limited to 16 KiB and input has a 10-second deadline. Both body directions have a 1 MiB limit.
+
+## Persistent connections and streaming
+
+`http::serve_keep_alive(address, count, handler)` uses the same handler as `serve`. For HTTP/1.1 it processes pipelined requests in order, until a client requests close, a request fails or the server reaches its count. A positive count covers requests, including rejected frames. Idle disconnects between requests do not consume the budget. One connection occupies the server while it waits for the next request. Set `KRYGO_HTTP_TIMEOUT_MS` to an integer from 1 to 300000 to adjust the default 10000 ms socket deadline. This does not interrupt application code.
+
+`http::serve_stream(address, count, generator)` sends HTTP 200 UTF-8 text in chunks. Its named generator accepts `(HttpRequest, Int)` and returns `String`. The first index is zero. Return an empty string to finish. HEAD skips the generator. Responses allow 4096 nonempty chunks and 1 MiB total. A failure after sending the headers can truncate the response. See the [two-request example](../examples/stream.kg).
+
+Both modes accept HTTP/1.1 chunked bodies with up to 1 MiB of decoded text and 16 KiB of framing. They reject conflicting lengths, trailers and chunk extensions. UTF-8 characters may span chunks. The recording stores a canonical request and checks each outgoing chunk during replay. Use a bounded count when recording.
 
 ## HTTPS
 
@@ -69,6 +77,6 @@ The optional build uses Rust 1.85+, Cargo, a C toolchain and the [pinned depende
 
 ## Deployment scope
 
-This is a small HTTP/1.0 and HTTP/1.1 development server. It lacks client authentication, streaming, chunked transfer, WebSockets and persistent connections. Keep examples on loopback. For public deployments use a front end that handles access control and traffic limits. Treat traces as private because they contain request headers and bodies.
+This is a small HTTP/1.0 and HTTP/1.1 development server. It lacks client authentication and WebSockets. Keep examples on loopback. For public deployments use a front end that handles access control and traffic limits. Treat traces as private because they contain request headers and bodies.
 
 Try the [Vértice API](../examples/vertice/README.md) to see a real profile updated from a JSON command.

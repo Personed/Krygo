@@ -2,6 +2,8 @@
 
 A trace captures the order and values of console, clock, file and HTTP operations during one execution. Use a trace as a regression test when a change should preserve those observations.
 
+With 1.2, use [`trace inspect`, `trace diff` and `trace verify`](1.2.md#inspect-a-session-without-running-the-program) for offline inspection. C11 and Rust exchange console, clock and file recordings. Network, task and server recordings require Rust. The version 1 format remains unchanged.
+
 ```sh
 krygo run examples/session.kg --record driver.ktr
 krygo replay examples/session.kg driver.ktr
@@ -9,7 +11,7 @@ krygo replay examples/session.kg driver.ktr
 
 The second command compiles the current file. The executable reads saved inputs and timestamps, compares each output and echoes verified lines. It exits with status 1 on a mismatch. The original program can change between runs as long as the observed events agree.
 
-A compiled application supports the same operations directly.
+A compiled Rust application supports the same operations directly. For a standalone C11 recorder add `--target host --with-replay` to the build command.
 
 ```sh
 krygo build examples/session.kg -o session

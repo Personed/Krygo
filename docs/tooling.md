@@ -43,7 +43,7 @@ krygo symbols examples/vertice --json
 
 The compiler parses the entry and reachable imports. It lists functions, structs, enums and tests with their original names, including private declarations. JSON entries contain `file`, `line`, `column`, `kind`, `name` and `public`. Positions use the same one-based scalar columns as diagnostics. Use `--stdin` for the entry buffer. Type errors can still be indexed. Syntax and import errors stop indexing for that root.
 
-In a trusted VS Code workspace, **Go to Symbol in Workspace** searches open Krygo buffers and projects with a `krygo.toml`. Save dependent files for other roots to see their changes. **Krygo: Show Package Dependencies** displays the active directory's installed graph. The `krygo.incrementalChecks` setting defaults to on in 1.1.
+In a trusted VS Code workspace, **Go to Symbol in Workspace** searches open Krygo buffers and projects with a `krygo.toml`. The 1.2 editor sends multiple unsaved sources to the compiler for open modules. **Krygo: Show Package Dependencies** displays the active directory's installed graph. The `krygo.incrementalChecks` setting defaults to on in 1.1.
 
 ## Go to Definition
 
@@ -51,7 +51,7 @@ In a trusted VS Code workspace, **Go to Symbol in Workspace** searches open Kryg
 krygo definition examples/tasks.kg 16 40
 ```
 
-The command accepts a file, line and column. Add `--stdin` to supply an unsaved root buffer. Imports are read from disk under the same visibility and offline package rules as `check`. The result is a JSON object with `file`, `line` and `column`, or `null` when the cursor has no source target. Ambiguous imports, private names and syntax errors produce diagnostics on stderr.
+The command accepts a file, line and column. Add `--stdin` to supply an unsaved root buffer. Use [`--buffers`](1.2.md#work-across-unsaved-modules) for several unsaved modules. Import visibility and offline package checks still apply. The result is a JSON object with `file`, `line` and `column`, or `null` when the cursor has no source target. Ambiguous imports, private names and syntax errors produce diagnostics on stderr.
 
 In VS Code, press **F12** on a module alias, a function, a record, an enum, a qualified variant or a local variable. The compiler follows imported declarations across files. Built-ins, comments, fields and text inside string literals have no target. Save dependent files before looking up changed declarations.
 

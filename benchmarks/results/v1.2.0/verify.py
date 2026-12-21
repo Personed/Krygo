@@ -1,0 +1,439 @@
+"""Validate PR 17 raw paired measurements and reproduce the published tables."""
+import argparse
+import csv
+import hashlib
+import io
+import json
+import math
+from pathlib import Path
+from statistics import median
+import sys
+from tempfile import TemporaryDirectory
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parents[1]))
+import compare_host as host
+import compare_tools as tools
+import vertice
+import regressions
+from api import phases
+import keepalive
+
+BASE = "e4d6d2234defff1e7d7df68f0929e595ad69afde"
+HEAD = "b7b1f56138079e7bb40ecd842704d2b844b912da"
+TEST_MERGE = "f50409b4f6f3cc8814a577bdc9b929cba87bdfd2"
+RUN = 50701903846
+SYSTEMS = {
+    "linux": ("Linux", "Linux", "x86_64"),
+    "windows": ("Windows", "Windows", "AMD64"),
+    "macos": ("macOS", "Darwin", "arm64"),
+}
+SIDES = ("before", "after")
+
+
+def check_series(series, count):
+    assert len(series) == count and all(type(n) is int and n > 0 for n in series)
+
+
+def load():
+    # suite: (expected workload results, launches and builds per compiler)
+    large = host.list_answers(2**21)
+    suites = {
+        "rust": (host.WORKLOADS, 20, 6),
+        "repeat": (host.WORKLOADS, 40, 8),
+        "host": (host.WORKLOADS, 20, 6),
+        "native": (host.NATIVE_CASES, 20, 6),
+        "vertice": ({"vertice": vertice.TRANSCRIPT}, 20, 6),
+        "tools": (dict.fromkeys(tools.EDIT_CASES), 20, 6),
+        "original": (host.list_answers(4096), 120, 6),
+        "large": (large, 40, 6),
+        "fib-map": ({k: host.WORKLOADS[k] for k in ("fib", "map")}, 60, 6),
+    }
+    with TemporaryDirectory() as tmp:
+        fixture = tools.fixture(Path(tmp) / "league")
+    laps = hashlib.sha256(host.lap_data()).hexdigest()
+    result = {}
+    for system, (_, os_name, machine) in SYSTEMS.items():
+        root = HERE / system
+        cli = json.loads((root / "rebuild.json").read_bytes())
+        assert (cli["system"], cli["machine"]) == (os_name, machine)
+        build = json.loads((root / "build.json").read_bytes())
+        assert build == json.loads((root / "replica.json").read_bytes())
+        assert build["commit"] == TEST_MERGE and build["version"] == "krygo 1.2.0"
+        assert build["platform"] == {"linux": "Linux-X64", "macos": "macOS-ARM64",
+                                     "windows": "Windows-X64"}[system]
+        assert len(bytes.fromhex(build["sha256"])) == 32
+        assert build["rustc"].splitlines()[0] == cli["rustc"]
+        for side, revision in zip(SIDES, (BASE, TEST_MERGE)):
+            assert cli[side]["revision"] == revision
+            for key in ("build_ns", "sizes"):
+                check_series(cli[side][key], 4)
+        result[system] = {"rebuild": {"compiler": cli}}
+        for suite, (answers, launches, builds) in suites.items():
+            if suite == "fib-map" and system != "linux":
+                continue
+            path = root / suite
+            data = json.loads((path / "samples.json").read_bytes())
+            env = data["environment"]
+            assert (data["baseline"], env["revision"]) == (BASE, TEST_MERGE), path
+            assert data["rustc"] == cli["rustc"], path
+            assert env["system"] == os_name and env["laps_sha256"] == laps, path
+            assert (data["samples"], data["build_samples"]) == (launches, builds), path
+            assert data["target"] == (suite if suite in ("host", "native", "tools") else "rust")
+            assert data.get("list_length") == (2**21 if suite.endswith("large") else None)
+            for side in SIDES:
+                assert set(cli[side]["sizes"]) == {data["compiler_bytes"][side]}, path
+            if suite == "tools":
+                assert data["paired_checks"] and data["fixture_sha256"] == fixture, path
+                assert (data["packages"], data["helpers_per_package"]) == (24, 96), path
+            rows = {r["workload"]: r for r in data["rows"]}
+            assert len(rows) == len(data["rows"]) and rows.keys() == answers.keys(), path
+            for case, row in rows.items():
+                assert row.get("expected") == answers[case], (path, case)
+                for side in SIDES:
+                    item = row[side]
+                    if suite == "tools":
+                        check_series(item, launches)
+                        continue
+                    check_series(item["run_ns"], launches)
+                    check_series(item["build_ns"], builds)
+                    if system == "linux":
+                        check_series(item["peak_kib"], launches)
+                    assert item["bytes"] > 0 and len(bytes.fromhex(item["sha256"])) == 32
+                    if system == "linux" and suite == "host":
+                        assert item["live_bytes"] == item["cached"] == 0
+                        assert item["peak_bytes"] <= item["reserved_peak"] <= item["peak_bytes"] + 131072
+            table = tools.table if suite == "tools" else host.table
+            assert table(data) == (path / "summary.md").read_text(encoding="utf-8"), path
+            result[system][suite] = rows
+        result[system]["cache"] = json.loads((root / "tools/samples.json").read_bytes())["cache_bytes"]
+        result[system]["edits"], result[system]["api"] = scenarios(root, os_name, machine)
+    return result
+
+
+def values(row, metric):
+    for side in SIDES:
+        item = row[side] if metric is None else row[side][metric]
+        yield item if isinstance(item, list) else [item]
+
+
+def provenance():
+    manifest = json.loads((HERE / "sources.json").read_bytes())
+    assert (manifest["run"], manifest["head"], manifest["merge"], manifest["baseline"]) == (
+        RUN, HEAD, TEST_MERGE, BASE)
+    archives = manifest["archives"]
+    assert len(archives) == len({a["id"] for a in archives.values()}) == 22
+    files = {f.relative_to(HERE).as_posix() for folder in (*SYSTEMS, "previous")
+             for f in (HERE / folder).rglob("*") if f.is_file()}
+    assert len(files) == 81 and files == manifest["files"].keys()
+    for filename, meta in manifest["files"].items():
+        content = (HERE / filename).read_bytes()
+        assert hashlib.sha256(content).hexdigest() == meta["sha256"], filename
+        if "original_sha256" in meta:
+            assert hashlib.sha256(content.replace(b"\n", b"\r\n")).hexdigest() == meta["original_sha256"]
+        archive = archives[meta["archive"]]
+        assert archive["run"] == (50701032674 if filename.startswith("previous/") else RUN)
+        assert archive["id"] > 0 and len(bytes.fromhex(archive["digest"].removeprefix("sha256:"))) == 32
+
+
+def scenarios(path, system, machine):
+    edits = json.loads((path / "edits.json").read_bytes())
+    api = json.loads((path / "api.json").read_bytes())
+    assert (edits["system"], edits["machine"]) == (system, machine)
+    assert (edits["teams"], edits["functions"], edits["edited_module"]) == (24, 2304, 1936)
+    assert edits["module_sha256"] == "7e4d522f5f6ae3607399e1a74a43ca7b9227cb73348be8f2619967504f6498f9"
+    assert edits["samples"] == 60
+    assert [r["workload"] for r in edits["rows"]] == ["check", "unchanged", "edited"]
+    for row in edits["rows"]:
+        for side in SIDES:
+            check_series(row[side], 60)
+        assert math.isclose(row["delta_pct"], 100 * change(row, None), abs_tol=1e-10)
+    series = {"api": api, "confirmation": json.loads((path / "confirmation/api.json").read_bytes())}
+    if system == "Windows":
+        series["balanced"] = json.loads((path / "balanced/api.json").read_bytes())
+    for label, data in series.items():
+        validate_api(data, system, machine, 4 if label == "api" else 12)
+    return edits, series
+
+
+def validate_api(api, system, machine, rounds, count=200):
+    assert (api["system"], api["machine"]) == (system, machine)
+    assert api["source_sha256"] == "0e147ddc94ab95d329d556b5a10676e07ee8bd2bfbc70ac154dd03391dcca589"
+    assert [api["versions"][s] for s in SIDES] == ["krygo 1.1.0", "krygo 1.2.0"]
+    names = [*SIDES, "rust", "node", "python", "go"]
+    assert api["versions"].keys() == api["startups_ns"].keys() == set(names)
+    for name in names:
+        check_series(api["startups_ns"][name], rounds)
+    payloads = {
+        "/health": (31, "960c1f1f4c431c7d039c70e0e37743c2704c9bfb72f894d4b8965529e84f962a"),
+        "/profile": (260, "afa1152619f4b2f5a4c17278869706808ef01b2a3126872d106a2fbce2145994"),
+    }
+    for route in payloads:
+        for side in SIDES:
+            check_series(api["allocations"][side][route], 16)
+    expected = {(name, route, clients, i) for name in names for route in payloads
+                if name in SIDES or route == "/health"
+                for clients in ((1, 8, 32, 128) if rounds == 4 and name in SIDES else (1, 8))
+                for i in range(rounds)}
+    for row in api["rows"]:
+        key = tuple(row[k] for k in ("name", "route", "clients", "round"))
+        assert key in expected
+        expected.remove(key)
+        assert (row["payload_bytes"], row["payload_sha256"]) == payloads[row["route"]]
+        check_series([row[k] for k in ("wall_ns", "rss_before", "rss_after")], 3)
+        times = row["samples_ns"]
+        check_series(times, count)
+        assert math.isclose(row["requests_per_second"], count * 1e9 / row["wall_ns"])
+        for p in (50, 95, 99):
+            assert sorted(times)[math.ceil(count*p/100)-1] == row[f"p{p}_ns"]
+    assert not expected
+
+
+def change(row, metric="run_ns"):
+    before, after = map(median, values(row, metric))
+    return after / before - 1
+
+
+def measure(system, suite, case, metric, unit, pair, source):
+    a, b = pair
+    assert len(a) == len(b) and a and min(a+b) > 0, (system, suite, case, metric)
+    ma, mb = median(a), median(b)
+    mad = [median(abs(x-m) for x in series) for m, series in ((ma, a), (mb, b))]
+    wins = sum(y < x for x, y in zip(a, b)) if unit == "ms" else ""
+    if unit == "requests/s":
+        wins = sum(y > x for x, y in zip(a, b))
+    alert = ""
+    if metric in ("build", "process", "wall", "p95") and unit == "ms":
+        alert = "slowdown" if regressions.compare(case, a, b) else ""
+    scale = 1e6 if unit == "ms" else 1
+    fields = [f"{n/scale:.7f}".rstrip("0").rstrip(".") for n in (ma, mb, *mad)]
+    return [system, suite, case, metric, unit, len(a), *fields[:2],
+            f"{100*(mb/ma-1):.4f}", *fields[2:], wins, alert, source]
+
+
+def measurements(data):
+    for system, suites in data.items():
+        root = system
+        for suite, rows in suites.items():
+            if suite in ("api", "cache"):
+                continue
+            if suite == "edits":
+                rows = {r["workload"]: r for r in rows["rows"]}
+            src = suite + ".json" if suite in ("edits", "rebuild") else suite + "/samples.json"
+            metrics = {"tools": [None], "edits": [None], "rebuild": ["build_ns", "sizes"]}.get(
+                suite, ["build_ns", "run_ns", "bytes"])
+            if system == "linux" and "run_ns" in metrics:
+                metrics.append("peak_kib")
+            for case, row in rows.items():
+                for metric in metrics:
+                    unit = {"sizes": "bytes", "bytes": "bytes", "peak_kib": "KiB"}.get(metric, "ms")
+                    name = {"sizes": "size", "bytes": "size", "peak_kib": "peak_rss",
+                            "build_ns": "build"}.get(metric, "process")
+                    yield measure(system, suite, case, name, unit, list(values(row, metric)), root + "/" + src)
+            if suite in ("edits", "tools"):
+                sizes = suites["cache"] if suite == "tools" else suites["edits"]["cache_bytes"]
+                yield measure(system, suite, "cache", "size", "bytes", list(values(sizes, None)), root + "/" + src)
+        for case, row in suites["host"].items():
+            if system == "linux":
+                for key in ("calls", "requested_bytes", "peak_bytes", "reserved_peak", "collections", "reused"):
+                    pair = list(values(row, key))
+                    if min(pair[0]+pair[1]) > 0:
+                        unit = "bytes" if key in ("peak_bytes", "requested_bytes", "reserved_peak") else "count"
+                        yield measure(system, "heap", case, key, unit, pair, root + "/host/samples.json")
+        for label, api in suites["api"].items():
+            yield from http_measurements(system, label, api)
+
+
+def http_measurements(system, label, api):
+    src = system + ("/" if label == "api" else "/" + label + "/") + "api.json"
+    yield measure(system, label, "startup", "first_response", "ms",
+                  list(values(api["startups_ns"], None)), src)
+    for route in ("/health", "/profile"):
+        yield measure(system, label, route, "allocations", "calls",
+                      list(values(api["allocations"], route)), src)
+        for clients in ((1, 8, 32, 128) if label == "api" else (1, 8)):
+            pairs = regressions.http_pairs(api["rows"], route, clients)
+            for key in ("wall_ns", "p50_ns", "p95_ns", "p99_ns", "requests_per_second", "rss_before", "rss_after"):
+                unit = "ms" if key.endswith("_ns") else ("bytes" if key.startswith("rss") else "requests/s")
+                yield measure(system, label, f"{route} x{clients}", key.removesuffix("_ns"), unit,
+                              [[r[key] for r in side] for side in pairs], src)
+
+
+def csv_text(rows):
+    out = io.StringIO()
+    writer = csv.writer(out, lineterminator="\n")
+    writer.writerow(["system", "suite", "workload", "metric", "unit", "samples_per_version",
+                     "v1.1.0_median", "v1.2.0_median", "change_pct", "v1.1.0_mad", "v1.2.0_mad",
+                     "better_pairs", "warning", "source"])
+    writer.writerows(rows)
+    return out.getvalue()
+
+
+def geometric_change(series):
+    return math.expm1(sum(math.log1p(float(r[8]) / 100) for r in series) / len(series))
+
+
+def tables(data, rows):
+    out = ["# Paired measurements", "",
+           "[Interpretation](README.md) · [CSV](comparison.csv) · [Archive manifest](sources.json)", "",
+           "Each cell reads from 1.1.0 to the 1.2.0 candidate. Times are in milliseconds unless marked otherwise. "
+           "Lower times are faster. Each percentage compares two medians on the same runner.", ""]
+    index = {tuple(r[:4]): r for r in rows}
+    assert len(index) == len(rows)
+    systems = list(SYSTEMS)
+    platforms = ["Linux x86-64", "Windows x86-64", "macOS ARM64"]
+
+    def table(labels, body):
+        def line(values):
+            return "| " + " | ".join(map(str, values)) + " |"
+        out.extend([line(labels), line(["---"] + ["---:"] * (len(labels)-1))])
+        out.extend(line(row) for row in body)
+        out.append("")
+
+    def percent(value):
+        return "0.0%" if abs(value) < 0.05 else f"{value:+.1f}%"
+
+    def value(r):
+        fmt = ",.3f" if r[4] == "ms" else ",.0f"
+        return f"{float(r[6]):{fmt}} → {float(r[7]):{fmt}} ({percent(float(r[8]))})"
+
+    def summary(title, keys):
+        out.extend(["## " + title, ""])
+        table(["Measurement", *platforms],
+              [[label, *[value(index[(sys, suite, case, metric)]) for sys in systems]]
+               for label, suite, case, metric in keys])
+
+    summary("Compiler and project checks", [
+        ("Clean compiler build", "rebuild", "compiler", "build"),
+        ("Compiler bytes", "rebuild", "compiler", "size"),
+        ("Check 2,304 functions", "edits", "check", "process"),
+        ("Unchanged graph", "edits", "unchanged", "process"),
+        ("Edit one function", "edits", "edited", "process"),
+        ("Graph cache bytes", "edits", "cache", "size"),
+        ("24-package cache bytes", "tools", "cache", "size"),
+    ])
+    summary("Project commands", [(name, "tools", name, "process") for name in tools.EDIT_CASES])
+    out.extend(["## Execution and build time by backend", "",
+                "Geometric mean of workload median ratios. Each workload has equal weight within its suite. "
+                "The Rust repeat used a second runner. The 720-race Vértice championship is a separate row.", ""])
+    body = []
+    for suite in ("rust", "repeat", "host", "native", "vertice", "large"):
+        for metric in ("process", "build"):
+            cells = []
+            for system in systems:
+                series = [r for r in rows if r[:2] == [system, suite] and r[3] == metric]
+                cells.append(percent(100 * geometric_change(series)))
+            body.append([f"{suite} · {metric} ({len(series)})", *cells])
+    table(["Suite · metric (programs)", *platforms], body)
+    for suite, title in [("rust", "Default Rust backend"), ("repeat", "Rust on a second runner"),
+                         ("host", "C11"), ("native", "Direct native"), ("vertice", "Vértice"),
+                         ("original", "4,096 list entries"), ("large", "2,097,152 list entries")]:
+        summary(title, [(name, suite, name, "process") for name in data["linux"][suite]])
+        out.extend([" · ".join(f"[{platform} builds and sizes]({system}/{suite}/summary.md)"
+                               for system, platform in zip(systems, platforms)), ""])
+    out.extend(["## C11 managed memory on Linux", "",
+                "Instrumented runs are separate from time measurements. The managed heap excludes stacks, "
+                "static literals and transient I/O buffers. The reserved peak also includes cached blocks. "
+                "Both versions finished with zero live and cached bytes.", ""])
+    table(["Program", "Peak bytes", "Reserved peak", "Allocator calls", "Collections"],
+          [[case, *[value(index[("linux", "heap", case, key)]) if ("linux", "heap", case, key) in index
+                    else "0 → 0" for key in ("peak_bytes", "reserved_peak", "calls", "collections")]]
+           for case in data["linux"]["host"]])
+    summary("HTTP p95 across four rounds", [
+        (f"{route} · {clients} client" + ("s" if clients != 1 else ""), "api", f"{route} x{clients}", "p95")
+        for route in ("/health", "/profile") for clients in (1, 8, 32, 128)])
+    summary("HTTP throughput in requests per second", [
+        (f"{route} · {clients} client" + ("s" if clients != 1 else ""), "api", f"{route} x{clients}", "requests_per_second")
+        for route in ("/health", "/profile") for clients in (1, 8, 32, 128)])
+    summary("HTTP p95 across twelve confirmation rounds", [
+        (f"{route} · {clients} client" + ("s" if clients != 1 else ""), "confirmation", f"{route} x{clients}", "p95")
+        for route in ("/health", "/profile") for clients in (1, 8)])
+    summary("HTTP startup and allocations", [
+        ("First response", "api", "startup", "first_response"),
+        ("/health calls", "api", "/health", "allocations"),
+        ("/profile calls", "api", "/profile", "allocations")
+    ])
+    out.extend(["## Windows loopback checks", "",
+                "Twelve balanced rounds vary the order of the servers. The separate phase measurements use "
+                "18 rounds with a byte-identical copy of the baseline as a control.", ""])
+    table(["Route", "Balanced p95", "Balanced wall time"],
+          [[case, *[value(index[("windows", "balanced", case, metric)]) for metric in ("p95", "wall")]]
+           for case in ("/health x1", "/health x8", "/profile x1", "/profile x8")])
+    body = []
+    for clients, path in [(1, "phases"), (8, "phases-8")]:
+        directory = HERE / "windows" / path
+        stats = phases.summarize(directory)
+        info = json.loads((directory / "after.json").read_bytes())
+        assert info["clients"] == clients and info["system"] == "Windows"
+        assert info["versions"] == {"before": "krygo 1.1.0", "after": "krygo 1.2.0"}
+        assert info["source_sha256"] == data["windows"]["api"]["api"]["source_sha256"]
+        body.append([clients, *[f"{stats[k]['median_wall_ms']:.3f}" for k in (*SIDES, "control")]])
+    table(["/health clients", "1.1.0 wall", "1.2.0 wall", "1.1.0 copy wall"], body)
+    raw = (HERE / "keepalive.json").read_bytes()
+    assert hashlib.sha256(raw).hexdigest() == "a1c696fdb508630db2ef6c5b345cde4f23ab9c207f1480f53031f82b58402367"
+    local = json.loads(raw)
+    assert local["compilers"] == ["bec58b6646cc65af8c119bc07c070b1ef20c10e2ea07d9d4fa202015ad70bbac",
+                                  json.loads((HERE / "linux/build.json").read_bytes())["sha256"]]
+    assert local["system"] == "Linux" and local["machine"] == "x86_64"
+    out.extend(["## Local Linux experiment with one sequential client", "",
+                "The same client requests keep-alive in all three modes. The original server closes each "
+                "connection. Only the last column of timings uses `serve_keep_alive`. The test checks socket "
+                "identity on every request. Each p95 in milliseconds is the median of twelve rounds. "
+                "These results are separate from the CI comparisons. [Local samples](keepalive.json)", ""])
+    body = []
+    for route, (baseline, ordinary, keep) in keepalive.check(local).items():
+        body.append([route, f"{baseline/1e6:.3f}", f"{ordinary/1e6:.3f}", f"{keep/1e6:.3f}",
+                     f"{keep/baseline-1:+.1%}", f"{keep/ordinary-1:+.1%}"])
+    table(["Route", "1.1.0", "1.2.0 default", "1.2.0 persistent", "vs 1.1.0", "vs 1.2.0 default"], body)
+    out.extend(["## Effect of the last compiler changes", "",
+                "Each percentage is relative to 1.1.0 in its own job. The [previous run](previous/) used "
+                "`53149b8` with tracing linked into every C11 executable. `b7b1f56` links it on demand, "
+                "batches incremental checks and preserves UTF-8 lengths through joins and trims. "
+                "Different runners can contribute to the differences.", ""])
+    body = []
+    for system, platform in zip(systems, platforms):
+        prior = HERE / "previous" / system
+        edits = json.loads((prior / "edits.json").read_bytes())
+        host_run = json.loads((prior / "host.json").read_bytes())
+        assert host_run["baseline"] == BASE and host_run["environment"]["revision"] == \
+            "7ce7af6bbeaf2c435a770b15a61a86257a3d53f4"
+        assert host_run["target"] == "host" and len(host_run["rows"]) == 10
+        assert edits["module_sha256"] == data[system]["edits"]["module_sha256"]
+        assert edits["system"] == host_run["environment"]["system"] == SYSTEMS[system][1]
+        prev = next(r for r in edits["rows"] if r["workload"] == "edited")
+        for side in SIDES:
+            check_series(prev[side], 60)
+        early = math.expm1(sum(math.log1p(change(r, "build_ns")) for r in host_run["rows"]) / 10)
+        latest = geometric_change([r for r in rows if r[:2] == [system, "host"] and r[3] == "build"])
+        edit = float(index[(system, "edits", "edited", "process")][8])
+        body.append([platform, f"{early:+.1%}", f"{latest:+.1%}", f"{change(prev, None):+.1%}", percent(edit)])
+    table(["Platform", "Previous C11 build", "Final C11 build", "Previous edit", "Final edit"], body)
+    alerts = [r for r in rows if r[-2]]
+    out.extend(["## Slowdown signals", "",
+                f"{len(alerts)} series meet both criteria. The median increased at least 10% and at least 75% "
+                "of the pairs were slower. This screen covers build, process, HTTP wall and p95 times. "
+                "Related signals can reflect the same underlying workload. Small samples need confirmation.", ""])
+    table(["Platform", "Suite", "Workload", "Metric", "Change", "Pairs"],
+          [[r[0], r[1], r[2], r[3], f"{float(r[8]):+.1f}%", r[5]] for r in alerts])
+    return "\n".join(out)
+
+
+def main():
+    if not __debug__:
+        raise SystemExit("Do not use Python -O to verify benchmark data")
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--write", action="store_true", help="regenerate the CSV and Markdown tables")
+    args = parser.parse_args()
+    provenance()
+    data = load()
+    rows = list(measurements(data))
+    for path, text in [("comparison.csv", csv_text(rows)), ("measurements.md", tables(data, rows))]:
+        dest = HERE / path
+        if args.write:
+            dest.write_bytes(text.encode())
+        assert dest.read_bytes() == text.encode(), f"Regenerate {path} with --write"
+    print(f"Verified {len(rows)} comparisons. {sum(bool(r[-2]) for r in rows)} slowdown signals.")
+
+
+if __name__ == "__main__":
+    main()
