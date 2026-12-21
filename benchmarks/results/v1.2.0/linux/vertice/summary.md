@@ -2,9 +2,9 @@
 
 Baseline `e4d6d2234defff1e7d7df68f0929e595ad69afde`
 
-Candidate `f50409b4f6f3cc8814a577bdc9b929cba87bdfd2`
+Candidate `dcb05b772de78e715b9b612211f158f7699d3e05`
 
-AMD EPYC 9V74 80-Core Processor · Linux 7.0.0-1024-azure · 4 available CPU(s) · 2026-12-21T00:39:00+00:00
+AMD EPYC 9V74 80-Core Processor · Linux 7.0.0-1024-azure · 4 available CPU(s) · 2026-12-21T01:12:19+00:00
 
 cc (Ubuntu 15.2.0-16ubuntu1) 15.2.0 · rustc 1.100.1 (20ddd0171 2026-11-25) · Python 3.12.16
 
@@ -14,6 +14,6 @@ MAD is the median absolute deviation of process times. Percentages show the chan
 
 | Case | Build ms | Build change | Binary bytes | Size change | Run ms | Speedup | MAD ms |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| vertice | 703.15 → 722.27 | +2.7% | 462784 → 465600 | +0.6% | 61.444 → 62.292 | 0.99× | 0.416 → 1.040 |
+| vertice | 724.76 → 746.27 | +3.0% | 462784 → 465600 | +0.6% | 64.594 → 69.293 | 0.93× | 3.263 → 7.052 |
 
 Build time includes Rust code generation, rustc and linking. Run time includes process startup. RSS samples are collected on Linux x86-64.

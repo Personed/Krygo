@@ -20,9 +20,11 @@ from api import phases
 import keepalive
 
 BASE = "e4d6d2234defff1e7d7df68f0929e595ad69afde"
-HEAD = "b7b1f56138079e7bb40ecd842704d2b844b912da"
-TEST_MERGE = "f50409b4f6f3cc8814a577bdc9b929cba87bdfd2"
-RUN = 50701903846
+HEAD = "bc950440ff89805cae834743ecbd368e1b1a9359"
+TEST_MERGE = "dcb05b772de78e715b9b612211f158f7699d3e05"
+RUN = 50705574883
+HISTORY = {"b7b1f56": 50701903846, "57b61ba": 50702893174, "51feb26": 50705060901}
+LEVELS = {"api": (1, 8, 32, 128), "confirmation": (1, 8, 32), "balanced": (1, 8)}
 SYSTEMS = {
     "linux": ("Linux", "Linux", "x86_64"),
     "windows": ("Windows", "Windows", "AMD64"),
@@ -122,17 +124,19 @@ def provenance():
     assert (manifest["run"], manifest["head"], manifest["merge"], manifest["baseline"]) == (
         RUN, HEAD, TEST_MERGE, BASE)
     archives = manifest["archives"]
-    assert len(archives) == len({a["id"] for a in archives.values()}) == 22
+    assert len(archives) == len({a["id"] for a in archives.values()}) == 25
     files = {f.relative_to(HERE).as_posix() for folder in (*SYSTEMS, "previous")
              for f in (HERE / folder).rglob("*") if f.is_file()}
-    assert len(files) == 81 and files == manifest["files"].keys()
+    assert len(files) == 85 and files == manifest["files"].keys()
+    assert {m["archive"] for m in manifest["files"].values()} == archives.keys()
     for filename, meta in manifest["files"].items():
         content = (HERE / filename).read_bytes()
         assert hashlib.sha256(content).hexdigest() == meta["sha256"], filename
         if "original_sha256" in meta:
             assert hashlib.sha256(content.replace(b"\n", b"\r\n")).hexdigest() == meta["original_sha256"]
         archive = archives[meta["archive"]]
-        assert archive["run"] == (50701032674 if filename.startswith("previous/") else RUN)
+        expected = 50701032674 if filename.startswith("previous/") else RUN
+        assert archive["run"] == HISTORY.get(Path(filename).stem.removesuffix("-confirmation"), expected)
         assert archive["id"] > 0 and len(bytes.fromhex(archive["digest"].removeprefix("sha256:"))) == 32
 
 
@@ -152,11 +156,12 @@ def scenarios(path, system, machine):
     if system == "Windows":
         series["balanced"] = json.loads((path / "balanced/api.json").read_bytes())
     for label, data in series.items():
-        validate_api(data, system, machine, 4 if label == "api" else 12)
+        validate_api(data, system, machine, label)
     return edits, series
 
 
-def validate_api(api, system, machine, rounds, count=200):
+def validate_api(api, system, machine, label, count=200):
+    rounds = 4 if label == "api" else 12
     assert (api["system"], api["machine"]) == (system, machine)
     assert api["source_sha256"] == "0e147ddc94ab95d329d556b5a10676e07ee8bd2bfbc70ac154dd03391dcca589"
     assert [api["versions"][s] for s in SIDES] == ["krygo 1.1.0", "krygo 1.2.0"]
@@ -173,7 +178,7 @@ def validate_api(api, system, machine, rounds, count=200):
             check_series(api["allocations"][side][route], 16)
     expected = {(name, route, clients, i) for name in names for route in payloads
                 if name in SIDES or route == "/health"
-                for clients in ((1, 8, 32, 128) if rounds == 4 and name in SIDES else (1, 8))
+                for clients in (LEVELS[label] if name in SIDES else (1, 8))
                 for i in range(rounds)}
     for row in api["rows"]:
         key = tuple(row[k] for k in ("name", "route", "clients", "round"))
@@ -251,7 +256,7 @@ def http_measurements(system, label, api):
     for route in ("/health", "/profile"):
         yield measure(system, label, route, "allocations", "calls",
                       list(values(api["allocations"], route)), src)
-        for clients in ((1, 8, 32, 128) if label == "api" else (1, 8)):
+        for clients in LEVELS[label]:
             pairs = regressions.http_pairs(api["rows"], route, clients)
             for key in ("wall_ns", "p50_ns", "p95_ns", "p99_ns", "requests_per_second", "rss_before", "rss_after"):
                 unit = "ms" if key.endswith("_ns") else ("bytes" if key.startswith("rss") else "requests/s")
@@ -339,15 +344,47 @@ def tables(data, rows):
           [[case, *[value(index[("linux", "heap", case, key)]) if ("linux", "heap", case, key) in index
                     else "0 → 0" for key in ("peak_bytes", "reserved_peak", "calls", "collections")]]
            for case in data["linux"]["host"]])
-    summary("HTTP p95 across four rounds", [
-        (f"{route} · {clients} client" + ("s" if clients != 1 else ""), "api", f"{route} x{clients}", "p95")
-        for route in ("/health", "/profile") for clients in (1, 8, 32, 128)])
-    summary("HTTP throughput in requests per second", [
-        (f"{route} · {clients} client" + ("s" if clients != 1 else ""), "api", f"{route} x{clients}", "requests_per_second")
-        for route in ("/health", "/profile") for clients in (1, 8, 32, 128)])
-    summary("HTTP p95 across twelve confirmation rounds", [
-        (f"{route} · {clients} client" + ("s" if clients != 1 else ""), "confirmation", f"{route} x{clients}", "p95")
-        for route in ("/health", "/profile") for clients in (1, 8)])
+    out.extend(["## macOS concurrent health checks", "",
+                "The three /health signals repeated in the first two runs. Each row compares medians "
+                "against 1.1.0 on the same runner. Wall time covers 200 fresh connections. "
+                "P95 is the median of round percentiles. Counts show slower pairs. "
+                "Only the last two rows contribute to the current CSV.", ""])
+    runs = []
+    for rev, run in HISTORY.items():
+        labels = ["api", "confirmation"] if rev == "51feb26" else ["api"]
+        for label in labels:
+            suffix = "" if label == "api" else "-confirmation"
+            path = f"previous/macos/{rev}{suffix}.json"
+            prior = json.loads((HERE / path).read_bytes())
+            validate_api(prior, "Darwin", "arm64", label)
+            runs.append((rev, run, path, prior))
+    for label in ("api", "confirmation"):
+        path = index[("macos", label, "/health x8", "wall")][-1]
+        runs.append((HEAD[:7], RUN, path, data["macos"]["api"][label]))
+    body = []
+    for rev, run, path, api in runs:
+        link = f"https://github.com/Personed/Krygo/actions/runs/{run}"
+        rounds = len(api["startups_ns"]["after"])
+        cells = [f"[{rev}]({link})", f"[{rounds}]({path})"]
+        for clients, metric in [(8, "wall_ns"), (32, "wall_ns"), (32, "p95_ns")]:
+            pair = regressions.http_pairs(api["rows"], "/health", clients)
+            a, b = [[r[metric] for r in side] for side in pair]
+            slower = sum(y > x for x, y in zip(a, b))
+            cells.append(f"{percent(100 * (median(b)/median(a)-1))} ({slower}/{len(a)})")
+        calls = [median(api["allocations"][side]["/health"]) for side in SIDES]
+        cells.append(f"{calls[0]:g} → {calls[1]:g}")
+        body.append(cells)
+    table(["Revision", "Rounds", "8 · wall", "32 · wall", "32 · p95", "Allocation calls"], body)
+    for title, label, metric in [
+        ("HTTP wall time across four rounds", "api", "wall"),
+        ("HTTP p95 across four rounds", "api", "p95"),
+        ("HTTP throughput in requests per second", "api", "requests_per_second"),
+        ("HTTP wall time across twelve confirmation rounds", "confirmation", "wall"),
+        ("HTTP p95 across twelve confirmation rounds", "confirmation", "p95"),
+    ]:
+        summary(title, [
+            (f"{route} · {n} client" + ("s" if n != 1 else ""), label, f"{route} x{n}", metric)
+            for route in ("/health", "/profile") for n in LEVELS[label]])
     summary("HTTP startup and allocations", [
         ("First response", "api", "startup", "first_response"),
         ("/health calls", "api", "/health", "allocations"),
@@ -370,7 +407,7 @@ def tables(data, rows):
         body.append([clients, *[f"{stats[k]['median_wall_ms']:.3f}" for k in (*SIDES, "control")]])
     table(["/health clients", "1.1.0 wall", "1.2.0 wall", "1.1.0 copy wall"], body)
     raw = (HERE / "keepalive.json").read_bytes()
-    assert hashlib.sha256(raw).hexdigest() == "a1c696fdb508630db2ef6c5b345cde4f23ab9c207f1480f53031f82b58402367"
+    assert hashlib.sha256(raw).hexdigest() == "f290a1b3b111eeaf4d397a400db0a2624b9381089093b063ce832da84d611026"
     local = json.loads(raw)
     assert local["compilers"] == ["bec58b6646cc65af8c119bc07c070b1ef20c10e2ea07d9d4fa202015ad70bbac",
                                   json.loads((HERE / "linux/build.json").read_bytes())["sha256"]]
@@ -387,7 +424,7 @@ def tables(data, rows):
     table(["Route", "1.1.0", "1.2.0 default", "1.2.0 persistent", "vs 1.1.0", "vs 1.2.0 default"], body)
     out.extend(["## Effect of the last compiler changes", "",
                 "Each percentage is relative to 1.1.0 in its own job. The [previous run](previous/) used "
-                "`53149b8` with tracing linked into every C11 executable. `b7b1f56` links it on demand, "
+                "`53149b8` with tracing linked into every C11 executable. The current build links it on demand, "
                 "batches incremental checks and preserves UTF-8 lengths through joins and trims. "
                 "Different runners can contribute to the differences.", ""])
     body = []

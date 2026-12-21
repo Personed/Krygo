@@ -1,59 +1,74 @@
 # Krygo 1.2.0 candidate vs 1.1.0
 
-[PR #17](https://github.com/Personed/Krygo/pull/17) · [CI measurements](https://github.com/Personed/Krygo/actions/runs/50701903846) · [All tables](measurements.md) · [CSV](comparison.csv) · [Provenance](sources.json)
+[PR #17](https://github.com/Personed/Krygo/pull/17) · [Measured run](https://github.com/Personed/Krygo/actions/runs/50705574883) · [All tables](measurements.md) · [CSV](comparison.csv) · [Provenance](sources.json)
 
-**C11 string processing was 14.2% to 16.7% faster on all three systems.** Execution time across the ten default Rust programs changed by +0.1% on Linux, +0.2% on Windows and +1.8% on macOS. The compiler shrank on Linux and Windows and grew on macOS.
+## Concurrent HTTP on macOS ARM64
 
-The [tuning comparison](measurements.md#effect-of-the-last-compiler-changes) shows why standalone C11 recording uses `--with-replay`. Linking the recorder into every program increased build time by 64.7% on Linux, 301.0% on Windows and 29.9% on macOS relative to each runner's baseline. In the final comparison ordinary C11 builds changed by +2.2%, +1.3% and −0.4% respectively. The CLI selects tracing automatically for recording and playback.
+**The three recurring `/health` slowdowns fell below the project's warning criteria in both the four-round test and the twelve-round confirmation.** The longer test now includes 32 clients. Each round times 200 requests on fresh loopback connections to the same Vértice application. Wall time measures the entire batch. P95 is the 190th value after sorting each round’s 200 request times from fastest to slowest. The table compares medians in milliseconds, from 1.1.0 to 1.2.0.
 
-## What changed
+| macOS ARM64 · ms | 4 rounds | 12 rounds |
+| --- | ---: | ---: |
+| 8 clients · wall | 39.938 → 43.874 (+9.9%) | 36.640 → 36.090 (-1.5%) |
+| 32 clients · wall | 36.217 → 39.554 (+9.2%) | 37.055 → 34.587 (-6.7%) |
+| 32 clients · p95 | 8.946 → 10.011 (+11.9%) | 8.723 → 8.228 (-5.7%) |
 
-Percentages compare medians on the same runner. Negative changes mean fewer bytes or less time. Rows covering multiple programs use a geometric mean of the per-program ratios. Each platform is independent.
+The two [original runs](measurements.md#macos-concurrent-health-checks) flagged all three measurements. The first optimization reduced allocator calls from 15 to 7 per health request. Its eight-client wall time still rose 15.8% in four rounds and fell 14.7% in twelve. The current build uses five calls on all three platforms. In the short run, each of the three timings was slower in two of four pairs. At 32 clients the p95 increase of 11.9% crossed only the magnitude threshold. In the longer run the slower counts were 6/12, 3/12 and 5/12 respectively. These samples show substantial variation between runs.
+
+The [server](../../../src/runtime/server.rs) specializes the one-request loop separately from chunked and persistent connections. It initializes the read buffer once per listener, borrows the parsed request during routing and reuses small, cleared method, path and header buffers. Each request gets a new header map. The socket still closes after each ordinary reply. [Concurrent tests](../../../tests/server.py) exercise distinct and omitted headers, duplicates, oversized fields, connection close and replay. Allocation counts come from separate instrumented builds.
+
+## Health checks across platforms
+
+Each percentage compares median times against 1.1.0 on the same runner. Negative changes mean less time. [Absolute times](measurements.md#http-wall-time-across-four-rounds) and [twelve-round results](measurements.md#http-wall-time-across-twelve-confirmation-rounds) include both `/health` and `/profile`.
+
+| Health check | Linux x86-64 | Windows x86-64 | macOS ARM64 |
+| --- | ---: | ---: | ---: |
+| 8 clients · wall · 4 rounds | -0.5% | -21.5% | +9.9% |
+| 8 clients · wall · 12 rounds | +0.1% | +16.4% | -1.5% |
+| 32 clients · wall · 4 rounds | -0.6% | -3.0% | +9.2% |
+| 32 clients · wall · 12 rounds | -0.1% | +3.2% | -6.7% |
+| 32 clients · p95 · 4 rounds | +1.4% | -3.7% | +11.9% |
+| 32 clients · p95 · 12 rounds | -2.0% | +3.1% | -5.7% |
+
+The primary series uses 1, 8, 32 and 128 clients. The alternating confirmation uses 1, 8 and 32. The [Windows controls](measurements.md#windows-loopback-checks) include a balanced twelve-round series at 1 and 8 and separate connection phase tests with a second copy of 1.1.0. There were 144,000 timed Krygo requests across the primary, confirmation and balanced runs. That count excludes warm-ups, language controls, phase tests and earlier revisions. At 128 clients a single wave accounts for most of a round.
+
+## Other timing signals
+
+Of 837 comparisons, 14 triggered warnings. Twelve were on macOS, one on Windows and one on Linux. None of the alternating twelve-round HTTP series met both thresholds.
+
+- On macOS, eight-client `/health` p95 rose 19.8% in four rounds and fell 2.1% in twelve. The short `/profile` series also flagged wall time and p95 with 8 and 32 clients. Both fell in the longer run. At 128 clients, `/health` p95 rose 14.2% and `/profile` p95 rose 46.6%. There is no twelve-round test at 128. Other macOS warnings include the clean compiler build (+12.7%) and three application builds.
+- On Windows, eight-client `/health` wall time changed by −21.5%, +16.4% and −9.1% in the short, confirmation and balanced runs. The confirmation was slower in eight of twelve pairs. The balanced one-client `/profile` p95 increased by 10.7%.
+- Linux Rust UTF-8 execution took 12.8% longer on the second runner, with all 40 pairs slower. The main series measured +2.1%.
+
+The [slowdown table](measurements.md#slowdown-signals) lists every series with a median increase of at least 10% and at least 75% of pairs slower. The rule covers build, process, HTTP wall time and HTTP p95. Related measurements can reflect the same event. Timing warnings are advisory.
+
+## Compiler and generated programs
+
+Percentages for multiple workloads use the geometric mean of per-program median ratios. Each program has equal weight within its suite.
 
 | Measurement | Linux x86-64 | Windows x86-64 | macOS ARM64 |
 | --- | ---: | ---: | ---: |
-| Compiler size | -4.4% | -8.0% | +4.3% |
-| Clean compiler build | +2.0% | +0.9% | -2.5% |
-| Check after a single edit | +1.4% | 0.0% | -1.0% |
-| Build ten programs with Rust | +2.5% | +2.5% | 0.0% |
-| Run ten programs with Rust | +0.1% | +0.2% | +1.8% |
-| Build ten programs with C11 | +2.2% | +1.3% | -0.4% |
-| Run ten programs with C11 | -1.2% | -0.8% | -2.1% |
-| String processing in C11 | -16.7% | -14.9% | -14.2% |
-| Run four direct native programs | 0.0% | -0.3% | +2.5% |
-| Vértice championship | +1.4% | -0.4% | +2.4% |
+| Compiler size | -4.4% | -7.9% | +4.3% |
+| Clean compiler build | -0.9% | +4.7% | +12.7% |
+| Check after a single edit | +1.5% | -1.1% | -1.3% |
+| Build ten programs with Rust | +2.6% | +2.1% | -3.7% |
+| Run ten programs with Rust | +0.3% | -0.1% | +1.9% |
+| Build ten programs with C11 | +2.1% | +1.2% | +4.1% |
+| Run ten programs with C11 | -1.3% | -1.4% | -0.7% |
+| C11 string processing | -17.1% | -14.5% | -15.1% |
+| Run four direct native programs | 0.0% | 0.0% | +1.1% |
+| Vértice championship | +7.3% | -0.4% | -3.8% |
 
-The Linux C11 string test fell from 13.886 to 11.563 ms. Its managed heap peaked at 50,750 bytes, down from 67,611. In the GC workload the peak fell from 165,568 to 125,264 bytes, at a cost of 602 collections instead of 386 and 3.9% longer execution. In the UTF-8 test the allocator call count rose from 1,058 to 5,481. The managed heap excludes temporary buffers and stacks. See [memory and allocation data](linux/host/summary.md) and the Linux RSS samples in the CSV.
+On Linux, C11 string processing fell from 14.053 to 11.655 ms. Its peak managed heap fell from 67,611 to 50,750 bytes. The GC workload used 24.3% less peak managed memory and took 4.0% longer. The UTF-8 test increased allocator calls from 1,058 to 5,481. See [Linux memory measurements](linux/host/summary.md) and the [earlier compiler tuning results](measurements.md#effect-of-the-last-compiler-changes).
 
-## Vértice HTTP
+## Reproduce the measurements
 
-The same service, request bodies and client run on both versions. Each request opens a fresh loopback connection. The table shows the median of four round-level p95 values in milliseconds. Each round has 200 requests per route and version. At 128 clients the first wave accounts for most of the requests, so these are short bursts.
-
-| Route | Linux x86-64 | Windows x86-64 | macOS ARM64 |
-| --- | ---: | ---: | ---: |
-| /health · 128 clients | 32.239 → 32.946 (+2.2%) | 41.471 → 42.298 (+2.0%) | 43.290 → 36.770 (-15.1%) |
-| /profile · 128 clients | 33.746 → 33.054 (-2.1%) | 59.188 → 61.458 (+3.8%) | 28.958 → 27.767 (-4.1%) |
-
-The [full tables](measurements.md#http-p95-across-four-rounds) cover 1, 8, 32 and 128 clients. The 12-round confirmations use 1 and 8. Windows also has a balanced-order check and connection phase measurements with a second copy of the baseline. Across the three systems, both routes and the two Krygo versions the primary and confirmation runs include 96,000 requests, plus 19,200 from the Windows balanced run. The CSV keeps these series separate.
-
-In a [separate local Linux experiment](measurements.md#local-linux-experiment-with-one-sequential-client), one sequential client requested persistent connections from all three servers. With `serve_keep_alive` the median p95 fell by 36.5% on `/health` and 26.2% on `/profile` relative to 1.1.0. The ordinary 1.2 server was 14.2% slower and 2.0% faster respectively in that experiment. The client checked socket identity for every request. These results apply to a single connection. The server handles one connection at a time.
-
-## Slowdown signals
-
-On Windows the four-round `/health` p95 with eight clients rose from 4.224 to 12.241 ms (+189.8%). The 12-round confirmation measured −7.2% and the balanced run −10.6%. The two copies of 1.1.0 also differed in the separate eight-client phase check (94.995 vs 81.485 ms wall time). The short-run spike did not repeat consistently. At one client, the confirmation still shows a 23.2% increase in wall time. See [all Windows controls](measurements.md#windows-loopback-checks).
-
-On macOS the `/health` p95 at 32 clients rose 21.2% in four rounds. No 12-round check covered that concurrency. On the second Rust runner, `list` and `inspect` builds slowed by 10.1% and 16.0%. The main Rust suite measured −1.7% and −3.1% for those builds. These workloads merit another run before release.
-
-Of the 795 reported measurements, 9 time series meet the slowdown rule. Linux has 0, Windows 3 and macOS 6. The rule requires a median increase of at least 10% with at least 75% of pairs slower. [Review every signal](measurements.md#slowdown-signals). Related metrics can reflect the same event. A green workflow verifies correctness and sample integrity. Performance warnings are advisory.
-
-## How to reproduce
-
-The comparison base is the release commit [`e4d6d22`](https://github.com/Personed/Krygo/commit/e4d6d2234defff1e7d7df68f0929e595ad69afde). The measured code is [`b7b1f56`](https://github.com/Personed/Krygo/commit/b7b1f56138079e7bb40ecd842704d2b844b912da) in GitHub's test merge `f50409b4f6f3cc8814a577bdc9b929cba87bdfd2`. The subsequent report commit changes documentation and evidence only. Earlier [tuning data](previous/) comes from [run 50701032674](https://github.com/Personed/Krygo/actions/runs/50701032674) and is excluded from the primary figures. The additional comparisons against 1.0.2 and 0.9.1 in the workflow are excluded.
+The comparison base is [v1.1.0](https://github.com/Personed/Krygo/commit/e4d6d2234defff1e7d7df68f0929e595ad69afde). The [measured revision](https://github.com/Personed/Krygo/commit/bc950440ff89805cae834743ecbd368e1b1a9359) was tested as merge `dcb05b772de78e715b9b612211f158f7699d3e05`. Both have the same Git tree. Independent builds matched byte for byte on each platform. The [earlier report](https://github.com/Personed/Krygo/blob/57b61ba628dcaf14b132162d672654e72d05e0ce/benchmarks/results/v1.2.0/README.md) remains available.
 
 [Linux](linux/) · [Windows](windows/) · [macOS](macos/) · [Runner commands](../../../.github/workflows/ci.yml)
 
-- The compiler build uses four paired clean offline builds after warm-up. Two independent builds on each platform produced the same compiler hash. The host, direct, Rust and championship suites use six builds and twenty fresh processes per version. Each program checks its expected output. Rust repeats use eight builds and forty processes on a second runner.
-- The large module contains 1,936 of 2,304 functions. Its edit series has 60 pairs. The original list cases use 120 pairs. The larger workload has 2,097,152 entries and 40 pairs. Startup time is included in process timings.
-- The manifest identifies 22 GitHub archives from the two runs, their SHA-256 digests and selected files. Windows line endings are normalized to LF. Each report links to its raw samples, with medians, median absolute deviations, pair counts and units in the CSV.
-- From the repository root, run `python3 -X utf8 benchmarks/results/v1.2.0/verify.py`. It verifies sample counts, platforms, commits, fixture answers, payloads, percentiles, build hashes and saved tables. Pass `--write` to regenerate the CSV and tables from the stored samples.
-- Use the [API driver](../../api/run.py) with paths to both compilers and a new JSON file for a fresh run. For the local experiment run `python3 -X utf8 benchmarks/results/v1.2.0/keepalive.py OLD NEW result.json`. The [local observations](keepalive.json) use the 1.1.0 Linux release and the tested 1.2.0 Linux compiler with local Rust 1.100.0. Each route has 12 rounds with 16 warm-ups and 200 timed requests per mode. All six server orders occur twice.
+- Run `python3 -X utf8 benchmarks/results/v1.2.0/verify.py` from the repository root. It checks sample counts, platforms, revisions, workload answers, payloads, percentiles, compiler hashes and saved tables. Use `--write` to regenerate the CSV and tables.
+- [sources.json](sources.json) identifies 25 Actions archives from five runs with their SHA-256 digests, member paths and individual file hashes. Windows line endings are normalized to LF. The [earlier tuning and HTTP results](previous/) are excluded from the current CSV. Each row records medians, median absolute deviations, sample count, units, faster pairs where applicable and the raw sample path.
+- The compiler comparison uses four paired clean offline builds after warm-up. The C11, direct, Rust and championship suites use six builds and twenty fresh processes per version. Rust repeats use eight builds and forty processes on a second runner. Each benchmark checks its expected output.
+- The large module contains 1,936 of 2,304 functions. Its edit series has 60 pairs. The original list cases use 120 pairs. The larger workload has 2,097,152 entries and 40 pairs. Startup is included in process timings.
+- Use [the API driver](../../api/run.py) with paths to both compilers and a new JSON file. Use its default settings for the primary series and `--rounds 12` for confirmation. The [regression check](../../regressions.py) now checks every measured Krygo concurrency level.
+- A [separate local Linux experiment](measurements.md#local-linux-experiment-with-one-sequential-client) verified socket identity for each request using the 1.1.0 release, the measured Linux compiler and Rust 1.100.1. With one sequential client, persistent connections reduced median p95 by 30.9% on `/health` and 17.3% on `/profile` relative to 1.1.0. These figures describe connection reuse only. Run `python3 -X utf8 benchmarks/results/v1.2.0/keepalive.py OLD NEW result.json` to repeat it.

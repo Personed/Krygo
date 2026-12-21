@@ -2,9 +2,9 @@
 
 Baseline `e4d6d2234defff1e7d7df68f0929e595ad69afde`
 
-Candidate `f50409b4f6f3cc8814a577bdc9b929cba87bdfd2`
+Candidate `dcb05b772de78e715b9b612211f158f7699d3e05`
 
-AMD64 Family 26 Model 2 Stepping 1, AuthenticAMD · Windows 2025Server · 4 available CPU(s) · 2026-12-21T00:37:08+00:00
+AMD64 Family 25 Model 17 Stepping 1, AuthenticAMD · Windows 2025Server · 4 available CPU(s) · 2026-12-21T01:10:49+00:00
 
 gcc (x86_64-posix-seh-rev1, Built by MinGW-Builds project) 15.2.0 · rustc 1.100.1 (20ddd0171 2026-11-25) · Python 3.12.10
 
@@ -14,7 +14,7 @@ MAD is the median absolute deviation of process times. Percentages show the chan
 
 | Case | Build ms | Build change | Binary bytes | Size change | Run ms | Speedup | MAD ms |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| inspect | 474.15 → 480.33 | +1.3% | 169984 → 171520 | +0.9% | 5.911 → 5.878 | 1.01× | 0.171 → 0.249 |
-| list | 497.71 → 514.24 | +3.3% | 169984 → 171520 | +0.9% | 6.655 → 6.638 | 1.00× | 0.201 → 0.218 |
+| inspect | 569.64 → 574.92 | +0.9% | 169984 → 171520 | +0.9% | 7.255 → 7.197 | 1.01× | 0.234 → 0.213 |
+| list | 567.07 → 608.14 | +7.2% | 169984 → 171520 | +0.9% | 6.955 → 6.911 | 1.01× | 0.298 → 0.310 |
 
 Build time includes Rust code generation, rustc and linking. Run time includes process startup. RSS samples are collected on Linux x86-64.
