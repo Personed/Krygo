@@ -23,6 +23,13 @@ def execute(root, *args, data=b'', fail=False):
 def replay(root):
     cup = ROOT / "examples/vertice"
     season = (cup / "season.txt").read_bytes()
+    session = ROOT / 'examples/session.kg'
+    for backend, other in [('host', 'rust'), ('rust', 'host')]:
+        trace = root / (backend + '-clock.ktr')
+        observed = execute(root, CLI, 'run', session, '--target', backend, '--record', trace,
+                           data='José\n'.encode())
+        assert execute(root, CLI, 'replay', session, trace, '--target', other) == observed
+        execute(root, CLI, 'trace', 'verify', trace)
     logs = []
     for backend, other in [('host', 'rust'), ('rust', 'host')]:
         log = root / (backend + '.ktr')

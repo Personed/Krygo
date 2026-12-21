@@ -18,7 +18,7 @@ pub(crate) fn emit(p: &Program, target: Target) -> Result<String> {
         for effect in &f.sig.effects {
             if !matches!(
                 effect,
-                Effect::Console | Effect::FileRead | Effect::FileWrite
+                Effect::Console | Effect::Clock | Effect::FileRead | Effect::FileWrite
             ) {
                 return Err(f
                     .at
@@ -597,6 +597,7 @@ impl<'a, 'b> Emitter<'a, 'b> {
                         _ => unreachable!("checked print operand"),
                     },
                     Op::Input => "input",
+                    Op::Clock => "clock",
                     Op::Len if args[0].ty == Ty::Text => "len",
                     Op::Len => "count",
                     Op::Str => "str",
@@ -645,7 +646,7 @@ impl<'a, 'b> Emitter<'a, 'b> {
                     } else {
                         self.args(args)?
                     };
-                if matches!(op, Op::Print | Op::Input) || f.starts_with("fs_") {
+                if matches!(op, Op::Print | Op::Input | Op::Clock) || f.starts_with("fs_") {
                     writeln!(
                         self.out,
                         "source_line={}; source_column={};",

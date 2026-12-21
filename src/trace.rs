@@ -22,7 +22,10 @@ fn valid(tag: &str, mut data: &str, depth: u8) -> bool {
     let args = match tag {
         "end" => return depth == 0 && data.is_empty(),
         "in" | "out" => return true,
-        "clock" => return data.parse::<i64>().is_ok(),
+        "clock" => {
+            return data.parse::<i64>().is_ok_and(|n| n >= 0)
+                && data.bytes().all(|b| b.is_ascii_digit())
+        }
         "task.batch" => {
             return matches!(data.split(':').collect::<Vec<_>>().as_slice(),["batch"|"try_map",count,limit] if count.parse::<usize>().is_ok() && limit.parse::<i64>().is_ok())
         }

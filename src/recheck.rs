@@ -528,7 +528,12 @@ fn previous(
         };
         let digest = hash(text.as_bytes());
         if digest != f.digest {
-            Rc::make_mut(&mut f.index).align(id, &text)?;
+            // An edit with identical spans can keep the shared index.
+            if f.index.len != text.len()
+                || interface(&text, &f.index.spans) != Some(f.index.interface)
+            {
+                Rc::make_mut(&mut f.index).align(id, &text)?;
+            }
             f.digest = digest;
             changed += 1;
         }

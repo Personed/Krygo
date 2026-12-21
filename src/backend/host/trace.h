@@ -1,7 +1,7 @@
 /* Portable krygo-trace 1. Keep all bytes length-delimited, including NUL.
  * Only the live branch may call a file primitive or read stdin. */
 static size_t event_id, source_line, source_column;
-static void mismatch(const char *reason) {
+static _Noreturn void mismatch(const char *reason) {
     fprintf(stderr,"krygo: %s at event %zu (line %zu:%zu)\n",
             reason,event_id,source_line,source_column);
     exit(1);
@@ -17,7 +17,7 @@ static void next_line(int c) {
     if (c=='\r') c=fgetc(trace_file);
     if (c!='\n' && c!=EOF) mismatch("invalid trace line");
 }
-static Buffer read_event(const char *kind) {
+static __attribute__((cold,noinline)) Buffer read_event(const char *kind) {
     ++event_id;
     while (*kind) if (fgetc(trace_file)!=*kind++) mismatch("replay mismatch");
     if (fgetc(trace_file)!='\t') mismatch("invalid event");
@@ -31,7 +31,7 @@ static Buffer read_event(const char *kind) {
     if (ferror(trace_file) || (b.n && !utf8(b.p,b.n))) mismatch("invalid trace text");
     return b;
 }
-static void write_event(const char *kind,const char *s,size_t n) {
+static __attribute__((cold,noinline)) void write_event(const char *kind,const char *s,size_t n) {
     static const char digits[]="0123456789abcdef";
     ++event_id;
     fprintf(trace_file,"%s\t",kind);
@@ -121,3 +121,39 @@ static V k_fs_write(V path,V data) { return file_event(WRITE_TEXT,path,data); }
 static V k_fs_create(V path,V data) { return file_event(CREATE_TEXT,path,data); }
 static V k_fs_read(V path) { return file_event(READ_TEXT,path,unit()); }
 static V k_fs_exists(V path) { return file_event(EXISTS,path,unit()); }
+
+#ifndef _WIN32
+#include <time.h>
+#endif
+static V k_clock(void) {
+    int64_t milliseconds=0;
+    if (replaying) {
+        Buffer b=read_event("clock");
+        if (!b.n) mismatch("missing timestamp");
+        for (size_t i=0; i<b.n; ++i) {
+            int digit=b.p[i]-'0';
+            if (digit<0 || digit>9 || milliseconds>(INT64_MAX-digit)/10)
+                mismatch("invalid timestamp");
+            milliseconds=milliseconds*10+digit;
+        }
+        free(b.p);
+    } else {
+#ifdef _WIN32
+        FILETIME now;
+        GetSystemTimeAsFileTime(&now);
+        uint64_t ticks=((uint64_t)now.dwHighDateTime<<32)|now.dwLowDateTime;
+        milliseconds=(int64_t)(ticks/10000)-INT64_C(11644473600000);
+#else
+        struct timespec now;
+        if (clock_gettime(CLOCK_REALTIME,&now)) die("cannot read clock");
+        milliseconds=(int64_t)now.tv_sec*1000+now.tv_nsec/1000000;
+#endif
+        if (milliseconds<0) die("clock precedes the Unix epoch");
+        if (trace_file) {
+            char buf[32];
+            int n=snprintf(buf,sizeof buf,"%" PRId64,milliseconds);
+            write_event("clock",buf,(size_t)n);
+        }
+    }
+    return integer(milliseconds);
+}

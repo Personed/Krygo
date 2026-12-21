@@ -41,11 +41,20 @@ pub fn run(name: &str, args: &[OsString]) -> Result<u8> {
 fn server() -> Result<()> {
     let temp = Scratch::create()?;
     for (name, source) in [
-        ("server.js", include_str!("../editors/vscode/server.js")),
-        ("core.js", include_str!("../editors/vscode/core.js")),
-        ("language.js", include_str!("../editors/vscode/language.js")),
+        (
+            "server.js",
+            include_bytes!(concat!(env!("OUT_DIR"), "/server.js.packed")).as_slice(),
+        ),
+        (
+            "core.js",
+            include_bytes!(concat!(env!("OUT_DIR"), "/core.js.packed")).as_slice(),
+        ),
+        (
+            "language.js",
+            include_bytes!(concat!(env!("OUT_DIR"), "/language.js.packed")).as_slice(),
+        ),
     ] {
-        fs::write(temp.0.join(name), source).map_err(|e| e.to_string())?;
+        fs::write(temp.0.join(name), embedded::unpack(source)).map_err(|e| e.to_string())?;
     }
     execute(
         Command::new("node")

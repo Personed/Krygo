@@ -208,6 +208,11 @@ fn main() {
             }
         }
     }
+    for file in ["core.js", "language.js", "server.js"] {
+        let path = Path::new("editors/vscode").join(file);
+        println!("cargo:rerun-if-changed={}", path.display());
+        embed(&out, &path);
+    }
     table(&out, true);
     table(&out, false);
 }

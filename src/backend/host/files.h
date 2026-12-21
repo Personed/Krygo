@@ -92,7 +92,6 @@ static unsigned long process_id(void) { return (unsigned long)getpid(); }
 #ifdef _WIN32
 static void free_grants(void) { free((void *)read_root); free((void *)write_root); }
 #endif
-static FILE *trace_file;
 static bool replaying;
 static bool active_recording(const char *path) {
     if (!trace_file || replaying) return false;
@@ -114,7 +113,7 @@ static bool active_recording(const char *path) {
         (a.st_dev==b.st_dev && a.st_ino==b.st_ino);
 #endif
 }
-static void startup(int argc, char **argv) {
+static __attribute__((cold,noinline)) void startup(int argc, char **argv) {
     init_io();
 #ifdef _WIN32
     /* The CRT's narrow argv can lose characters in a grant directory. */

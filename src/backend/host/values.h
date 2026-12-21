@@ -231,10 +231,13 @@ static V k_math_sqrt(V x) {
 #endif
 
 static void check_output(const char *,size_t);
+static FILE *trace_file;
 static V k_print_int(V v) {
-    char buf[32];
-    int len=snprintf(buf,sizeof buf,"%" PRId64,v.i);
-    check_output(buf,(size_t)len);
+    if (trace_file) {
+        char buf[32];
+        int len=snprintf(buf,sizeof buf,"%" PRId64,v.i);
+        check_output(buf,(size_t)len);
+    }
     if (printf("%" PRId64 "\n",v.i)<0 || fflush(stdout)) die("console write failed");
     return unit();
 }

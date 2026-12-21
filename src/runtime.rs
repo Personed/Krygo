@@ -20,6 +20,15 @@ use std::time::{SystemTime, UNIX_EPOCH};
 #[inline(never)]
 fn fail(message: impl Display) -> ! {
     eprintln!("krygo: {message}");
+    std::process::exit(1)
+}
+
+// Keep malformed-trace diagnostics stable. A source location is only
+// meaningful when the program requests a different effect or value.
+#[cold]
+#[inline(never)]
+fn replay_mismatch(message: impl Display) -> ! {
+    eprintln!("krygo: {message}");
     if let Some((line, col)) = EFFECT_SITE.get() {
         eprintln!("at line {line}:{col}")
     }
@@ -352,7 +361,7 @@ impl Runtime {
                     .split_once('\t')
                     .unwrap_or_else(|| fail(format_args!("missing worker event {id} ({kind})")));
                 if tag != kind {
-                    fail(format_args!(
+                    replay_mismatch(format_args!(
                         "worker replay mismatch at event {id}: expected {kind}"
                     ))
                 }
@@ -375,7 +384,7 @@ impl Runtime {
                     .split_once('\t')
                     .unwrap_or_else(|| fail(format_args!("malformed trace event {id}")));
                 if tag != kind {
-                    fail(format_args!(
+                    replay_mismatch(format_args!(
                         "replay mismatch at event {id}: program requested {kind}"
                     ));
                 }
@@ -406,7 +415,7 @@ impl Runtime {
             Err(e) => format!("{request}-{e}"),
         });
         let value = entry.strip_prefix(&request).unwrap_or_else(|| {
-            fail(format_args!(
+            replay_mismatch(format_args!(
                 "replay mismatch at event {}: {kind} arguments changed",
                 self.index.get()
             ))
@@ -422,7 +431,7 @@ impl Runtime {
 
     fn output(&self, s: String) {
         if !matches!(*self.trace.borrow(), Trace::Live) && self.event("out", || s.clone()) != s {
-            fail(format_args!(
+            replay_mismatch(format_args!(
                 "output mismatch at event {}",
                 self.index.get()
             ));
@@ -442,6 +451,7 @@ impl Runtime {
         .unwrap_or_else(|_| fail("invalid timestamp in trace"))
     }
     fn finish(&self) {
+        EFFECT_SITE.set(None);
         if !self.event("end", String::new).is_empty() {
             fail("invalid trace terminator");
         }
