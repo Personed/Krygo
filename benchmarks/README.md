@@ -157,6 +157,11 @@ server. The two bursts use the regular runner's starting gate. This mode uses
 outside the wall timer. Both clocks include user and system time. Per-request p95
 ends at the last body byte. Cleanup counts toward batch time.
 
+The macOS matrix waits 30 seconds before its first launch and two seconds between
+servers. This gives the OS time to reclaim socket buffers after bursts of fresh
+connections. All three labels use the same pacing. The waits are outside timed
+batches. A socket failure aborts the diagnostic.
+
 Each directory under `control/` holds the three labels, server and payload digests,
 execution order, elapsed times and all samples in nanoseconds. Compare the two
 baseline series before attributing a stall to code. Concurrent requests overlap,

@@ -11,7 +11,7 @@ import shutil
 from statistics import median
 import subprocess
 from tempfile import TemporaryDirectory
-from time import perf_counter_ns, process_time_ns
+from time import perf_counter_ns, process_time_ns, sleep
 
 if __package__:
     from . import run as api
@@ -96,8 +96,14 @@ def collect(before, after, dest, clients=1, matrix=False):
         processes["control"] = processes["before"]
         dataset = {case: {label: [] for label in labels} for case in cases}
         payloads = {"/health": api.HEALTH}
+        # On macOS the preceding API comparisons and 54 additional servers
+        # can exhaust kernel socket buffers (ENOBUFS). Pace every label alike,
+        # outside all measured batches. A failed request still fails the run.
+        pace = matrix and platform.system() == "Darwin"
         for index, order in enumerate(ROUNDS):
             for position, label in enumerate(order):
+                if pace:
+                    sleep(30 if index == position == 0 else 2)
                 with api.start(processes[label], work) as (proc, port, _):
                     profile = api.season(port, work)
                     if profile != payloads.setdefault("/profile", profile):
