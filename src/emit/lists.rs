@@ -159,6 +159,55 @@ pub(super) fn arithmetic(e: &Expr) -> bool {
         }
 }
 
+// A loop normally iterates a snapshot. A list of records can instead
+// lend its elements when no branch, including a match arm, can replace
+// the owner. Values escaping the loop still use the ordinary clone.
+pub(super) fn borrowed_iteration(source: &Expr, body: &Block) -> Option<String> {
+    fn stable(e: &Expr, owner: &str) -> bool {
+        let safe = |x: &Expr| stable(x, owner);
+        match &e.kind {
+            Kind::Int(_) | Kind::Bool(_) | Kind::Float(_) | Kind::Text(_) | Kind::Var(_) => true,
+            Kind::Field(v, _) | Kind::Try(v) | Kind::Unary(_, v) => safe(v),
+            Kind::Binary(a, _, b) => safe(a) && safe(b),
+            Kind::Record(fields) => fields.iter().all(|(_, v)| safe(v)),
+            Kind::Op(_, args)
+            | Kind::Variant(_, args)
+            | Kind::Call(_, _, args)
+            | Kind::Items(args) => args.iter().all(safe),
+            Kind::Match(input, arms) => {
+                safe(input)
+                    && arms.iter().all(|arm| match &arm.body {
+                        ArmBody::Value(v) => safe(v),
+                        ArmBody::Block(b, _) => unchanged(b, owner),
+                    })
+            }
+            _ => false,
+        }
+    }
+    fn unchanged(body: &Block, owner: &str) -> bool {
+        body.iter().all(|s| match s {
+            Stmt::Let(name, _, rhs) | Stmt::Set(name, rhs) => name != owner && stable(rhs, owner),
+            Stmt::Return(v) | Stmt::Eval(v) => stable(v, owner),
+            Stmt::If(c, a, b) => stable(c, owner) && unchanged(a, owner) && unchanged(b, owner),
+            Stmt::For(n, start, None, b) => {
+                n != owner && stable(start, owner) && unchanged(b, owner)
+            }
+            _ => false,
+        })
+    }
+    if !matches!(&source.ty, Ty::List(t) if matches!(**t, Ty::Named(..))) {
+        return None;
+    }
+    let mut base = source;
+    while let Kind::Field(parent, _) = &base.kind {
+        base = parent;
+    }
+    let Kind::Var(owner) = &base.kind else {
+        return None;
+    };
+    unchanged(body, owner).then(|| format!("({}).iter()", super::place(source)))
+}
+
 pub(super) fn append(body: &Block) -> Option<(&str, &Expr)> {
     let [Stmt::Set(name, v)] = body.as_slice() else {
         return None;

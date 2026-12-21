@@ -685,7 +685,18 @@ fn scoped_block(stmts: &[Stmt], functions: &[Function], owned: &[String]) -> Str
                         // Snapshot keys only. The loop may replace the map.
                         format!("({}).keys().cloned().collect::<Vec<_>>()", place(first))
                     }
-                    None => expr(first),
+                    None => match &first.kind {
+                        Kind::Op(Op::Split, args) => {
+                            // Snapshot both operands before the loop. Slices
+                            // become owned only when a field escapes.
+                            let separator = match args[1].kind {
+                                Kind::Text(_) => borrow(&args[1]),
+                                _ => format!("&*({})", expr(&args[1])),
+                            };
+                            format!("({}).split({separator})", expr(&args[0]))
+                        }
+                        _ => lists::borrowed_iteration(first, body).unwrap_or_else(|| expr(first)),
+                    },
                 };
                 writeln!(out, "for v_{n} in {iter} {}", block(body))
             }

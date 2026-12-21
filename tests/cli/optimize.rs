@@ -75,6 +75,53 @@ fn match_returns_preserve_live_inputs_and_repeated_payloads() {
 }
 
 #[test]
+fn record_and_split_loops_preserve_the_snapshot_when_sources_change() {
+    let p = Project::new(
+        r#"
+        struct Driver { name:String }
+        struct Team { drivers:List<Driver> }
+        fn copy(team:Team)->List<Driver> {
+            var result:List<Driver>=[]
+            for driver in team.drivers {
+                for other in team.drivers {
+                    if driver.name == other.name { result=push(result,other) }
+                }
+            }
+            return result
+        }
+        fn note(s:String)->String uses Console { print(s) return s }
+        fn main() uses Console {
+            let original=[Driver(name:"Ana"),Driver(name:"Léo")]
+            var team=Team(drivers:original)
+            let saved=copy(team)
+            var names:List<String>=[]
+            for driver in team.drivers {
+                match driver.name == "Ana" {
+                    true=>{ team=Team(drivers:[]) }
+                    false=>{}
+                }
+                names=push(names,driver.name)
+            }
+            assert_eq(names,["Ana","Léo"])
+            assert_eq(saved,original)
+            assert_eq(len(team.drivers),0)
+            var input="A🚗🚗B🚗"
+            var sep="🚗"
+            var fields:List<String>=[]
+            for field in split(input,sep) {
+                input="changed"
+                sep=","
+                fields=push(fields,field)
+            }
+            assert_eq(fields,["A","","B",""])
+            for field in split(note("é"),note("")) { print(field) }
+        }
+    "#,
+    );
+    assert_eq!(success(built(&p)), "é\n\n\né\n\n");
+}
+
+#[test]
 fn checked_operations_keep_the_original_diagnostic_in_optimized_builds() {
     let cases = [
         ("fn main(){\nvar a={1:9223372036854775807}\na=put(a,1,a[1].unwrap_or(0)+1)\n}", '+'),
