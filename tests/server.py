@@ -212,7 +212,7 @@ fn main() uses Listen, Console {
         status, reply = raw(address, echo + large, finish_writing=True)
         assert status == 200 and reply.split(b"\r\n\r\n", 1)[1] == b"POST|/echo||test|" + large
         out, err = server.communicate(timeout=5)
-        assert server.returncode == 0 and out.strip() == b"14", (out, err)
+        assert server.returncode == 0 and out.strip() == b"15", (out, err)
     finally:
         if server.poll() is None:
             server.kill()
