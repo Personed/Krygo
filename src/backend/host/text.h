@@ -78,8 +78,8 @@ static bool utf8(const char *p,size_t n) {
     }
     return true;
 }
-static V k_len(V v) {
-    if (v.obj->chars) return integer(v.obj->chars);
+/* Keep the scan out of hot callers that already know the scalar count. */
+static __attribute__((noinline)) V count_scalars(V v) {
     size_t n=byte_length(v), len=n, i=0;
     const char *s=bytes(v);
     /* Count bytes other than 10xxxxxx. Each byte of bits is zero or one.
@@ -95,6 +95,9 @@ static V k_len(V v) {
     for (; i<n; i++) len-=((s[i]&192)==128);
     if (len<=UINT32_MAX) v.obj->chars=(uint32_t)len;
     return integer((int64_t)len);
+}
+static V k_len(V v) {
+    return v.obj->chars ? integer(v.obj->chars) : count_scalars(v);
 }
 static bool whitespace(int c) {
     return (c>=9 && c<=13) || c==32 || c==133 || c==160 || c==0x1680 ||
@@ -250,7 +253,7 @@ static V live_input(void) {
     return value;
 }
 /* Text parts are immutable. Allocate the final string once. */
-static V join_strings(const V *parts,size_t n,const char *sep,size_t width,uint32_t sep_chars) {
+static __attribute__((noinline)) V join_strings(const V *parts,size_t n,const char *sep,size_t width,uint32_t sep_chars) {
     if (!n) return string("");
     if (n==1) return parts[0];
     /* Preserve cached scalar counts without forcing a scan of unknown inputs.

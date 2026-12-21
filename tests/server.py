@@ -46,13 +46,14 @@ def raw(port, message):
             return status, bytes(headers) + body
 
 
-def start(root, file, grants=()):
+def start(root, file, grants=(), *, record=True):
     # Compile before launching, so there is no compiler child left by a timeout.
     binary = root / ("app.exe" if os.name == "nt" else "app")
     subprocess.run([CLI, "build", file, "-o", binary], cwd=root, check=True, timeout=90)
     denied = subprocess.run([binary], cwd=root, text=True, capture_output=True, timeout=5)
     assert "Listen denied" in denied.stdout, denied
-    return subprocess.Popen([binary, "--allow-listen", ADDR, "--record", "http.ktr", *grants],
+    tracing = ["--record", "http.ktr"] if record else []
+    return subprocess.Popen([binary, "--allow-listen", ADDR, *tracing, *grants],
                             cwd=root, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
 
 
@@ -140,6 +141,52 @@ fn main() uses Console, Listen {
                               capture_output=True, timeout=60)
     assert mismatch.returncode and b"server.reply arguments changed" in mismatch.stderr, mismatch
     print("HTTP: bounded framing, headers, Unicode, HEAD, invalid requests, injection, replay")
+
+
+def live_frames(root):
+    # No recording. A bodyless first read may bypass the raw frame buffer.
+    # Alternate with partial headers, a pending body and invalid framing.
+    (root / "main.kg").write_text(r"""
+import std::http
+fn route(req: HttpRequest) -> HttpReply {
+    let host = req.headers["host"].unwrap_or("-")
+    return http::text(200, "{req.method}|{req.path}|{req.query}|{host}|{req.body}")
+}
+fn main() uses Listen, Console {
+    match http::serve("127.0.0.1:0", 10, route) {
+        Ok(n) => { print(n) }
+        Err(msg) => { print(msg) }
+    }
+}
+""", encoding="utf-8")
+    server = start(root, "main.kg", record=False)
+    try:
+        address = port(server)
+        get = b"GET /ok?x HTTP/1.1\r\nHoST: first\r\n"
+        post = b"POST /data HTTP/1.1\r\nhost: second\r\ncOnTeNt-LeNgTh: 3\r\n\r\n"
+        for parts, status, body in [
+            (get + b"\r\n", 200, b"GET|/ok|x|first|"),
+            ((post, b"a\xc3", b"\xa9"), 200, b"POST|/data||second|a\xc3\xa9"),
+            (get + b"Host: second\r\n\r\n", 400, None),
+            (get + b"ExPeCt: 100-continue\r\n\r\n", 417, None),
+            (get + b"transfer-encoding: chunked\r\n\r\n", 400, None),
+            ((get + b"\r", b"\n"), 200, b"GET|/ok|x|first|"),
+            (get + b"X: " + b"z" * 5000 + b"\r\n\r\n", 200, b"GET|/ok|x|first|"),
+            (post + b"abc", 200, b"POST|/data||second|abc"),
+            (b"GET / HTTP/1.1\r\nHost: \t\r\n\r\n", 400, None),
+            (get + b"Content-Length: 0\r\n\r\n", 200, b"GET|/ok|x|first|"),
+        ]:
+            actual, reply = raw(address, parts)
+            assert actual == status, (actual, reply)
+            if body is not None:
+                assert reply.split(b"\r\n\r\n", 1)[1] == body, reply
+        out, err = server.communicate(timeout=5)
+        assert server.returncode == 0 and out.strip() == b"10", (out, err)
+    finally:
+        if server.poll() is None:
+            server.kill()
+            server.wait()
+    print("HTTP: live frames, mixed-case headers, fragmented reads and empty bodies")
 
 
 def concurrent_requests(root):
@@ -293,6 +340,6 @@ def vertice(root):
 
 
 if __name__ == "__main__":
-    for case in [protocol, concurrent_requests, reply_headers, vertice]:
+    for case in [protocol, live_frames, concurrent_requests, reply_headers, vertice]:
         with tempfile.TemporaryDirectory() as temp:
             case(Path(temp))

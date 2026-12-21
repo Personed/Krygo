@@ -68,6 +68,12 @@ fn request_head(
     if !matches!(version, "HTTP/1.1" | "HTTP/1.0") {
         return Err(505);
     }
+    // Classify framing headers while their lower-case names are in hand.
+    // Ordinary requests need no extra tree walks to find absent fields.
+    let mut host = false;
+    let mut coding = None;
+    let mut expect = false;
+    let mut content_length = None;
     let mut headers = std::mem::take(&mut buffers.empty);
     for line in lines {
         let (name, value) = line.split_once(':').ok_or(400u16)?;
@@ -77,28 +83,35 @@ fn request_head(
         let (mut key, mut text) = buffers.headers.pop().unwrap_or_default();
         key.push_str(name);
         key.make_ascii_lowercase();
-        text.push_str(value.trim());
+        let value = value.trim();
+        match key.as_str() {
+            "host" => host = !value.is_empty(),
+            "transfer-encoding" => coding = Some(value),
+            "expect" => expect = true,
+            "content-length" => content_length = Some(value),
+            _ => {}
+        }
+        text.push_str(value);
         if headers.insert(key, text).is_some() {
             return Err(400);
         }
     }
-    if version == "HTTP/1.1" && !headers.get("host").is_some_and(|s| !s.is_empty()) {
+    if version == "HTTP/1.1" && !host {
         return Err(400);
     }
-    let coding = headers.get("transfer-encoding");
     if let Some(coding) = coding {
         if !extended
             || version != "HTTP/1.1"
             || !coding.eq_ignore_ascii_case("chunked")
-            || headers.contains_key("content-length")
+            || content_length.is_some()
         {
             return Err(400);
         }
     }
-    if headers.contains_key("expect") {
+    if expect {
         return Err(417);
     }
-    let length = match headers.get("content-length") {
+    let length = match content_length {
         None => 0,
         Some(s) if !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()) => {
             s.parse::<usize>().map_err(|_| 413u16)?
@@ -164,6 +177,22 @@ impl Chunks {
     }
 }
 
+fn read_fragment(
+    stream: &mut Connection,
+    bytes: &mut [u8],
+    idle: bool,
+) -> Result<Option<usize>, u16> {
+    match stream.read(bytes) {
+        Ok(0) | Err(_) if idle => Ok(None),
+        Ok(0) => Err(400),
+        Ok(n) => Ok(Some(n)),
+        Err(e) => Err(match e.kind() {
+            io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock => 408,
+            _ => 400,
+        }),
+    }
+}
+
 fn receive_frame<const EXTENDED: bool>(
     stream: &mut Connection,
     spare: String,
@@ -171,27 +200,50 @@ fn receive_frame<const EXTENDED: bool>(
     buffers: &mut RequestBuffers,
     bytes: &mut [u8; 4096],
     idle: bool,
+    live: bool,
 ) -> Result<Option<(String, Data_HttpRequest)>, u16> {
     let mut buf = spare.into_bytes();
     buf.clear();
+    // A one-shot request often fits in the first socket read. Parse it
+    // in place. A live handler only needs the parsed fields, while a
+    // recording still needs the exact frame, including header spelling.
     if EXTENDED {
         buf.append(carry);
     }
+    let mut initial = if !EXTENDED && live {
+        read_fragment(stream, bytes, false)?.ok_or(400u16)?
+    } else {
+        0
+    };
     let mut required = None;
     let mut offset = 0;
     let mut chunks = Chunks::default();
     loop {
         if required.is_none() {
-            if let Some(i) = buf[offset..].windows(4).position(|w| w == b"\r\n\r\n") {
+            let input = if initial == 0 {
+                &buf[..]
+            } else {
+                &bytes[..initial]
+            };
+            if let Some(i) = input[offset..].windows(4).position(|w| w == b"\r\n\r\n") {
                 let end = offset + i;
                 if end + 4 > HEADER_LIMIT {
                     return Err(431);
                 }
-                let head = std::str::from_utf8(&buf[..end]).map_err(|_| 400u16)?;
+                let head = std::str::from_utf8(&input[..end]).map_err(|_| 400u16)?;
                 let (req, length) = request_head(head, EXTENDED, buffers)?;
+                if initial != 0 && length == 0 {
+                    // buf is still the empty spare. Only persistent serving
+                    // and tracing inspect raw frames after parsing.
+                    return Ok(Some((String::from_utf8(buf).unwrap(), req)));
+                }
                 required = Some((req, end + 4, length));
-            } else if buf.len() >= HEADER_LIMIT {
+            } else if input.len() >= HEADER_LIMIT {
                 return Err(431);
+            }
+            if initial != 0 {
+                buf.extend_from_slice(&bytes[..initial]);
+                initial = 0;
             }
         }
         if let Some((mut req, start, length)) = required.take() {
@@ -227,17 +279,10 @@ fn receive_frame<const EXTENDED: bool>(
             required = Some((req, start, length))
         }
         offset = buf.len().saturating_sub(3);
-        match stream.read(bytes) {
-            Ok(0) | Err(_) if idle && buf.is_empty() => return Ok(None),
-            Ok(0) => return Err(400),
-            Ok(n) => buf.extend_from_slice(&bytes[..n]),
-            Err(e) => {
-                return Err(match e.kind() {
-                    io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock => 408,
-                    _ => 400,
-                })
-            }
-        }
+        let Some(n) = read_fragment(stream, bytes, idle && buf.is_empty())? else {
+            return Ok(None);
+        };
+        buf.extend_from_slice(&bytes[..n]);
     }
 }
 fn parse_frame(
@@ -476,6 +521,7 @@ impl Runtime {
         limit: i64,
         handler: Handler,
     ) -> Result<i64, String> {
+        let live = matches!(*self.trace.borrow(), Trace::Live);
         let mut wire = String::new();
         let mut buffers = RequestBuffers::default();
         // Only the prefix returned by read is appended to this request.
@@ -507,6 +553,7 @@ impl Runtime {
                     &mut buffers,
                     &mut bytes,
                     idle,
+                    live,
                 ) {
                     Ok(Some((data, req))) => {
                         parsed = Some(req);
