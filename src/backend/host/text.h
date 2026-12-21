@@ -373,6 +373,23 @@ static V k_replace_fixed(V s, V from, V to) {
     if (same_text(from,to)) return s;
     size_t at=find_text(s,from,0);
     if (at==byte_length(s)) return s;
+    /* Single-byte UTF-8 strings are ASCII. Substitution cannot change
+     * scalar boundaries, even next to a multibyte character or NUL.
+     * Copy, replace and count in one pass over the immutable input. */
+    if (byte_length(from)==1) {
+        size_t n=byte_length(s), chars=n;
+        V result=fresh_text(n);
+        char *dst=storage(result);
+        const char *src=bytes(s);
+        char a=bytes(from)[0], b=bytes(to)[0];
+        for (size_t i=0; i<n; i++) {
+            char c=src[i];
+            dst[i]=c==a ? b : c;
+            chars-=((unsigned char)c&192)==128;
+        }
+        if (chars<=UINT32_MAX) result.obj->chars=(uint32_t)chars;
+        return result;
+    }
     V v=text(bytes(s),byte_length(s));
     do {
         memcpy(storage(v)+at,bytes(to),byte_length(from));

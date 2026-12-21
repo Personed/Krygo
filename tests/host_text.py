@@ -8,7 +8,7 @@ from tempfile import TemporaryDirectory
 EXT = ".exe" if os.name == "nt" else ""
 CLI = Path(__file__).resolve().parents[1] / "target/release" / ("krygo" + EXT)
 RANDOM_CASES = 4000
-OUTPUTS = 12
+OUTPUTS = 15
 PROGRAM = r'''
 import std::text
 
@@ -25,7 +25,11 @@ fn main() uses Console {
         print(len(trim(text::join([row, "", "東京"], sep))))
         print(text::contains(row, sep))
         print(text::join(pieces, to))
-        print(text::replace(row, sep, to))
+        let changed = text::replace(row, sep, to)
+        print(changed)
+        print(len(changed))
+        print(len(text::replace(row, " ", "_")))
+        print(row)
         print(text::upper(row))
         print(text::lower(row))
         print(pieces[1].unwrap_or("missing"))
@@ -50,6 +54,9 @@ def inputs():
     # Reuse identical byte sizes with different scalar counts. Exercise
     # case conversion and replacement just below, at and above stack capacity.
     edges = [("abcD", "D", "☕"), ("🚗", "🚗", "車"), ("éß", "ß", "")]
+    edges.extend([(" x João🚗 李  ", " ", "_"), ("a\0東\0🫧", "\0", "a"),
+                  ("x🚗xx", "x", "\0"), ("xy🚗xy", "xy", "é"),
+                  ("é🫧é", "é", "ab"), ("x" * 511 + "李", "x", "y")])
     for width in (127, 128, 129, 511, 512, 513):
         edges.extend([("A" * width, "A", "é"), ("İ" * width, "İ", "b"),
                       ("x" * (width - 3) + "ßa", "x", "ab")])
