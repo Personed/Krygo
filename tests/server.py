@@ -196,6 +196,52 @@ fn main() uses Listen, Console {
     print("HTTP: isolated headers and connection close at 8 and 32 clients, offline replay")
 
 
+def reply_headers(root):
+    (root / "main.kg").write_text('''import std::http
+fn route(req: HttpRequest) -> HttpReply {
+    if req.path == "/custom" {
+        return HttpReply(status: 200, headers: {"Content-Type": "custom/type"}, body: "custom")
+    }
+    if req.path == "/extra" {
+        return HttpReply(status: 200, headers: {"Content-Type": "custom/type", "X-Private": "one"}, body: "extra")
+    }
+    if req.path == "/html" { return http::html(200, "html") }
+    if req.path == "/json" { return http::json(200, "true") }
+    let first = http::text(200, "text")
+    let second = http::json(200, "null")
+    assert(first.headers != second.headers)
+    return first
+}
+fn main() uses Listen, Console {
+    match http::serve("127.0.0.1:0", 8, route) {
+        Ok(n) => { print(n) }
+        Err(msg) => { print(msg) }
+    }
+}
+''', encoding="utf-8")
+    server = start(root, "main.kg")
+    try:
+        address = port(server)
+        for path, kind in [("custom", "custom/type"), ("text", "text/plain; charset=utf-8"),
+                           ("json", "application/json"), ("html", "text/html; charset=utf-8"),
+                           ("extra", "custom/type"), ("json", "application/json"),
+                           ("text", "text/plain; charset=utf-8"), ("json", "application/json")]:
+            status, response = raw(address, f"GET /{path} HTTP/1.1\r\nHost: test\r\n\r\n".encode())
+            headers, body = response.split(b"\r\n\r\n")
+            assert status == 200 and body == (b"true" if path == "json" else path.encode())
+            assert headers.count(b"Content-Type: ") == 1
+            assert ("Content-Type: " + kind).encode() in headers.split(b"\r\n")
+            assert (b"X-Private: one" in headers) == (path == "extra")
+        out, err = server.communicate(timeout=10)
+        assert server.returncode == 0 and out.strip() == b"8", (out, err)
+    finally:
+        if server.poll() is None:
+            server.kill()
+            server.wait()
+    replay(root, "main.kg", out)
+    print("HTTP: standard reply ownership, content-type changes and custom header isolation")
+
+
 def vertice(root):
     shutil.copytree("examples/vertice", root / "game")
     file = root / "game/api.kg"
@@ -235,6 +281,6 @@ def vertice(root):
 
 
 if __name__ == "__main__":
-    for case in [protocol, concurrent_requests, vertice]:
+    for case in [protocol, concurrent_requests, reply_headers, vertice]:
         with tempfile.TemporaryDirectory() as temp:
             case(Path(temp))

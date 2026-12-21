@@ -740,7 +740,7 @@ pub(crate) fn runtime_sources(access: &crate::project::Access) -> String {
         out.push_str(&source!("http.rs"));
         out.push_str(&source!("server.rs"));
     } else {
-        out.push_str("const NETWORK_GRANTS: bool = false;\n");
+        out.push_str("const NETWORK_GRANTS: bool = false;\ntype ReplyHeaders = ();\n");
     }
     out
 }

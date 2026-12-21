@@ -14,13 +14,14 @@ fn header_value(s: &str) -> bool {
     s.bytes().all(|b| b == b'\t' || (32..=126).contains(&b))
 }
 
-// Keep only empty, small buffers between requests. Build a new map every
-// time so absent headers cannot survive and duplicate checks stay local.
+// Keep only empty, small buffers between requests. A recycled map has
+// no keys, so absent headers cannot survive and duplicate checks stay local.
 #[derive(Default)]
 struct RequestBuffers {
     method: String,
     path: String,
     headers: Vec<(String, String)>,
+    empty: BTreeMap<String, String>,
 }
 impl RequestBuffers {
     fn recycle(&mut self, request: Data_HttpRequest) {
@@ -30,14 +31,18 @@ impl RequestBuffers {
             self.path = request.field_path;
             self.path.clear();
         }
-        let available = 16 - self.headers.len();
-        for (mut name, mut value) in request.field_headers.into_iter().take(available) {
-            if name.capacity() + value.capacity() <= 512 {
+        let mut headers = request.field_headers;
+        if headers.len() > 16 {
+            return;
+        }
+        while let Some((mut name, mut value)) = headers.pop_first() {
+            if self.headers.len() < 16 && name.capacity() + value.capacity() <= 512 {
                 name.clear();
                 value.clear();
                 self.headers.push((name, value));
             }
         }
+        self.empty = headers;
     }
 }
 
@@ -63,7 +68,7 @@ fn request_head(
     if !matches!(version, "HTTP/1.1" | "HTTP/1.0") {
         return Err(505);
     }
-    let mut headers = BTreeMap::new();
+    let mut headers = std::mem::take(&mut buffers.empty);
     for line in lines {
         let (name, value) = line.split_once(':').ok_or(400u16)?;
         if !http_token(name) || !header_value(value) {
@@ -268,16 +273,34 @@ enum Handler {
     Persistent(Route),
     Stream(fn(&Runtime, &Data_HttpRequest, i64) -> String),
 }
-fn reply(status: i64, content_type: &str, body: String) -> Data_HttpReply {
+// The runtime can lend one map to a standard reply. Taking it transfers
+// ownership, so building another reply never mutates an outstanding one.
+type ReplyHeaders = Cell<BTreeMap<String, String>>;
+fn reply(
+    mut headers: BTreeMap<String, String>,
+    status: i64,
+    content_type: &str,
+    body: String,
+) -> Data_HttpReply {
+    if let Some(value) = headers.get_mut("Content-Type") {
+        value.push_str(content_type);
+    } else {
+        headers.insert("Content-Type".into(), content_type.into());
+    }
     Data_HttpReply {
         field_status: status,
         field_body: body,
-        field_headers: BTreeMap::from([("Content-Type".into(), content_type.into())]),
+        field_headers: headers,
     }
 }
 impl From<Data_HttpResponse> for Data_HttpReply {
     fn from(r: Data_HttpResponse) -> Self {
-        reply(r.field_status, "text/plain; charset=utf-8", r.field_body)
+        reply(
+            BTreeMap::new(),
+            r.field_status,
+            "text/plain; charset=utf-8",
+            r.field_body,
+        )
     }
 }
 fn reason(code: i64) -> &'static str {
@@ -308,7 +331,7 @@ fn reason(code: i64) -> &'static str {
         _ => "Response",
     }
 }
-fn wire_reply(out: &mut String, resp: Data_HttpReply, head: bool, keep: bool) -> Option<()> {
+fn wire_reply(out: &mut String, resp: &Data_HttpReply, head: bool, keep: bool) -> Option<()> {
     let status = resp.field_status;
     if !(200..=599).contains(&status) || resp.field_body.len() > MAX_BYTES {
         return None;
@@ -333,9 +356,9 @@ fn wire_reply(out: &mut String, resp: Data_HttpReply, head: bool, keep: bool) ->
         if keep { "keep-alive" } else { "close" }
     )
     .unwrap();
-    for (name, value) in resp.field_headers {
-        if !http_token(&name)
-            || !header_value(&value)
+    for (name, value) in &resp.field_headers {
+        if !http_token(name)
+            || !header_value(value)
             || [
                 "connection",
                 "content-length",
@@ -369,13 +392,23 @@ fn wire_reply(out: &mut String, resp: Data_HttpReply, head: bool, keep: bool) ->
 
 impl Runtime {
     fn http_text(&self, status: i64, body: String) -> Data_HttpReply {
-        reply(status, "text/plain; charset=utf-8", body)
+        reply(
+            self.reply_headers.take(),
+            status,
+            "text/plain; charset=utf-8",
+            body,
+        )
     }
     fn http_html(&self, status: i64, body: String) -> Data_HttpReply {
-        reply(status, "text/html; charset=utf-8", body)
+        reply(
+            self.reply_headers.take(),
+            status,
+            "text/html; charset=utf-8",
+            body,
+        )
     }
     fn http_json(&self, status: i64, body: String) -> Data_HttpReply {
-        reply(status, "application/json", body)
+        reply(self.reply_headers.take(), status, "application/json", body)
     }
     fn serve(&self, addr: String, limit: i64, handler: Handler) -> Result<i64, String> {
         if limit < 0 {
@@ -493,16 +526,24 @@ impl Runtime {
                     (Some(self.http_text(code, reason(code).into())), false)
                 }
             };
-            if let Some(response) = response {
-                if wire_reply(&mut wire, response, head, keep).is_none() {
+            if let Some(mut response) = response {
+                if wire_reply(&mut wire, &response, head, keep).is_none() {
                     keep = false;
                     wire_reply(
                         &mut wire,
-                        self.http_text(500, reason(500).into()),
+                        &self.http_text(500, reason(500).into()),
                         head,
                         false,
                     )
                     .unwrap();
+                } else if response.field_headers.len() == 1 {
+                    let mut entry = response.field_headers.first_entry().unwrap();
+                    if entry.key() == "Content-Type"
+                        && entry.key().capacity() + entry.get().capacity() <= 512
+                    {
+                        entry.get_mut().clear();
+                        self.reply_headers.set(response.field_headers);
+                    }
                 }
             } else {
                 wire.clear();

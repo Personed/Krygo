@@ -153,6 +153,7 @@ struct Runtime {
     write_root: Option<PathBuf>,
     origins: Vec<String>,
     listeners: Vec<std::net::SocketAddr>,
+    reply_headers: ReplyHeaders,
     transport: Transport,
     recording: Option<PathBuf>,
 }
@@ -216,6 +217,7 @@ impl Runtime {
             write_root: None,
             origins: vec![],
             listeners: vec![],
+            reply_headers: Default::default(),
             transport: Transport::Off,
             recording: None,
         }
@@ -314,6 +316,7 @@ impl Runtime {
             write_root,
             origins,
             listeners,
+            reply_headers: Default::default(),
             transport,
             recording,
         }
