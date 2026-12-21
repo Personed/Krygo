@@ -32,6 +32,36 @@ impl Plan {
 
         reads.fill(0);
         opt::count_reads(&f.body, &mut reads, 1, 8);
+        // A loop-carried value incurs both reloads and stores. Prefer
+        // eliminating both over an equally frequent load of an invariant.
+        fn writes(body: &Block, weight: u64, scores: &mut [u64]) {
+            for step in body {
+                match step {
+                    Step::Loop(tests, b) => {
+                        let w = weight.saturating_mul(8);
+                        for (t, _) in tests {
+                            writes(t, w, scores)
+                        }
+                        writes(b, w, scores)
+                    }
+                    Step::If(_, y, n) => {
+                        writes(y, weight, scores);
+                        writes(n, weight, scores)
+                    }
+                    Step::Calc(d, ..)
+                    | Step::Select(d, ..)
+                    | Step::Copy(d, _)
+                    | Step::Call(Some(d), ..)
+                    | Step::Const(d, _)
+                        if weight > 1 && scores[*d] > 0 =>
+                    {
+                        scores[*d] = scores[*d].saturating_add(weight);
+                    }
+                    _ => (),
+                }
+            }
+        }
+        writes(&f.body, 1, &mut reads);
         plan.hot = (0..f.slots)
             .filter(|&s| {
                 matches!(plan.values[s], Value::Stored | Value::PositiveCounter)

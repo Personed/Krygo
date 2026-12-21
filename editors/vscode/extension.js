@@ -2,7 +2,7 @@
 
 const vscode = require('vscode');
 const path = require('node:path');
-const { utf16, scalarColumn, invoke } = require('./core');
+const { utf16, scalarColumn, invoke, snapshot } = require('./core');
 
 const { registerWorkspace } = require('./workspace');
 
@@ -30,6 +30,18 @@ function activate(context) {
         } catch (error) { vscode.window.showErrorMessage(error.message); }
     }));
 
+    const openFiles=()=>new Map(vscode.workspace.textDocuments.filter(isKrygo).map(d=>[d.fileName,d.getText()]));
+    const scheduleAll=doc=>{if(isKrygo(doc))vscode.workspace.textDocuments.forEach(d=>schedule(d))};
+    subscriptions.push(vscode.commands.registerCommand('krygo.trace',async resource=>{
+        if (!vscode.workspace.isTrusted) return;
+        const uri=resource|| (await vscode.window.showOpenDialog({canSelectMany:false,filters:{'Krygo recording':['ktr']}}))?.[0];
+        if (!uri||uri.scheme!=='file') return;
+        try {
+            const content=await invoke(binary({uri}),['trace','inspect',uri.fsPath],path.dirname(uri.fsPath));
+            const doc=await vscode.workspace.openTextDocument({language:'plaintext',content});
+            await vscode.window.showTextDocument(doc,{preview:true});
+        } catch(error){vscode.window.showErrorMessage(error.message);}
+    }));
     function refresh() {
         diagnostics.clear();
         for (const { uri, item } of results.values()) {
@@ -55,7 +67,7 @@ function activate(context) {
             if (cfg(doc).get('incrementalChecks', true) && context.storageUri?.scheme === 'file') {
                 args.push('--incremental', path.join(context.storageUri.fsPath, 'checks'));
             }
-            const report = await invoke(binary(doc), args, cwd, current, signal);
+            const report = await snapshot(binary(doc), args, doc.fileName, current, openFiles(), signal);
             if (signal.aborted) return;
             if (report.ok) {
                 results.delete(owner);
@@ -63,7 +75,7 @@ function activate(context) {
             } else {
                 const uri = vscode.Uri.file(path.resolve(cwd, report.file));
                 const actual = uri.toString() === owner ? current :
-                    Buffer.from(await vscode.workspace.fs.readFile(uri)).toString('utf8');
+                    openFiles().get(uri.fsPath) ?? Buffer.from(await vscode.workspace.fs.readFile(uri)).toString('utf8');
                 if (signal.aborted) return;
                 const line = Math.max(0, report.line - 1);
                 const sourceLine = actual.split(/\r?\n/)[line] || '';
@@ -105,8 +117,8 @@ function activate(context) {
 
     subscriptions.push(
         { dispose: () => { for (const key of pending.keys()) cancel(key); } },
-        vscode.workspace.onDidOpenTextDocument(doc => schedule(doc)),
-        vscode.workspace.onDidChangeTextDocument(e => schedule(e.document)),
+        vscode.workspace.onDidOpenTextDocument(scheduleAll),
+        vscode.workspace.onDidChangeTextDocument(e => scheduleAll(e.document)),
         vscode.workspace.onDidSaveTextDocument(doc => {
             if (isKrygo(doc)) vscode.workspace.textDocuments.forEach(d => schedule(d));
         }),
@@ -117,6 +129,7 @@ function activate(context) {
             const key = doc.uri.toString();
             cancel(key);
             if (results.delete(key)) refresh();
+            scheduleAll(doc);
         }),
         vscode.languages.registerDefinitionProvider(language, {
             async provideDefinition(doc, position, token) {
@@ -127,13 +140,13 @@ function activate(context) {
                 const cwd = path.dirname(doc.fileName);
                 try {
                     const column = scalarColumn(doc.lineAt(position.line).text, position.character);
-                    const result = await invoke(binary(doc), ['definition', doc.fileName,
-                        String(position.line + 1), String(column), '--stdin'], cwd,
-                        doc.getText(), controller.signal);
+                    const result = await snapshot(binary(doc), ['definition', doc.fileName,
+                        String(position.line + 1), String(column), '--stdin'], doc.fileName,
+                        doc.getText(), openFiles(), controller.signal);
                     if (!result || token.isCancellationRequested || doc.version !== version) return;
                     const uri = vscode.Uri.file(path.resolve(cwd, result.file));
                     const source = uri.toString() === doc.uri.toString() ? doc.getText() :
-                        Buffer.from(await vscode.workspace.fs.readFile(uri)).toString('utf8');
+                        openFiles().get(uri.fsPath) ?? Buffer.from(await vscode.workspace.fs.readFile(uri)).toString('utf8');
                     if (token.isCancellationRequested || doc.version !== version) return;
                     const line = result.line - 1;
                     const character = utf16(source.split(/\r?\n/)[line] || '', result.column);

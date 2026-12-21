@@ -2,7 +2,18 @@
 use std::net::TcpStream;
 use std::time::{Duration, Instant};
 
-const REQUEST_TIME: Duration = Duration::from_secs(10);
+fn request_time() -> Duration {
+    static TIME: std::sync::OnceLock<Duration> = std::sync::OnceLock::new();
+    *TIME.get_or_init(|| match std::env::var("KRYGO_HTTP_TIMEOUT_MS") {
+        Ok(s) => Duration::from_millis(
+            s.parse()
+                .ok()
+                .filter(|v| (1..=300_000).contains(v))
+                .unwrap_or_else(|| fail("KRYGO_HTTP_TIMEOUT_MS must be 1..300000")),
+        ),
+        Err(_) => Duration::from_secs(10),
+    })
+}
 impl Transport {
     fn scheme(&self) -> &'static str {
         match self {
@@ -11,11 +22,7 @@ impl Transport {
             Self::Tls(_) => "https",
         }
     }
-    fn wrap(&self, stream: TcpStream) -> Result<Connection, String> {
-        let io = Deadline {
-            socket: stream,
-            start: Instant::now(),
-        };
+    fn wrap(&self, io: Deadline) -> Result<Connection, String> {
         match self {
             Self::Off => Ok(Connection::Plain(io)),
             #[cfg(feature = "krygo_tls")]
@@ -30,32 +37,116 @@ impl Transport {
     }
 }
 
+struct RequestListener {
+    socket: TcpListener,
+    // Check the provider once per listener. None means the first accept
+    // still has to confirm both inherited options.
+    #[cfg(windows)]
+    inherited: Option<bool>,
+}
+impl RequestListener {
+    fn new(socket: TcpListener, plain_once: bool) -> Self {
+        #[cfg(windows)]
+        if plain_once {
+            // Winsock accept inherits the listener's socket options. The
+            // standard library exposes these two setters on TcpStream.
+            // Move the same handle back to TcpListener before accepting.
+            use std::os::windows::io::OwnedSocket;
+            let options = TcpStream::from(OwnedSocket::from(socket));
+            let timeout = Some(request_time());
+            let prepared = options.set_read_timeout(timeout).is_ok()
+                && options.set_write_timeout(timeout).is_ok();
+            return Self {
+                socket: TcpListener::from(OwnedSocket::from(options)),
+                inherited: if prepared { None } else { Some(false) },
+            };
+        }
+        Self {
+            socket,
+            #[cfg(windows)]
+            inherited: Some(false),
+        }
+    }
+    fn accept(&mut self, try_immediate: bool) -> io::Result<Deadline> {
+        let socket = loop {
+            match self.socket.accept() {
+                // The request clock only starts after accept. An idle
+                // listener must survive even if its provider times out.
+                #[cfg(windows)]
+                Err(e) if e.kind() == io::ErrorKind::TimedOut => continue,
+                result => break result?.0,
+            }
+        };
+        Ok(Deadline {
+            start: Instant::now(),
+            #[cfg(windows)]
+            inherited: *self.inherited.get_or_insert_with(|| {
+                let budget = Some(request_time());
+                socket.read_timeout().ok() == Some(budget)
+                    && socket.write_timeout().ok() == Some(budget)
+            }),
+            immediate: try_immediate && socket.set_nonblocking(true).is_ok(),
+            socket,
+        })
+    }
+}
+
 // The budget covers the complete handshake and request, even when the
 // transport needs multiple socket operations for one application read.
 struct Deadline {
     socket: TcpStream,
     start: Instant,
+    immediate: bool,
+    #[cfg(windows)]
+    inherited: bool,
 }
 impl Deadline {
     fn remaining(&self) -> io::Result<Duration> {
-        let left = REQUEST_TIME.saturating_sub(self.start.elapsed());
+        let left = request_time().saturating_sub(self.start.elapsed());
         if left.is_zero() {
             Err(io::ErrorKind::TimedOut.into())
         } else {
             Ok(left)
         }
     }
+
+    fn transfer(
+        &mut self,
+        set_timeout: fn(&TcpStream, Option<Duration>) -> io::Result<()>,
+        mut op: impl FnMut(&mut TcpStream) -> io::Result<usize>,
+    ) -> io::Result<usize> {
+        let mut left = self.remaining()?;
+        // Winsock timeouts round up to whole milliseconds. Skip setsockopt
+        // only while the remaining budget still rounds to the inherited
+        // value. Later fragments and partial writes use the original clock.
+        #[cfg(windows)]
+        if self.inherited && left > request_time() - Duration::from_millis(1) {
+            return op(&mut self.socket);
+        }
+        if self.immediate {
+            match op(&mut self.socket) {
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                    // A fragment is missing or the send queue is full. Fall
+                    // back once, without restarting the request/reply clock.
+                    self.socket.set_nonblocking(false)?;
+                    self.immediate = false;
+                    left = self.remaining()?;
+                }
+                result => return result,
+            }
+        }
+        set_timeout(&self.socket, Some(left))?;
+        op(&mut self.socket)
+    }
 }
 impl io::Read for Deadline {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        self.socket.set_read_timeout(Some(self.remaining()?))?;
-        self.socket.read(buf)
+        self.transfer(TcpStream::set_read_timeout, |socket| socket.read(buf))
     }
 }
 impl io::Write for Deadline {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        self.socket.set_write_timeout(Some(self.remaining()?))?;
-        self.socket.write(buf)
+        self.transfer(TcpStream::set_write_timeout, |socket| socket.write(buf))
     }
     fn flush(&mut self) -> io::Result<()> {
         self.socket.flush()
@@ -90,8 +181,24 @@ impl Connection {
         }
         Ok(())
     }
-    // Each connection serves exactly one frame. Consume the stream so
-    // the ordinary response closes it immediately after the last write.
+    fn restart(&mut self) {
+        match self {
+            Self::Plain(s) => s.start = Instant::now(),
+            #[cfg(feature = "krygo_tls")]
+            Self::Secure(s) => s.sock.start = Instant::now(),
+        }
+    }
+    fn part(&mut self, data: &[u8]) -> io::Result<()> {
+        match self {
+            Self::Plain(s) => s.write_all(data),
+            #[cfg(feature = "krygo_tls")]
+            Self::Secure(s) => {
+                s.write_all(data)?;
+                s.flush()
+            }
+        }
+    }
+    // Final writes consume the socket and close the connection.
     // TLS additionally requires an explicit close notification and flush.
     fn send(self, buf: &[u8], rejected: bool) -> io::Result<()> {
         match self {
@@ -101,8 +208,8 @@ impl Connection {
                 if rejected {
                     return Self::finish_rejection(stream.socket);
                 }
-                // On Windows signal the end of the response before the
-                // final socket close, as on the secure transport.
+                // Signal end of output before closesocket on Winsock, as
+                // in 1.1. Never wait here for the peer to close its side.
                 #[cfg(windows)]
                 stream.socket.shutdown(std::net::Shutdown::Write)?;
                 Ok(())

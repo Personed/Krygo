@@ -13,6 +13,7 @@ import shutil
 from statistics import median
 import subprocess
 import sys
+import threading
 from tempfile import TemporaryDirectory
 from time import perf_counter_ns
 
@@ -105,6 +106,29 @@ def season(port, work):
     return data
 
 
+def request_batch(request, concurrency, count, snapshot):
+    """Use the same warm-up, start gate and clock boundaries in both HTTP probes."""
+    if count < concurrency:
+        raise ValueError("The first wave needs one request per client")
+    with ThreadPoolExecutor(concurrency) as pool:
+        if concurrency > 8:
+            # Force creation of the full worker pool before timing. Use
+            # a common starting gate on the first measured wave.
+            gate = threading.Barrier(concurrency, timeout=30)
+            list(pool.map(lambda _: gate.wait(), range(concurrency)))
+        def timed(i):
+            if concurrency > 8 and i < concurrency:
+                gate.wait()
+            return request(i)
+        list(pool.map(request, range(16)))
+        before = snapshot()
+        t = perf_counter_ns()
+        times = list(pool.map(timed, range(count)))
+        wall = perf_counter_ns()-t
+        after = snapshot()
+    return times, wall, before, after
+
+
 def measure(proc, port, route, expected, concurrency, count):
     import psutil
     memory = psutil.Process(proc.pid)
@@ -114,13 +138,8 @@ def measure(proc, port, route, expected, concurrency, count):
         if payload != expected:
             raise ValueError('Incorrect HTTP response')
         return ns
-    with ThreadPoolExecutor(concurrency) as pool:
-        list(pool.map(request, range(16)))
-        before = memory.memory_info().rss
-        t = perf_counter_ns()
-        times = list(pool.map(request, range(count)))
-        wall = perf_counter_ns()-t
-        after = memory.memory_info().rss
+
+    times, wall, before, after = request_batch(request, concurrency, count, lambda: memory.memory_info().rss)
     row = dict(route=route, clients=concurrency, samples_ns=times, wall_ns=wall,
                payload_bytes=len(expected), payload_sha256=hashlib.sha256(expected).hexdigest(),
                rss_before=before, rss_after=after, requests_per_second=count*1e9/wall)
@@ -194,8 +213,13 @@ def main(args):
                         assert profile == reference
                         cases['/profile'] = profile
                     for route, expected in cases.items():
-                        for clients in [1, 8]:
-                            row = measure(proc, port, route, expected, clients, args.samples)
+                        # Repeat both gated bursts in the longer confirmation.
+                        # Keep language and balanced-order controls at 1 and 8.
+                        levels = [1, 8]
+                        if name in compilers and not args.balanced:
+                            levels.extend([32, 128])
+                        for clients in levels:
+                            row = measure(proc, port, route, expected, clients, max(args.samples, clients))
                             data['rows'].append(dict(name=name, round=round_number, **row))
         for name in compilers:
             data['allocations'][name] = allocations(servers[name+'-meter'],work)

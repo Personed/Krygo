@@ -4,7 +4,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { pathToFileURL, fileURLToPath } = require('node:url');
-const { invoke, completions, scalarColumn, utf16 } = require('./core');
+const { snapshot, modules, completions, scalarColumn, utf16 } = require('./core');
 
 const uri = file => pathToFileURL(file).href;
 const words = 'fn uses let var if else while for in return true false struct test enum match import pub extern'.split(' ');
@@ -102,9 +102,45 @@ function fixes(s, file, diagnostics) {
     }
     return actions;
 }
+function literalHint(row) {
+    const match=row.match(/^\s*(?:let|var)\s+(\w+)\s*=\s*("(?:\\.|[^"\\])*"|true|false|-?\d+(?:\.\d+)?)\s*(?:\/\/.*)?$/);
+    if (!match) return;
+    const val=match[2], type=val.startsWith('"')?'String':/true|false/.test(val)?'Bool':val.includes('.')?'Float':'Int';
+    return {type,at:row.match(/^\s*(?:let|var)\s+\w+/)[0].length};
+}
+function hints(s,candidates,scope) {
+    const out=[], code=mask(s);
+    const start=scope?offset(s,scope.start):0,end=scope?offset(s,scope.end):s.length;
+    const add=(i,label,kind)=>{if(i>=start&&i<=end)out.push({position:position(s,i),label,kind,paddingRight:kind===2});};
+    let base=0;
+    for (const row of s.split('\n')) {
+        const hint=literalHint(row);
+        if(hint)add(base+hint.at,': '+hint.type,1);
+        base+=row.length+1;
+    }
+    for (const match of code.matchAll(/\b((?:\w+::)?\w+)\s*\(/g)){
+        if (/\bfn\s*$/.test(code.slice(0,match.index))) continue;
+        const decl=candidates.find(x=>x.kind==='fn'&&x.key===match[1]);
+        if(!decl)continue;
+        const names=splitArgs(decl.signature.slice(decl.signature.indexOf('(')+1,decl.signature.lastIndexOf(')')))
+            .map(x=>x.split(':')[0].trim());
+        let from=match.index+match[0].length, depth=0, n=0;
+        for(let j=from;j<code.length && n<names.length;j++){
+            if ('([{'.includes(code[j])) depth++;
+            if (!depth && (code[j]===','||code[j]===')')) {
+                const arg=s.slice(from,j),name=names[n++];
+                if (name&&arg.trim()&&arg.trim()!==name) add(from+arg.search(/\S/),name+':',2);
+                from=j+1;
+                if(code[j]===')')break;
+            }
+            if (')]}'.includes(code[j]))depth--;
+        }
+    }
+    return out;
+}
 function service({ binary, buffers, roots = [], signal }) {
     const read = file => buffers.get(file) ?? fs.readFileSync(file, 'utf8');
-    const run = (file, args) => invoke(binary, args, path.dirname(file), read(file), signal);
+    const run = (file, args) => snapshot(binary, args, file, read(file), buffers, signal);
     const inside = (root, file) => {
         const relative = path.relative(root, file);
         return !relative.startsWith('..' + path.sep) && relative !== '..' && !path.isAbsolute(relative);
@@ -162,7 +198,7 @@ function service({ binary, buffers, roots = [], signal }) {
             const { index, length } = word.literal;
             const before = ' '.repeat(Array.from(s.slice(index,word.start)).length);
             const expression = s.slice(0,index) + before + word.name + ' ' + s.slice(index+length);
-            dest = await invoke(binary,args,path.dirname(file),expression,signal);
+            dest = await snapshot(binary,args,file,expression,buffers,signal);
         } else {
             dest = await run(file,args);
         }
@@ -182,7 +218,28 @@ function service({ binary, buffers, roots = [], signal }) {
         const s = read(file);
         const i = params.position ? offset(s, params.position) : 0;
         const word = wordAt(s,i);
-        if (method === 'codeAction') return fixes(s,file,params.context.diagnostics);
+        if (method === 'inlayHint') return hints(s,candidates(file,s),params.range);
+        if (method === 'codeAction') {
+            const actions=fixes(s,file,params.context.diagnostics||[]);
+            const selection=params.range?.start || params.position;
+            if (!selection) return actions;
+            const line=selection.line;
+            const row=s.split('\n')[line];
+            const start=offset(s,{line,character:0});
+            const decl=mask(s).slice(start,start+row.length).match(/^(\s*)(let|var)\s+(\w+)\s*(?==|:)/);
+            if (!decl) return actions;
+            const proposed=[];
+            if (decl[2]==='var') proposed.push(['Make '+decl[3]+' immutable',start+decl[1].length,3,'let']);
+            const hint=literalHint(row);
+            if (hint) proposed.push(['Add explicit '+hint.type+' type',start+hint.at,0,': '+hint.type]);
+            for (const [title,at,n,newText] of proposed) {
+                const changed=s.slice(0,at)+newText+s.slice(at+n);
+                const report=await snapshot(binary,['check',file,'--json','--stdin'],file,changed,buffers,signal);
+                if (report.ok) actions.push({title,kind:'refactor.rewrite',
+                    edit:{changes:{[uri(file)]:[{range:range(s,at,n),newText}]}}});
+            }
+            return actions;
+        }
         if (method === 'formatting') return [{ range: range(s,0,s.length), newText: await run(file,['fmt','--stdin']) }];
         if (method === 'documentSymbol') return declarations(s).map(d => ({ name:d.name,
             detail:d.signature,kind:({ fn:12, struct:23, enum:10 })[d.kind],
@@ -204,6 +261,25 @@ function service({ binary, buffers, roots = [], signal }) {
                     const name=m[1]||m[2];
                     items.set(name,{label:name,kind:6});
                 }
+            }
+            const moduleNames=new Set([...mask(s).matchAll(/\bimport\s+(\w+(?:::\w+)*)(?:\s+as\s+(\w+))?/g)]
+                .map(m=>m[2]||m[1].split('::').at(-1)));
+            const add=(owner,source,name,detail)=>{
+                if (moduleNames.has(owner) || (qualifier && owner!==qualifier)) return;
+                const label=qualifier?name:owner+'::'+name;
+                if (!items.has(label)) items.set(label,{label,kind:3,detail:detail+' · import '+source,
+                    additionalTextEdits:[{range:range(s,0,0),newText:'import '+source+'\n'}]});
+            };
+            for (const [owner,names] of Object.entries(modules))
+                for (const name of names) add(owner,'std::'+owner,name,'Standard library');
+            const dir=path.dirname(file);
+            if (fs.existsSync(dir)) for (const item of fs.readdirSync(dir,{withFileTypes:true})) {
+                if (!item.isFile() || !/^[a-zA-Z_]\w*\.kg$/.test(item.name)) continue;
+                const other=path.join(dir,item.name), owner=item.name.slice(0,-3);
+                if (other===file || moduleNames.has(owner) || (qualifier && owner!==qualifier)) continue;
+                if (fs.statSync(other).size>1024*1024) continue;
+                for (const d of declarations(read(other))) if (d.public && d.kind==='fn')
+                    add(owner,owner,d.name,d.signature);
             }
             return [...items.values()];
         }

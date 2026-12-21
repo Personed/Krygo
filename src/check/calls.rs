@@ -131,10 +131,13 @@ impl Context<'_> {
                 path.as_str(),
                 "task::spawn"
                     | "task::join"
+                    | "task::cancel"
                     | "task::map"
                     | "task::batch"
                     | "task::try_map"
                     | "http::serve"
+                    | "http::serve_keep_alive"
+                    | "http::serve_stream"
             ) {
                 return self.callback_call(n, &path, explicit, args, hint);
             }

@@ -69,6 +69,20 @@ fn check_re_resolves_packages_and_tree_lists_local_dependencies() {
 }
 
 #[test]
+fn symbol_batches_preserve_escaped_names_and_order() {
+    let mut source = String::new();
+    for n in 0..350 {
+        source.push_str(&format!(r#"test "café \"{n}\"\t" {{ assert(true) }} "#));
+    }
+    let p = Project::new(&source);
+    let all: Vec<serde_json::Value> = serde_json::from_str(&p.ok(&["symbols", "--json"])).unwrap();
+    assert_eq!(all.len(), 350);
+    for (i, row) in all.iter().enumerate() {
+        assert_eq!(row["name"], format!("café \"{i}\"\t"));
+    }
+}
+
+#[test]
 fn symbols_include_private_and_exported_names_without_compiler_prefixes() {
     let p = Project::new("import a import b fn main(){ missing() }");
     p.write("a.kg", r#"pub fn score(){} test "a::b" { assert_eq(1,1) }"#);

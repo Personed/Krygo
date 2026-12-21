@@ -8,6 +8,7 @@ from tempfile import TemporaryDirectory
 EXT = ".exe" if os.name == "nt" else ""
 CLI = Path(__file__).resolve().parents[1] / "target/release" / ("krygo" + EXT)
 RANDOM_CASES = 4000
+OUTPUTS = 15
 PROGRAM = r'''
 import std::text
 
@@ -20,9 +21,15 @@ fn main() uses Console {
         let pieces = split(row, sep)
         print(len(row))
         print(trim(row))
+        print(len(trim(text::join(["　", row, "🏁", ""], " → "))))
+        print(len(trim(text::join([row, "", "東京"], sep))))
         print(text::contains(row, sep))
         print(text::join(pieces, to))
-        print(text::replace(row, sep, to))
+        let changed = text::replace(row, sep, to)
+        print(changed)
+        print(len(changed))
+        print(len(text::replace(row, " ", "_")))
+        print(row)
         print(text::upper(row))
         print(text::lower(row))
         print(pieces[1].unwrap_or("missing"))
@@ -47,6 +54,9 @@ def inputs():
     # Reuse identical byte sizes with different scalar counts. Exercise
     # case conversion and replacement just below, at and above stack capacity.
     edges = [("abcD", "D", "☕"), ("🚗", "🚗", "車"), ("éß", "ß", "")]
+    edges.extend([(" x João🚗 李  ", " ", "_"), ("a\0東\0🫧", "\0", "a"),
+                  ("x🚗xx", "x", "\0"), ("xy🚗xy", "xy", "é"),
+                  ("é🫧é", "é", "ab"), ("x" * 511 + "李", "x", "y")])
     for width in (127, 128, 129, 511, 512, 513):
         edges.extend([("A" * width, "A", "é"), ("İ" * width, "İ", "b"),
                       ("x" * (width - 3) + "ßa", "x", "ab")])
@@ -90,16 +100,16 @@ def exercise(root):
 
     expected = run("rust")
     actual = run("host")
-    assert expected.count(b"\n") == cases * 10 + pages * 2
+    assert expected.count(b"\n") == cases * OUTPUTS + pages * 2
     if actual != expected:
         for i, (a, b) in enumerate(zip(actual.split(b"\n"), expected.split(b"\n"))):
             if a != b:
-                if i >= cases * 10:
-                    page, direction = divmod(i - cases * 10, 2)
+                if i >= cases * OUTPUTS:
+                    page, direction = divmod(i - cases * OUTPUTS, 2)
                     raise AssertionError(f"Unicode page {page}, conversion {direction} differs")
-                raise AssertionError(f"case {i // 10}, output {i % 10}: {a!r} != {b!r}")
+                raise AssertionError(f"case {i // OUTPUTS}, output {i % OUTPUTS}: {a!r} != {b!r}")
         raise AssertionError("different output lengths")
-    print(f"Host matched Rust for {cases} UTF-8 cases and {cases * 10} outputs")
+    print(f"Host matched Rust for {cases} UTF-8 cases and {cases * OUTPUTS} outputs")
     print("Uppercase and lowercase matched Rust on every isolated non-ASCII scalar")
 
 

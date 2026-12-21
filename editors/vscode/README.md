@@ -5,10 +5,12 @@ Open a `.kg` file to activate Krygo. Install the [Krygo compiler](https://github
 - **Go to Symbol in Workspace** searches open buffers and the reachable modules in projects with a `krygo.toml`. The extension refreshes its index on source, manifest or lock changes.
 - **Krygo: Show Package Dependencies** prints direct and transitive dependencies in the Krygo output channel. Run the command from a file in the package root.
 - Function-level checks and cached diagnostics are enabled by default in workspace storage. Disable `krygo.incrementalChecks` to run full checks.
-- Use hover for `///` documentation, signature hints inside calls, Find All References and Rename Symbol. Review effect quick fixes and save imported files before cross-file navigation. [Language service details](../../docs/1.1.md).
+- Use hover for `///` documentation, signature hints inside calls, Find All References and Rename Symbol. Review effect quick fixes, auto-imports, inlay hints and checked declaration refactors. [Language service details](../../docs/1.2.md).
 - **Go to Definition** (F12) follows local variables, package imports, aliases, public functions, types and qualified enum variants. It uses the current buffer and saved dependencies.
 - **Format Document** uses `krygo fmt --stdin`. Set `"editor.defaultFormatter": "personed.krygo"` in your `[krygo]` settings to format on save.
-- **Problems** shows the first compiler error as you edit. The active buffer can be unsaved. Imported modules are read from disk. Disable automatic checks with `krygo.diagnostics`.
+- Use **Krygo: Inspect Recording (Redacted)** to read event names and sizes without printing values. Keep the original recording private.
+
+- **Problems** shows the first compiler error as you edit. Checks include unsaved edits to the active file and imported modules. Disable automatic checks with `krygo.diagnostics`.
 - Type `std::` to list modules, then use `task::` or an imported alias to list its functions. The Outline lists functions, records, enums and tests.
 - Use **Krygo: Run Current File**, **Test Current File**, **Build Current File** or **Check Current File**. Run, test and build save the current file and launch a process task in its directory.
 - Choose `krygo.target` for Run, Test and Build. The default `rust` backend supports the full Krygo runtime. `native` selects a local executable. `host` always uses GCC or Clang. The scalar targets are `elf` for Linux x86-64, `pe` for Windows x86-64, `macho` for Apple silicon and `wasm` for Node.js. Build works across platforms. Run and Test require a compatible system. Use the CLI for explicit C linking or a trusted incremental cache.
@@ -16,7 +18,7 @@ Open a `.kg` file to activate Krygo. Install the [Krygo compiler](https://github
 
 ## Install a local VSIX
 
-Download the matching VSIX from [Krygo releases](https://github.com/Personed/Krygo/releases) and choose **Extensions → Install from VSIX**. You can also run `code --install-extension krygo-1.1.0.vsix`.
+Use the `krygo-vscode` artifact from the matching [CI run](https://github.com/Personed/Krygo/actions) for development versions. For a published version download the matching VSIX from [Krygo releases](https://github.com/Personed/Krygo/releases) and choose **Extensions → Install from VSIX**. You can also run `code --install-extension krygo-1.2.0.vsix`.
 
 ## Develop
 

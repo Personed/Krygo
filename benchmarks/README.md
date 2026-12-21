@@ -1,5 +1,7 @@
 # Comparing Krygo with Kotlin, Rust, Python, Go and C++
 
+The [1.2 report](results/v1.2.0/README.md) compares the compiler, generated programs and Vértice with 1.1.0. The four-round API run exercises both versions at 1, 8, 32 and 128 clients. The 12-round confirmation repeats all four levels. The balanced Windows run and other language controls retain 1 and 8. The [separate connection reuse experiment](results/v1.2.0/keepalive.py) checks that a single HTTP/1.1 client keeps its socket.
+
 [Published results and raw samples](results/README.md) · [Runner](run.py) · [Compiler CI](https://github.com/Personed/Krygo/actions/workflows/ci.yml)
 
 The suite measures command-line programs from process creation to exit on Linux x86-64. Each implementation solves the same problem, prints one integer and exits. An incorrect answer, failed command or timeout stops the run. Timing differences never fail CI.
@@ -132,10 +134,10 @@ For a baseline without incremental checks the runner retains the [0.8.0 comparis
 
 ## Diagnosing loopback stalls
 
-After the regular API comparison, Windows PR jobs run [a separate probe](api/phases.py).
+After the regular API comparison, macOS and Windows PR jobs run [a separate probe](api/phases.py).
 It starts a fresh Vértice server for each of 18 rounds per label and rotates all six
-orders three times. The control starts the same executable as the baseline. A single
-worker makes 16 warm-up requests and 200 measured requests to `/health` per round.
+orders three times. The control starts the same executable as the baseline. Each
+workload gets 16 warm-up requests and 200 measured requests per round.
 Each request uses a new connection. The client records setup through connect, sending
 the request, waiting for and parsing headers, reading the body and cleanup. These are
 client-side intervals. They include scheduling and cannot isolate server CPU time.
@@ -144,11 +146,26 @@ The 8 ms count describes long waits and does not change the regression detector.
 ```sh
 python3 benchmarks/api/phases.py path/to/baseline path/to/candidate target/scenarios/phases
 python3 benchmarks/api/phases.py --summarize target/scenarios/phases
+python3 benchmarks/api/phases.py path/to/baseline path/to/candidate target/scenarios/control --matrix
+python3 benchmarks/api/phases.py --matrix --summarize target/scenarios/control
 ```
 
-The Windows scenarios artifact includes the three JSON files under `phases/`.
-Each holds the measured server digest, execution order, elapsed times and all samples
-in nanoseconds. Compare the two baseline series before attributing a stall to code.
+The Windows artifact has `phases/` and `phases-8/` for `/health` at one and eight clients.
+On macOS, `--matrix` exercises `/health` and `/profile` at 1, 8, 32 and 128 clients per
+server. The two bursts use the regular runner's starting gate. This mode uses
+`psutil` to sample server CPU time and Python's process clock for client CPU time
+outside the wall timer. Both clocks include user and system time. Per-request p95
+ends at the last body byte. Cleanup counts toward batch time.
+
+The macOS matrix waits 30 seconds before its first launch and two seconds between
+servers. This gives the OS time to reclaim socket buffers after bursts of fresh
+connections. All three labels use the same pacing. The waits are outside timed
+batches. A socket failure aborts the diagnostic.
+
+Each directory under `control/` holds the three labels, server and payload digests,
+execution order, elapsed times and all samples in nanoseconds. Compare the two
+baseline series before attributing a stall to code. Concurrent requests overlap,
+so their phase totals can exceed wall time.
 
 ## Share a run
 

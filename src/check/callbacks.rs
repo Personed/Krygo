@@ -4,7 +4,7 @@ use super::*;
 use calls::arity;
 
 impl Context<'_> {
-    fn callback(&self, arg: &ast::Expr) -> Result<Signature> {
+    fn callback(&self, arg: &ast::Expr, params: usize) -> Result<Signature> {
         let ast::Kind::Var(n) = &arg.kind else {
             return Err(arg.at.error("E090", "expected a named function"));
         };
@@ -15,10 +15,10 @@ impl Context<'_> {
             .iter()
             .find(|f| f.name == symbol)
             .ok_or_else(|| arg.at.error("E090", "expected an accessible function"))?;
-        if !f.generics.is_empty() || f.params.len() != 1 || f.result == Ty::Unit {
+        if !f.generics.is_empty() || f.params.len() != params || f.result == Ty::Unit {
             return Err(n.at.error(
                 "E090",
-                "callback must take one argument, return a value and have no type parameters",
+                if params==1 {"callback must take one argument, return a value and have no type parameters"}else{"stream callback must take two arguments and return a value without type parameters"},
             ));
         }
         Ok(f.clone())
@@ -63,13 +63,16 @@ impl Context<'_> {
                     Kind::Spawn(name, types, inputs),
                 ))
             }
-            "task::join" => {
+            "task::join" | "task::cancel" => {
                 arity(n, 1, args.len())?;
                 let work = self.expr(&args[0].1, None)?;
                 let args = work
                     .ty
                     .as_named("Task")
                     .ok_or_else(|| n.at.error("E090", "join expects a Task<T>"))?;
+                if path == "task::cancel" {
+                    return Ok((Ty::Unit, Kind::Op(Op::Standard("task_cancel"), vec![work])));
+                }
                 Ok((
                     args[0].clone(),
                     Kind::Op(Op::Standard("task_join"), vec![work]),
@@ -77,7 +80,7 @@ impl Context<'_> {
             }
             "task::map" => {
                 arity(n, 2, args.len())?;
-                let f = self.callback(&args[1].1)?;
+                let f = self.callback(&args[1].1, 1)?;
                 if !f.effects.is_empty() {
                     return Err(n.at.error("E090", "map requires a pure worker"));
                 }
@@ -90,7 +93,7 @@ impl Context<'_> {
             }
             "task::batch" | "task::try_map" => {
                 arity(n, 3, args.len())?;
-                let f = self.callback(&args[2].1)?;
+                let f = self.callback(&args[2].1, 1)?;
                 for effect in f.effects {
                     if !matches!(effect, Effect::Clock | Effect::FileRead | Effect::Network) {
                         return Err(args[2].1.at.error(
@@ -120,14 +123,22 @@ impl Context<'_> {
                     Kind::Batch(Box::new(input), Box::new(limit), f.name, fallible),
                 ))
             }
-            "http::serve" => {
+            "http::serve" | "http::serve_keep_alive" | "http::serve_stream" => {
                 arity(n, 3, args.len())?;
                 self.effect(n, Effect::Listen)?;
                 let address = self.expr(&args[0].1, Some(&Ty::Text))?;
                 let count = self.expr(&args[1].1, Some(&Ty::Int))?;
-                let f = self.callback(&args[2].1)?;
+                let stream = path == "http::serve_stream";
+                let f = self.callback(&args[2].1, if stream { 2 } else { 1 })?;
+                if stream && (f.params[1].1 != Ty::Int || f.result != Ty::Text) {
+                    return Err(n.at.error(
+                        "E091",
+                        "expected a (HttpRequest, Int) -> String stream producer",
+                    ));
+                }
                 if f.params[0].1.as_named("HttpRequest").is_none()
-                    || (f.result.as_named("HttpReply").is_none()
+                    || (!stream
+                        && f.result.as_named("HttpReply").is_none()
                         && f.result.as_named("HttpResponse").is_none())
                     || f.effects.contains(&Effect::Listen)
                 {
@@ -138,7 +149,16 @@ impl Context<'_> {
                 }
                 Ok((
                     Ty::result(Ty::Int, Ty::Text),
-                    Kind::Serve(Box::new(address), Box::new(count), f.name),
+                    Kind::Serve(
+                        Box::new(address),
+                        Box::new(count),
+                        f.name,
+                        match path {
+                            "http::serve_stream" => "Stream",
+                            "http::serve_keep_alive" => "Persistent",
+                            _ => "Once",
+                        },
+                    ),
                 ))
             }
             _ => unreachable!(),

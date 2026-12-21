@@ -197,3 +197,25 @@ fn clean_preserves_similarly_named_unrelated_files() {
     assert!(saved.is_file());
     assert!(fs::read_dir(generated).unwrap().next().is_none());
 }
+
+#[test]
+fn report_keeps_raw_samples_and_never_truncates() {
+    let p = Project::new("fn main() uses Console {print(17)}");
+    let flags = [
+        "bench",
+        "--target",
+        "native",
+        "--samples",
+        "3",
+        "--report",
+        "run.json",
+        "--json",
+    ];
+    let a = p.ok(&flags);
+    let data: serde_json::Value = serde_json::from_str(&a).unwrap();
+    assert!(data["bytes"].as_u64().unwrap() > 0);
+    assert!(data["mad_ns"].as_u64().is_some());
+    assert_eq!(data["samples_ns"].as_array().unwrap().len(), 3);
+    assert!(!p.run(&flags, "").status.success());
+    assert_eq!(fs::read_to_string(p.0.join("run.json")).unwrap(), a);
+}

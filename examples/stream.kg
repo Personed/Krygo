@@ -1,0 +1,22 @@
+import std::http
+
+fn next_chunk(request: HttpRequest, index: Int) -> String {
+    if index == 0 {
+        return "Olá, "
+    }
+    if index == 1 {
+        return request.path
+    }
+    return ""
+}
+
+fn main() uses Listen, Console {
+    match http::serve_stream("127.0.0.1:0", 2, next_chunk) {
+        Ok(n) => {
+            print(n)
+        }
+        Err(message) => {
+            print(message)
+        }
+    }
+}

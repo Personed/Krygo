@@ -43,6 +43,85 @@ fn map_updates_read_the_original_before_insertion() {
 }
 
 #[test]
+fn match_returns_preserve_live_inputs_and_repeated_payloads() {
+    let p = Project::new(
+        r#"
+        fn require<T>(item:Option<T>)->Result<T,String> {
+            return match item { Some(value)=>Ok(value), None=>Err("missing") }
+        }
+        fn duplicate<T>(item:Option<T>)->List<T> {
+            return match item { Some(value)=>[value,value], None=>[] }
+        }
+        fn again<T>(item:Option<T>)->Option<T> {
+            return match item { Some(value)=>item, None=>None }
+        }
+        fn present(item:Option<List<String>>)->Bool {
+            return match item { Some(_)=>true, None=>false }
+        }
+        fn key()->String uses Console { print("key") return "ação" }
+        fn main() uses Console {
+            let table={"ação":["🏁","á"]}
+            assert(contains(table,key()))
+            let item=table[key()]
+            assert(present(item))
+            assert_eq(require(item).unwrap_or([]),["🏁","á"])
+            assert_eq(again(item),item)
+            assert_eq(duplicate(item),[["🏁","á"],["🏁","á"]])
+            assert(!require(table["missing"]).is_ok())
+        }
+    "#,
+    );
+    assert_eq!(success(built(&p)), "key\nkey\n");
+}
+
+#[test]
+fn record_and_split_loops_preserve_the_snapshot_when_sources_change() {
+    let p = Project::new(
+        r#"
+        struct Driver { name:String }
+        struct Team { drivers:List<Driver> }
+        fn copy(team:Team)->List<Driver> {
+            var result:List<Driver>=[]
+            for driver in team.drivers {
+                for other in team.drivers {
+                    if driver.name == other.name { result=push(result,other) }
+                }
+            }
+            return result
+        }
+        fn note(s:String)->String uses Console { print(s) return s }
+        fn main() uses Console {
+            let original=[Driver(name:"Ana"),Driver(name:"Léo")]
+            var team=Team(drivers:original)
+            let saved=copy(team)
+            var names:List<String>=[]
+            for driver in team.drivers {
+                match driver.name == "Ana" {
+                    true=>{ team=Team(drivers:[]) }
+                    false=>{}
+                }
+                names=push(names,driver.name)
+            }
+            assert_eq(names,["Ana","Léo"])
+            assert_eq(saved,original)
+            assert_eq(len(team.drivers),0)
+            var input="A🚗🚗B🚗"
+            var sep="🚗"
+            var fields:List<String>=[]
+            for field in split(input,sep) {
+                input="changed"
+                sep=","
+                fields=push(fields,field)
+            }
+            assert_eq(fields,["A","","B",""])
+            for field in split(note("é"),note("")) { print(field) }
+        }
+    "#,
+    );
+    assert_eq!(success(built(&p)), "é\n\n\né\n\n");
+}
+
+#[test]
 fn checked_operations_keep_the_original_diagnostic_in_optimized_builds() {
     let cases = [
         ("fn main(){\nvar a={1:9223372036854775807}\na=put(a,1,a[1].unwrap_or(0)+1)\n}", '+'),
@@ -584,4 +663,50 @@ fn borrowed_input_survives_nested_calls_escapes_and_replay() {
     );
     assert_eq!(p.ok(&["replay", "main.kg", "read.ktr"]), expected);
     failed(p.run(&["run"], "one\n"), "unexpected end of input");
+}
+
+#[test]
+fn map_snapshots_keep_old_records_and_preserve_key_order() {
+    let src = r#"
+        struct Row { name:String, cells:List<Int> }
+        fn save(m:Map<Int,Row>, k:Int, row:Row)->Map<Int,Row> {
+            return put(m,k,row)
+        }
+        fn ordered(m:Map<Int,Row>)->List<Row> {
+            return values(m)
+        }
+        fn make(n:Int)->List<Row> {
+            var rows:Map<Int,Row>={}
+            for i in 0..n {
+                let item=Row(name:"row",cells:[i,len(rows)])
+                rows=put(rows,n-len(rows),item)
+            }
+            return values(rows)
+        }
+        fn main() {
+            let a=Row(name:"A",cells:[1])
+            let b=Row(name:"B",cells:[2,3])
+            let empty:Map<Int,Row>={}
+            let one=save(empty,7,a)
+            let other=save(one,7,b)
+            let both=save(one,3,b)
+            let replaced=save(both,3,a)
+            assert_eq(len(empty),0)
+            assert_eq(ordered(other),[b])
+            assert_eq(ordered(replaced),[a,a])
+            assert_eq(ordered(both),[b,a])
+            assert_eq(ordered(one),[a])
+            assert_eq(make(2),[Row(name:"row",cells:[1,1]),Row(name:"row",cells:[0,0])])
+            var seen:Map<String,Row>={}
+            let kept=Row(name:"x",cells:[4])
+            seen=put(seen,kept.name,kept)
+            assert_eq(seen[kept.name],Some(kept))
+        }
+    "#;
+    let code = krygo::compile(src, krygo::Target::Application).unwrap();
+    assert!(code.contains("map_snapshot(&(v_m)"));
+    assert!(code.contains("v_rows.insert(key,v_item)"));
+    assert!(code.contains("(v_rows).into_values()"));
+    assert!(code.contains("(v_m).values().cloned()"));
+    success(built(&Project::new(src)));
 }

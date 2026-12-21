@@ -92,7 +92,28 @@ static unsigned long process_id(void) { return (unsigned long)getpid(); }
 #ifdef _WIN32
 static void free_grants(void) { free((void *)read_root); free((void *)write_root); }
 #endif
-static void startup(int argc, char **argv) {
+static bool replaying;
+static bool active_recording(const char *path) {
+    if (!trace_file || replaying) return false;
+#ifdef _WIN32
+    BY_HANDLE_FILE_INFORMATION a,b;
+    wchar_t *w=wide_path(path);
+    HANDLE h=CreateFileW(w,0,FILE_SHARE_READ|FILE_SHARE_WRITE,NULL,OPEN_EXISTING,FILE_FLAG_OPEN_REPARSE_POINT,NULL);
+    free(w);
+    if (h==INVALID_HANDLE_VALUE) return true;
+    bool match=!GetFileInformationByHandle(h,&a) ||
+        !GetFileInformationByHandle((HANDLE)_get_osfhandle(_fileno(trace_file)),&b) ||
+        (a.dwVolumeSerialNumber==b.dwVolumeSerialNumber && a.nFileIndexHigh==b.nFileIndexHigh &&
+         a.nFileIndexLow==b.nFileIndexLow);
+    CloseHandle(h);
+    return match;
+#else
+    struct stat a,b;
+    return stat(path,&a) || fstat(fileno(trace_file),&b) ||
+        (a.st_dev==b.st_dev && a.st_ino==b.st_ino);
+#endif
+}
+static __attribute__((cold,noinline)) void startup(int argc, char **argv) {
     init_io();
 #ifdef _WIN32
     /* The CRT's narrow argv can lose characters in a grant directory. */
@@ -107,8 +128,26 @@ static void startup(int argc, char **argv) {
     }
     LocalFree(args);
 #endif
+#ifdef KG_TRACE
+    const char *trace_path=NULL;
+#endif
     for (int i=1; i<argc; i+=2) {
-        if (i+1>=argc || path_type(argv[i+1])!=KG_DIRECTORY) die("expected a grant directory");
+        if (i+1>=argc) die("expected option value");
+        if (!strcmp(argv[i],"--record") || !strcmp(argv[i],"--replay")) {
+#ifndef KG_TRACE
+            die("rebuild with --with-replay to record or replay");
+#else
+            if (trace_path) die("duplicate trace option");
+            replaying=!strcmp(argv[i],"--replay");
+            if (replaying && argc!=3) die("replay takes no grants");
+            trace_path=argv[i+1];
+#ifdef _WIN32
+            free(argv[i]);
+#endif
+            continue;
+#endif
+        }
+        if (path_type(argv[i+1])!=KG_DIRECTORY) die("expected a grant directory");
         if (!strcmp(argv[i],"--allow-read") && !read_root) read_root=argv[i+1];
         else if (!strcmp(argv[i],"--allow-write") && !write_root) write_root=argv[i+1];
         else die("expected --allow-read DIR or --allow-write DIR once each");
@@ -119,6 +158,23 @@ static void startup(int argc, char **argv) {
 #ifdef _WIN32
     free(argv);
     atexit(free_grants);
+#endif
+#ifdef KG_TRACE
+    if (trace_path) {
+        if (replaying && path_type(trace_path)!=KG_REGULAR) die("expected regular trace");
+        trace_file=open_file(trace_path,!replaying);
+        if (!trace_file) die("cannot open trace");
+#ifdef _WIN32
+        free((void *)trace_path);
+#endif
+        if (replaying) {
+            const char *header="krygo-trace 1";
+            while (*header) if (fgetc(trace_file)!=*header++) die("invalid trace header");
+            int c=fgetc(trace_file);
+            if (c=='\r') c=fgetc(trace_file);
+            if (c!='\n') die("invalid trace header");
+        } else if (fputs("krygo-trace 1\n",trace_file)==EOF) die("trace write failed");
+    }
 #endif
 }
 static bool segment(const char *s,size_t n) {
@@ -153,6 +209,10 @@ static const char *resolve_path(V name,bool write,char **out,bool *present) {
         start=i+1;
         enum PathType type=path_type(path);
         if (i==byte_length(name) && (type==KG_REGULAR || type==KG_ABSENT)) {
+            if (type==KG_REGULAR && active_recording(path)) {
+                free(path);
+                return "file is outside the grant or is the active recording";
+            }
             *present=type==KG_REGULAR;
             *out=path;
             return NULL;
@@ -165,7 +225,7 @@ static const char *resolve_path(V name,bool write,char **out,bool *present) {
     free(path);
     return "invalid path";
 }
-static V k_fs_exists(V name) {
+static V live_exists(V name) {
     char *path;
     bool present;
     const char *error=resolve_path(name,false,&path,&present);
@@ -173,7 +233,7 @@ static V k_fs_exists(V name) {
     free(path);
     return ok(k_bool(present));
 }
-static V k_fs_read(V name) {
+static V live_read(V name) {
     char *path;
     bool present;
     const char *error=resolve_path(name,false,&path,&present);
@@ -220,5 +280,3 @@ static V save(V name,V data,bool exclusive) {
     free(path);
     return error ? err(error) : ok(integer((int64_t)byte_length(data)));
 }
-static V k_fs_write(V name,V data) { return save(name,data,false); }
-static V k_fs_create(V name,V data) { return save(name,data,true); }

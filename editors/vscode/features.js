@@ -26,7 +26,7 @@ function registerFeatures(context, language, binary, isKrygo) {
             async provideCompletionItems(d,p,t) {
                 const items=await call('completion',d,p,t);
                 return items?.map(x=>Object.assign(new v.CompletionItem(x.label,x.kind-1),
-                    {detail:x.detail,documentation:x.documentation}));
+                    {detail:x.detail,documentation:x.documentation,additionalTextEdits:x.additionalTextEdits?.map(e=>v.TextEdit.replace(span(e.range),e.newText))}));
             }
         },':','.'),
         l.registerHoverProvider(language,{
@@ -66,17 +66,24 @@ function registerFeatures(context, language, binary, isKrygo) {
                 if (result) return edits(result.changes);
             }
         }),
+        l.registerInlayHintsProvider(language,{
+            async provideInlayHints(d,range,t) {
+                const hints=await call('inlayHint',d,null,t,{range});
+                return hints?.map(h=>Object.assign(new v.InlayHint(
+                    new v.Position(h.position.line,h.position.character),h.label,h.kind),{paddingRight:h.paddingRight}));
+            }
+        }),
         l.registerCodeActionsProvider(language,{
             async provideCodeActions(d,r,context,t) {
-                const actions=await call('codeAction',d,r.start,t,{context});
+                const actions=await call('codeAction',d,r.start,t,{context,range:r});
                 return actions?.map(a=>{
-                    const item=new v.CodeAction(a.title,v.CodeActionKind.QuickFix);
+                    const item=new v.CodeAction(a.title,a.kind==='quickfix'?v.CodeActionKind.QuickFix:v.CodeActionKind.RefactorRewrite);
                     item.edit=edits(a.edit.changes);
                     item.diagnostics=a.diagnostics;
                     return item;
                 });
             }
-        }, {providedCodeActionKinds:[v.CodeActionKind.QuickFix]})
+        }, {providedCodeActionKinds:[v.CodeActionKind.QuickFix,v.CodeActionKind.RefactorRewrite]})
     );
 }
 module.exports={registerFeatures};

@@ -36,7 +36,11 @@ enum Work<T> {
     Running(JoinHandle<T>),
     Ready(T),
 }
+// A request belongs to one invocation, even for nested inline work.
+type CancelToken = Arc<std::sync::atomic::AtomicBool>;
+thread_local! {static CANCELLATION:RefCell<Option<CancelToken>>=const{RefCell::new(None)};}
 struct TaskState<T> {
+    cancel: CancelToken,
     work: Mutex<Option<Work<T>>>,
 }
 fn complete<T>(handle: JoinHandle<T>) -> T {
@@ -88,12 +92,26 @@ impl<T> Work<T> {
 fn spawn_task<T: Send + 'static>(
     work: impl FnOnce(&Runtime) -> T + Send + 'static,
 ) -> Data_Task<T> {
-    let result = schedule(move || work(&Runtime::live()));
+    let cancel = CancelToken::default();
+    let signal = cancel.clone();
+    let result = schedule(move || {
+        let previous = CANCELLATION.replace(Some(signal));
+        let value = work(&Runtime::live());
+        CANCELLATION.set(previous);
+        value
+    });
     Data_Task(Arc::new(TaskState {
+        cancel,
         work: Mutex::new(Some(result)),
     }))
 }
 impl Runtime {
+    fn task_cancel<T>(&self, task: Data_Task<T>) {
+        task.0.cancel.store(true, Ordering::Release);
+    }
+    fn task_cancelled(&self) -> bool {
+        CANCELLATION.with_borrow(|flag| flag.as_ref().is_some_and(|x| x.load(Ordering::Acquire)))
+    }
     fn task_join<T: Clone>(&self, task: Data_Task<T>) -> T {
         let mut slot = task.0.work.lock().unwrap();
         let result = slot.take().unwrap().wait();

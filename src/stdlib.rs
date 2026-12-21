@@ -15,6 +15,7 @@ pub fn function(path: &str) -> Option<Function> {
     let response = || Named("HttpResponse".into(), vec![]);
     let result = |t| Ty::result(t, Text);
     let (symbol, params, result, effect) = match path {
+        "task::cancelled" => ("task_cancelled", vec![], Bool, None),
         "text::upper" => ("text_upper", vec![Text], Text, None),
         "text::lower" => ("text_lower", vec![Text], Text, None),
         "text::starts_with" => ("text_starts_with", vec![Text, Text], Bool, None),

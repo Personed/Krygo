@@ -42,12 +42,16 @@ typedef struct Frame {
 } Frame;
 static Frame *roots;
 static Object *heap, *pending;
-static size_t live, peak, cycles, threshold = 65536;
+static size_t live, peak, cycles, threshold = 49152;
 /* Keep exact-size free lists for one collection interval. Count headers
  * against the 128 KiB limit so even a stream of empty objects is bounded. */
 enum { SMALL_PAYLOAD = 512, CACHE_LIMIT = 128 * 1024 };
 static Object *spare[SMALL_PAYLOAD+1];
 static size_t cached, reused, reserved_peak;
+/* Only visit bins populated during the last sweep. No new sizes are
+ * cached between sweeps. A bin can be completely drained by mutators. */
+static uint16_t bins[SMALL_PAYLOAD+1];
+static size_t bin_count;
 
 static _Noreturn void die(const char *message) {
     fprintf(stderr, "krygo: %s\n", message);
@@ -105,7 +109,8 @@ static __attribute__((cold)) void collect(void) {
         for (size_t i=0; i<p->len; i++) mark(p->data[i]);
     }
     /* Expire unused blocks before admitting this sweep's dead objects. */
-    for (size_t i=0; cached && i<=SMALL_PAYLOAD; i++) {
+    while (bin_count) {
+        size_t i=bins[--bin_count];
         while (spare[i]) {
             Object *p=spare[i];
             spare[i]=p->next;
@@ -124,6 +129,7 @@ static __attribute__((cold)) void collect(void) {
             live -= p->bytes;
             size_t payload=p->bytes-sizeof(Object);
             if (roots && payload<=SMALL_PAYLOAD && cached+p->bytes<=CACHE_LIMIT) {
+                if (!spare[payload]) bins[bin_count++]=(uint16_t)payload;
                 p->next=spare[payload];
                 spare[payload]=p;
                 cached+=p->bytes;
@@ -131,7 +137,7 @@ static __attribute__((cold)) void collect(void) {
         }
     }
     cycles++;
-    threshold = plus(65536, plus(live, live));
+    threshold = plus(49152, plus(live, live/2));
 }
 static void poll_heap(void) { if (live >= threshold) collect(); }
 static V leave(Frame *frame, V result) {
@@ -224,11 +230,24 @@ static V k_math_sqrt(V x) {
 }
 #endif
 
+#ifdef KG_TRACE
+static void check_output(const char *,size_t);
+static FILE *trace_file;
+#else
+static FILE *const trace_file=NULL;
+#define check_output(s,n) ((void)0)
+#endif
 static V k_print_int(V v) {
+    if (trace_file) {
+        char buf[32];
+        int len=snprintf(buf,sizeof buf,"%" PRId64,v.i);
+        check_output(buf,(size_t)len);
+    }
     if (printf("%" PRId64 "\n",v.i)<0 || fflush(stdout)) die("console write failed");
     return unit();
 }
 static V k_print_bool(V v) {
+    check_output(v.i?"true":"false",v.i?4:5);
     if (puts(v.i ? "true" : "false")==EOF || fflush(stdout)) die("console write failed");
     return unit();
 }
@@ -242,6 +261,7 @@ static const char *bytes(V x) {
 }
 static int compare(V a, V b) {
     if (a.kind!=KG_STRING) return (a.i>b.i) - (a.i<b.i);
+    if (a.obj==b.obj) return 0;
     size_t n=byte_length(a), m=byte_length(b);
     int c=memcmp(bytes(a), bytes(b), n<m?n:m);
     return c ? c : (n>m)-(n<m);
@@ -274,6 +294,12 @@ static V k_assert_eq(V a, V b) { return k_assert(k_bool(equal(a,b))); }
 typedef struct { size_t at; bool found; } Position;
 static __attribute__((noinline)) Position locate(V map, V key) {
     size_t lo=0, hi=map.obj->len/2;
+    /* Ascending inserts and consecutive updates of the last key. */
+    if (hi>=8) {
+        int order=compare(child(map,map.obj->len-2),key);
+        if (order<=0) return (Position){map.obj->len-(order==0?2:0),order==0};
+        hi--;
+    }
     while (lo<hi) {
         size_t mid=lo+(hi-lo)/2;
         int order=compare(child(map,2*mid),key);

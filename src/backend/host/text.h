@@ -49,6 +49,8 @@ static V concat(V a, V b) {
     V v=fresh_text(plus(byte_length(a),byte_length(b)));
     memcpy(storage(v),bytes(a),byte_length(a));
     memcpy(storage(v)+byte_length(a),bytes(b),byte_length(b));
+    if (a.obj->chars && b.obj->chars && v.obj->len<=UINT32_MAX)
+        v.obj->chars=a.obj->chars+b.obj->chars;
     return v;
 }
 /* Consume exactly one scalar. Reject surrogate code points, overlong forms
@@ -76,7 +78,8 @@ static bool utf8(const char *p,size_t n) {
     }
     return true;
 }
-static V k_len(V v) {
+/* Share both the cached check and the fallback scan across call sites. */
+static __attribute__((noinline)) V k_len(V v) {
     if (v.obj->chars) return integer(v.obj->chars);
     size_t n=byte_length(v), len=n, i=0;
     const char *s=bytes(v);
@@ -101,11 +104,12 @@ static bool whitespace(int c) {
 }
 static V k_trim(V v) {
     const char *s=bytes(v);
-    size_t start=0, end=byte_length(v);
+    size_t start=0, end=byte_length(v), removed=0;
     while (start<end) {
         size_t next=start;
         if (!whitespace(decode(s,end,&next))) break;
         start=next;
+        removed++;
     }
     /* Valid UTF-8 lets us walk backwards to the start of the last scalar. */
     while (end>start) {
@@ -114,9 +118,12 @@ static V k_trim(V v) {
         size_t at=last;
         if (!whitespace(decode(s,end,&at))) break;
         end=last;
+        removed++;
     }
-    if (!start && end==byte_length(v)) return v;
-    return text(s+start,end-start);
+    if (!removed) return v;
+    V trimmed=text(s+start,end-start);
+    if (v.obj->chars && end>start) trimmed.obj->chars=v.obj->chars-(uint32_t)removed;
+    return trimmed;
 }
 static bool parse_integer(V v, int64_t *result) {
     const unsigned char *p=(const unsigned char *)bytes(v);
@@ -196,6 +203,7 @@ static V k_str(V v) {
     return string(buf);
 }
 static V k_print_text(V v) {
+    check_output(bytes(v),byte_length(v));
     if (fwrite(bytes(v),1,byte_length(v),stdout)!=byte_length(v) ||
         putchar('\n')==EOF || fflush(stdout)) die("console write failed");
     return unit();
@@ -212,7 +220,7 @@ static int input_byte(void) {
     return getchar();
 #endif
 }
-static V k_input(void) {
+static V live_input(void) {
     /* Keep short lines on the stack. For long lines, spill whole chunks
      * and validate only after reassembly (a UTF-8 scalar can straddle chunks). */
     char line[256];
@@ -243,12 +251,22 @@ static V k_input(void) {
     return value;
 }
 /* Text parts are immutable. Allocate the final string once. */
-static V join_strings(const V *parts,size_t n,const char *sep,size_t width) {
+static __attribute__((noinline)) V join_strings(const V *parts,size_t n,const char *sep,size_t width,uint32_t sep_chars) {
     if (!n) return string("");
     if (n==1) return parts[0];
-    size_t size=byte_length(parts[0]);
-    for (size_t i=1; i<n; i++) size=plus(size,plus(width,byte_length(parts[i])));
+    /* Preserve cached scalar counts without forcing a scan of unknown inputs.
+     * A zero count denotes either the empty string or an uncached length. */
+    size_t size=0, chars=0;
+    bool known=!width || sep_chars;
+    for (size_t i=0; i<n; i++) {
+        size_t bytes_i=byte_length(parts[i]);
+        size=plus(size,plus(i ? width : 0,bytes_i));
+        uint32_t count_i=parts[i].obj->chars;
+        known &= !bytes_i || count_i;
+        chars+=count_i;
+    }
     V v=fresh_text(size);
+    if (known && size<=UINT32_MAX) v.obj->chars=(uint32_t)(chars+(n-1)*sep_chars);
     char *out=storage(v);
     for (size_t i=0; i<n; i++) {
         if (i && width) {
@@ -261,14 +279,14 @@ static V join_strings(const V *parts,size_t n,const char *sep,size_t width) {
     return v;
 }
 static V join_parts(const V *parts,size_t n,V sep) {
-    return join_strings(parts,n,bytes(sep),byte_length(sep));
+    return join_strings(parts,n,bytes(sep),byte_length(sep),sep.obj->chars);
 }
 static V k_text_join(V parts,V sep) {
-    return join_strings(parts.obj->data,count(parts),bytes(sep),byte_length(sep));
+    return join_strings(parts.obj->data,count(parts),bytes(sep),byte_length(sep),sep.obj->chars);
 }
 static V join_values(V *parts,size_t n) {
     for (size_t i=0; i<n; i++) parts[i]=k_str(parts[i]);
-    return join_strings(parts,n,"",0);
+    return join_strings(parts,n,"",0,0);
 }
 static bool at_text(V s,V sub,size_t i) {
     return byte_length(sub)<=byte_length(s)-i && !memcmp(bytes(s)+i,bytes(sub),byte_length(sub));
@@ -352,8 +370,26 @@ static V k_text_lines(V s) {
 /* Equal nonzero byte widths preserve every match offset. Search the
  * original string and patch one fresh copy, even for overlapping needles. */
 static V k_replace_fixed(V s, V from, V to) {
+    if (same_text(from,to)) return s;
     size_t at=find_text(s,from,0);
     if (at==byte_length(s)) return s;
+    /* Single-byte UTF-8 strings are ASCII. Substitution cannot change
+     * scalar boundaries, even next to a multibyte character or NUL.
+     * Copy, replace and count in one pass over the immutable input. */
+    if (byte_length(from)==1) {
+        size_t n=byte_length(s), chars=n;
+        V result=fresh_text(n);
+        char *dst=storage(result);
+        const char *src=bytes(s);
+        char a=bytes(from)[0], b=bytes(to)[0];
+        for (size_t i=0; i<n; i++) {
+            char c=src[i];
+            dst[i]=c==a ? b : c;
+            chars-=((unsigned char)c&192)==128;
+        }
+        if (chars<=UINT32_MAX) result.obj->chars=(uint32_t)chars;
+        return result;
+    }
     V v=text(bytes(s),byte_length(s));
     do {
         memcpy(storage(v)+at,bytes(to),byte_length(from));

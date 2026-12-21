@@ -24,10 +24,63 @@ type Loader<'a> = dyn FnMut(usize, &str) -> std::result::Result<String, String> 
 fn hash(data: &[u8]) -> Hash {
     Sha256::digest(data).into()
 }
-fn field(d: &mut Sha256, data: &[u8]) {
-    d.update((data.len() as u64).to_le_bytes());
-    d.update(data);
+
+// Batch small length-prefixed fields. Large bodies bypass the scratch
+// buffer, so the space bound depends on the grid width, not source bytes.
+// Keep the exact byte stream used by previous cache records.
+#[derive(Clone)]
+struct Fields {
+    hash: Sha256,
+    pending: [u8; 512],
+    used: usize,
 }
+
+impl Fields {
+    fn new() -> Self {
+        Self {
+            hash: Sha256::new(),
+            pending: [0; 512],
+            used: 0,
+        }
+    }
+
+    fn flush(&mut self) {
+        if self.used != 0 {
+            self.hash.update(&self.pending[..self.used]);
+            self.used = 0;
+        }
+    }
+
+    #[inline]
+    fn field(&mut self, data: &[u8]) {
+        let len = (data.len() as u64).to_le_bytes();
+        if data.len() + 8 > self.pending.len() - self.used {
+            self.flush();
+            if data.len() + 8 > self.pending.len() {
+                self.hash.update(len);
+                self.hash.update(data);
+                return;
+            }
+        }
+        let start = self.used;
+        self.used += 8 + data.len();
+        self.pending[start..start + 8].copy_from_slice(&len);
+        self.pending[start + 8..self.used].copy_from_slice(data);
+    }
+    fn byte(&mut self, byte: u8) {
+        if self.used == self.pending.len() {
+            self.flush();
+        }
+        self.pending[self.used] = byte;
+        self.used += 1;
+    }
+
+    fn finish(mut self) -> Hash {
+        self.flush();
+        self.hash.finalize().into()
+    }
+}
+
 fn take<'a>(input: &mut &'a [u8], n: usize) -> Option<&'a [u8]> {
     let result = input.get(..n)?;
     *input = &input[n..];
@@ -105,7 +158,7 @@ impl Grid {
     }
 
     fn fingerprints(&self, files: &[File<'_>], texts: &[Cow<'_, str>]) -> Option<Vec<Hash>> {
-        let mut groups = vec![Sha256::new(); self.groups.len()];
+        let mut groups = vec![Fields::new(); self.groups.len()];
         for id in self.files.clone() {
             let spans = &files[id].index.spans;
             if spans.len() <= 1 {
@@ -114,44 +167,44 @@ impl Grid {
             for (i, span) in spans.iter().enumerate() {
                 let body = texts[id].get(span.start..span.end)?.as_bytes();
                 if self.width == 0 {
-                    field(&mut groups[i], body);
+                    groups[i].field(body);
                 } else {
                     for group in self.axes(i) {
-                        field(&mut groups[group], body);
+                        groups[group].field(body);
                     }
                 }
             }
         }
-        Some(groups.into_iter().map(|g| g.finalize().into()).collect())
+        Some(groups.into_iter().map(Fields::finish).collect())
     }
 }
 
 fn interface(text: &str, spans: &[Span]) -> Option<Hash> {
-    let mut d = Sha256::new();
+    let mut d = Fields::new();
     let mut prev = 0;
     for span in spans {
-        field(&mut d, text.get(prev..span.start)?.as_bytes());
+        d.field(text.get(prev..span.start)?.as_bytes());
         prev = span.end;
     }
-    field(&mut d, text.get(prev..)?.as_bytes());
-    Some(d.finalize().into())
+    d.field(text.get(prev..)?.as_bytes());
+    Some(d.finish())
 }
 
 // Imports, types, extern declarations, visibility and function names must
 // stay identical before narrowing a signature change to reverse imports.
 fn namespace(text: &str, spans: &[Span], module: &Module) -> Hash {
-    let mut d = Sha256::new();
+    let mut d = Fields::new();
     let mut prev = 0;
     for span in spans {
-        field(&mut d, &text.as_bytes()[prev..span.declaration]);
+        d.field(&text.as_bytes()[prev..span.declaration]);
         prev = span.end;
     }
-    field(&mut d, &text.as_bytes()[prev..]);
+    d.field(&text.as_bytes()[prev..]);
     for f in &module.functions {
-        d.update([u8::from(f.exported)]);
-        field(&mut d, f.name.text.as_bytes());
+        d.byte(u8::from(f.exported));
+        d.field(f.name.text.as_bytes());
     }
-    d.finalize().into()
+    d.finish()
 }
 
 fn scalar_signature(f: &ast::Function) -> bool {
@@ -493,7 +546,7 @@ fn standalone(text: &str, span: Span, body: &ast::Block) -> Option<()> {
 // File numbering follows discovery, whereas merged signatures follow
 // postorder. Associate functions and tests in their original lexical order.
 fn body_order(m: &Module, id: usize) -> Vec<Option<usize>> {
-    let mut order = Vec::new();
+    let mut order = Vec::with_capacity(m.functions.len().min(256));
     for (i, f) in m.functions.iter().enumerate() {
         if f.name.at.file == id && f.foreign.is_none() {
             order.push((f.name.at.line, f.name.at.column, Some(i)));
@@ -528,7 +581,12 @@ fn previous(
         };
         let digest = hash(text.as_bytes());
         if digest != f.digest {
-            Rc::make_mut(&mut f.index).align(id, &text)?;
+            // An edit with identical spans can keep the shared index.
+            if f.index.len != text.len()
+                || interface(&text, &f.index.spans) != Some(f.index.interface)
+            {
+                Rc::make_mut(&mut f.index).align(id, &text)?;
+            }
             f.digest = digest;
             changed += 1;
         }
@@ -678,8 +736,9 @@ pub fn check_incremental(
         return Ok(hit);
     }
     let old = saved.as_ref().map(|r| &r.files);
-    let mut files = Vec::new();
-    let mut texts = Vec::new();
+    let capacity = old.map_or(1, Vec::len);
+    let mut files = Vec::with_capacity(capacity);
+    let mut texts = Vec::with_capacity(capacity);
     let (m, access) = project::collect_with(root, packages, &mut |id, name, at| {
         let text = if id == 0 {
             Cow::Borrowed(source)
@@ -741,6 +800,21 @@ pub fn check_incremental(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn buffered_fields_preserve_cache_encoding_across_flushes() {
+        let mut fields = Fields::new();
+        let mut expected = Vec::new();
+        for size in [504usize, 0, 503, 505, 513, 12, 5, 8192, 9] {
+            let data = vec![size as u8; size];
+            fields.field(&data);
+            fields.byte(1);
+            expected.extend_from_slice(&(size as u64).to_le_bytes());
+            expected.extend_from_slice(&data);
+            expected.push(1);
+        }
+        assert_eq!(fields.finish(), hash(&expected));
+    }
 
     #[test]
     fn compressed_index_round_trips_and_rejects_impossible_lengths() {

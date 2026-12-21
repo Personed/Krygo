@@ -133,7 +133,7 @@ fn worker(items: &Expr, name: &str) -> String {
 // A returned constructor can take ownership of a same-block local if
 // the entire return reads it just once. Count uses even in operands that
 // borrow the value. On unrecognised control flow retain ordinary copies.
-fn returned(e: &Expr, previous: &[Stmt]) -> String {
+fn returned(e: &Expr, previous: &[Stmt], owned: &[String]) -> String {
     fn reads<'a>(e: &'a Expr, names: &mut Vec<&'a str>) -> bool {
         match &e.kind {
             Kind::Var(name) => {
@@ -147,12 +147,23 @@ fn returned(e: &Expr, previous: &[Stmt]) -> String {
             Kind::Variant(_, args) | Kind::Op(_, args) | Kind::Call(_, _, args) => {
                 args.iter().all(|v| reads(v, names))
             }
+            Kind::Match(subject, arms) => {
+                reads(subject, names)
+                    && arms.iter().all(|arm| match &arm.body {
+                        ArmBody::Value(v) => reads(v, names),
+                        ArmBody::Block(..) => false,
+                    })
+            }
             _ => false,
         }
     }
     if !matches!(
         e.kind,
-        Kind::Var(_) | Kind::Record(_) | Kind::Variant(..) | Kind::Op(Op::Push | Op::Put, _)
+        Kind::Var(_)
+            | Kind::Record(_)
+            | Kind::Variant(..)
+            | Kind::Op(Op::Push | Op::Put | Op::Values, _)
+            | Kind::Match(..)
     ) {
         return expr(e);
     }
@@ -162,12 +173,14 @@ fn returned(e: &Expr, previous: &[Stmt]) -> String {
     }
     names.sort_unstable();
     let mut moves = Vec::new();
-    for stmt in previous {
-        if let Stmt::Let(n, ..) = stmt {
-            let i = names.partition_point(|&x| x < n.as_str());
-            if names.get(i) == Some(&n.as_str()) && names.get(i + 1) != Some(&n.as_str()) {
-                moves.push(n.as_str());
-            }
+    let locals = previous.iter().filter_map(|s| match s {
+        Stmt::Let(n, ..) => Some(n),
+        _ => None,
+    });
+    for n in owned.iter().chain(locals) {
+        let i = names.partition_point(|&x| x < n.as_str());
+        if names.get(i) == Some(&n.as_str()) && names.get(i + 1) != Some(&n.as_str()) {
+            moves.push(n.as_str());
         }
     }
     value(e, &moves)
@@ -207,7 +220,10 @@ fn value(e: &Expr, moves: &[&str]) -> String {
                     }]
                 ) =>
         {
-            format!("rt.with_input(|line|function_{n}(rt,line))")
+            format!(
+                "{{rt.site((),{},{});rt.with_input(|line|function_{n}(rt,line))}}",
+                args[0].at.line, args[0].at.column
+            )
         }
         Kind::Call(n, ts, args) => {
             let mut inputs = vec!["rt".to_string()];
@@ -250,11 +266,18 @@ fn value(e: &Expr, moves: &[&str]) -> String {
                 worker(items, n)
             )
         }
-        Kind::Serve(addr, count, n) => format!(
-            "rt.serve({},{},|ctx,req|function_{n}(ctx,&req).into())",
-            expr(addr),
-            expr(count)
-        ),
+        Kind::Serve(addr, count, n, mode) => {
+            let f = if *mode == "Stream" {
+                format!("|ctx,req,i|function_{n}(ctx,req,i)")
+            } else {
+                format!("|ctx,req|function_{n}(ctx,req).into()")
+            };
+            format!(
+                "rt.serve({},rt.site({},{loc}),Handler::{mode}({f}))",
+                expr(addr),
+                expr(count)
+            )
+        }
         Kind::Record(fields) => {
             let pairs = fields
                 .iter()
@@ -321,7 +344,17 @@ fn value(e: &Expr, moves: &[&str]) -> String {
             text
         }
         Kind::Match(subject, arms) => {
-            let mut s = format!("(match {} {{", expr(subject));
+            // A tag-only match need not materialize the payload. Otherwise
+            // consume a last-use owner or take an independent snapshot.
+            let input = if arms.iter().all(|a| match &a.pattern {
+                Pattern::Variant(_, names) => names.iter().all(|n| n == "_"),
+                _ => true,
+            }) {
+                place(subject)
+            } else {
+                value(subject, moves)
+            };
+            let mut s = format!("(match {input} {{");
             for arm in arms {
                 let pat = match &arm.pattern {
                     Pattern::Wildcard => "_".into(),
@@ -341,7 +374,10 @@ fn value(e: &Expr, moves: &[&str]) -> String {
                     }
                 };
                 let rhs = match &arm.body {
-                    ArmBody::Value(v) => expr(v),
+                    ArmBody::Value(v) => match &arm.pattern {
+                        Pattern::Variant(_, bindings) => returned(v, &[], bindings),
+                        _ => expr(v),
+                    },
                     ArmBody::Block(b, _) => match &arm.pattern {
                         Pattern::Variant(_, owned) => scoped_block(b, &[], owned),
                         _ => block(b),
@@ -371,6 +407,13 @@ fn builtin(op: Op, args: &[Expr], loc: &str, moves: &[&str]) -> String {
     use Op::*;
     let arg = |i: usize| value(&args[i], if matches!(op, Push | Put) { moves } else { &[] });
     let host = || place(&args[0]);
+    let key = || {
+        if args[1].ty == Ty::Text {
+            borrow(&args[1])
+        } else {
+            format!("&({})", arg(1))
+        }
+    };
     match op {
         Standard("text_join") if matches!(&args[0].kind, Kind::Items(xs) if !xs.is_empty()) => {
             // A literal list used only by join needs a stack slice of
@@ -383,29 +426,58 @@ fn builtin(op: Op, args: &[Expr], loc: &str, moves: &[&str]) -> String {
         }
         // JSON readers borrow the document. Only the selected value escapes.
         Standard("json_at") => format!("rt.json_at({},{})", borrow(&args[0]), arg(1)),
+        // Materialize borrowed text in the runtime's spare reply buffer.
+        // Newly computed strings can already move into a reply directly.
+        Standard(symbol @ ("http_text" | "http_html" | "http_json"))
+            if matches!(args[1].kind, Kind::Text(_) | Kind::Var(_) | Kind::Field(..)) =>
+        {
+            format!(
+                "rt.{symbol}({},rt.reply_buffers.body({}))",
+                arg(0),
+                borrow(&args[1])
+            )
+        }
         Standard(symbol) if symbol.starts_with("text_") || symbol.starts_with("json_") => {
             let inputs = args.iter().map(borrow).collect::<Vec<_>>();
             format!("rt.{symbol}({})", inputs.join(","))
+        }
+        Standard(symbol)
+            if symbol.starts_with("fs_") || matches!(symbol, "http_get" | "http_post") =>
+        {
+            let mut values: Vec<_> = args.iter().map(expr).collect();
+            let last = values.last_mut().unwrap();
+            *last = format!("rt.site({last},{loc})");
+            format!("rt.{symbol}({})", values.join(","))
         }
         Standard(symbol) => format!(
             "rt.{symbol}({})",
             args.iter().map(expr).collect::<Vec<_>>().join(",")
         ),
-        Print => format!("rt.output(({}).to_string())", host()),
+        Print => format!("rt.output(rt.site(({}).to_string(),{loc}))", host()),
         Str => format!("({}).to_string()", host()),
-        Input => "rt.input()".into(),
-        Clock => "rt.now_ms()".into(),
+        Input => format!("{{rt.site((),{loc});rt.input()}}"),
+        Clock => format!("{{rt.site((),{loc});rt.now_ms()}}"),
         Assert => format!("check({}, {loc})", arg(0)),
         AssertEq => format!("check_eq({}, {}, {loc})", arg(0), arg(1)),
         Len if args[0].ty == Ty::Text => format!("(({}).chars().count() as i64)", host()),
         Len => format!("(({}).len() as i64)", host()),
         Get if matches!(args[0].ty, Ty::Map(..)) => {
-            format!("({}).get(&({})).cloned()", host(), arg(1))
+            format!("({}).get({}).cloned()", host(), key())
         }
         Get if lists::last(args) => format!("({}).last().cloned()", host()),
         Get => format!("sequence_get(&({}),{})", host(), arg(1)),
         Set => format!("sequence_set({},{},{})", arg(0), arg(1), arg(2)),
         Push => format!("{{let mut xs={}; xs.push({}); xs}}", arg(0), arg(1)),
+        // A snapshot update can discard a whole record tree. Borrow only
+        // when both operands are simple reads, never across a mutating arm.
+        Put if matches!(args[2].ty, Ty::Named(..) | Ty::List(_) | Ty::Map(..))
+            && matches!(args[0].kind, Kind::Var(_) | Kind::Field(..))
+            && !matches!(&args[0].kind, Kind::Var(n) if moves.contains(&n.as_str()))
+            && matches!(args[1].kind, Kind::Var(_) | Kind::Text(_) | Kind::Int(_))
+            && matches!(args[2].kind, Kind::Var(_)) =>
+        {
+            format!("map_snapshot(&({}),{},{})", host(), arg(1), arg(2))
+        }
         Put => format!(
             "{{let mut xs={}; xs.insert({},{}); xs}}",
             arg(0),
@@ -414,10 +486,13 @@ fn builtin(op: Op, args: &[Expr], loc: &str, moves: &[&str]) -> String {
         ),
         Remove => format!("{{let mut xs={}; xs.remove(&({})); xs}}", arg(0), arg(1)),
         Contains if matches!(args[0].ty, Ty::Map(..)) => {
-            format!("({}).contains_key(&({}))", host(), arg(1))
+            format!("({}).contains_key({})", host(), key())
         }
         Contains => format!("({}).contains(&({}))", host(), arg(1)),
         Keys => format!("({}).keys().cloned().collect::<Vec<_>>()", host()),
+        Values if matches!(&args[0].kind, Kind::Var(n) if moves.contains(&n.as_str())) => {
+            format!("({}).into_values().collect::<Vec<_>>()", host())
+        }
         Values => format!("({}).values().cloned().collect::<Vec<_>>()", host()),
         IsSome => format!("({}).is_some()", host()),
         IsOk => format!("({}).is_ok()", host()),
@@ -572,11 +647,25 @@ fn scoped_block(stmts: &[Stmt], functions: &[Function], owned: &[String]) -> Str
                 writeln!(out, "let {prefix}v_{n}: {} = {};", ty(&v.ty), expr(v))
             }
             Stmt::Set(n, v) => {
-                // Match subjects are evaluated by value. Only the direct
-                // arm owns its bindings, never an inner loop or branch.
+                // Only the direct scope owns its by-value parameters or
+                // pattern bindings, never an inner loop or branch.
                 if let Kind::Var(src) = &v.kind {
                     if owned.contains(src) && fusion::dead_after(&stmts[index + 1..], src, src) {
                         writeln!(out, "v_{n} = v_{src};").unwrap();
+                        continue;
+                    }
+                }
+                // This block owns the fresh record. A final insertion can
+                // move it after evaluating the key against the original map.
+                if let (Kind::Op(Op::Put, args), [.., Stmt::Let(item, false, init)]) =
+                    (&v.kind, &stmts[..index])
+                {
+                    if index + 1 == stmts.len()
+                        && matches!(init.kind, Kind::Record(_))
+                        && lists::binding(&args[0], n)
+                        && lists::binding(&args[2], item)
+                    {
+                        writeln!(out, "{{let key={}; v_{n}.insert(key,v_{item});}}", expr(&args[1])).unwrap();
                         continue;
                     }
                 }
@@ -584,7 +673,7 @@ fn scoped_block(stmts: &[Stmt], functions: &[Function], owned: &[String]) -> Str
                     .unwrap_or_else(|| assignment(n, v));
                 writeln!(out, "{code}")
             }
-            Stmt::Return(v) => writeln!(out, "return {};", returned(v, &stmts[..index])),
+            Stmt::Return(v) => writeln!(out, "return {};", returned(v, &stmts[..index], owned)),
             Stmt::If(cond, a, b) => {
                 if let Some((name, choice)) = selected_adjustment(cond, a, b, 3) {
                     writeln!(
@@ -634,7 +723,18 @@ fn scoped_block(stmts: &[Stmt], functions: &[Function], owned: &[String]) -> Str
                         // Snapshot keys only. The loop may replace the map.
                         format!("({}).keys().cloned().collect::<Vec<_>>()", place(first))
                     }
-                    None => expr(first),
+                    None => match &first.kind {
+                        Kind::Op(Op::Split, args) => {
+                            // Snapshot both operands before the loop. Slices
+                            // become owned only when a field escapes.
+                            let separator = match args[1].kind {
+                                Kind::Text(_) => borrow(&args[1]),
+                                _ => format!("&*({})", expr(&args[1])),
+                            };
+                            format!("({}).split({separator})", expr(&args[0]))
+                        }
+                        _ => lists::borrowed_iteration(first, body).unwrap_or_else(|| expr(first)),
+                    },
                 };
                 writeln!(out, "for v_{n} in {iter} {}", block(body))
             }
@@ -678,7 +778,7 @@ pub(crate) fn runtime_sources(access: &crate::project::Access) -> String {
         out.push_str(&source!("http.rs"));
         out.push_str(&source!("server.rs"));
     } else {
-        out.push_str("const NETWORK_GRANTS: bool = false;\n");
+        out.push_str("const NETWORK_GRANTS: bool = false;\ntype ReplyBuffers = ();\n");
     }
     out
 }
@@ -794,7 +894,12 @@ pub(crate) fn rust(mut program: Program, target: Target, mut out: String) -> Str
             }
         }
         write!(params, ") -> {}", ty(&s.result)).unwrap();
-        let body = scoped_block(&f.body, &program.functions, &[]);
+        // Generic parameters use the by-value ABI, even for collections.
+        let mut owned = Vec::new();
+        if !s.generics.is_empty() {
+            owned.extend(s.params.iter().map(|(name, _)| name.clone()));
+        }
+        let body = scoped_block(&f.body, &program.functions, &owned);
         let name = &s.name;
         let mut entry = format!("function_{name}");
         if expand_recursion(f) {
@@ -847,10 +952,12 @@ pub(crate) fn rust(mut program: Program, target: Target, mut out: String) -> Str
         "fn main() {{ let rt=Runtime::start();\n{runner}\nrt.finish(); }}"
     )
     .unwrap();
-    // Console output alone does not need stdin or thread-local storage.
+    // Console output alone needs neither stdin nor a line buffer.
     // All generated input sites use one of these two Runtime methods.
     if out.contains("rt.input(") || out.contains("rt.with_input(") {
         out.push_str(&source!("input.rs"));
+    } else {
+        out.push_str("type InputBuffer = ();\n");
     }
     // These independent built-ins can occur without an import (even
     // inside a user type). All Rust references use their explicit Data_

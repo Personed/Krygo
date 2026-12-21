@@ -148,10 +148,13 @@ enum Trace {
 struct Runtime {
     trace: RefCell<Trace>,
     index: Cell<usize>,
+    effect_site: Cell<Option<(usize, usize)>>,
     read_root: Option<PathBuf>,
     write_root: Option<PathBuf>,
     origins: Vec<String>,
     listeners: Vec<std::net::SocketAddr>,
+    input_buffer: InputBuffer,
+    reply_buffers: ReplyBuffers,
     transport: Transport,
     recording: Option<PathBuf>,
 }
@@ -186,15 +189,37 @@ fn decode(s: &str) -> Option<String> {
 }
 
 impl Runtime {
+    // Diagnostics belong to this runtime, including in nested task workers.
+    #[inline]
+    fn site<T>(&self, value: T, line: usize, col: usize) -> T {
+        self.effect_site.set(Some((line, col)));
+        value
+    }
+
+    // Keep malformed-trace diagnostics stable. A source location is only
+    // meaningful when the program requests a different effect or value.
+    #[cold]
+    #[inline(never)]
+    fn replay_mismatch(&self, message: std::fmt::Arguments<'_>) -> ! {
+        eprintln!("krygo: {message}");
+        if let Some((line, col)) = self.effect_site.get() {
+            eprintln!("at line {line}:{col}")
+        }
+        std::process::exit(1)
+    }
+
     // An argument-free process and a pure worker both start without grants.
     fn live() -> Self {
         Self {
             trace: RefCell::new(Trace::Live),
             index: Cell::new(0),
+            effect_site: Cell::new(None),
             read_root: None,
             write_root: None,
             origins: vec![],
             listeners: vec![],
+            input_buffer: Default::default(),
+            reply_buffers: Default::default(),
             transport: Transport::Off,
             recording: None,
         }
@@ -288,10 +313,13 @@ impl Runtime {
         Self {
             trace: RefCell::new(trace),
             index: Cell::new(0),
+            effect_site: Cell::new(None),
             read_root,
             write_root,
             origins,
             listeners,
+            input_buffer: Default::default(),
+            reply_buffers: Default::default(),
             transport,
             recording,
         }
@@ -309,7 +337,7 @@ impl Runtime {
                 Self::record_value(trace, kind, &value);
                 value
             }
-            _ => Self::replay_value(trace, id, kind),
+            _ => self.replay_value(trace, id, kind),
         }
     }
 
@@ -331,14 +359,14 @@ impl Runtime {
     // closure used for a live read.
     #[cold]
     #[inline(never)]
-    fn replay_value(trace: &mut Trace, id: usize, kind: &str) -> String {
+    fn replay_value(&self, trace: &mut Trace, id: usize, kind: &str) -> String {
         match trace {
             Trace::Playback { data, offset } if TASK_TRACES => {
                 let (tag, frame) = data[*offset..]
                     .split_once('\t')
                     .unwrap_or_else(|| fail(format_args!("missing worker event {id} ({kind})")));
                 if tag != kind {
-                    fail(format_args!(
+                    self.replay_mismatch(format_args!(
                         "worker replay mismatch at event {id}: expected {kind}"
                     ))
                 }
@@ -361,7 +389,7 @@ impl Runtime {
                     .split_once('\t')
                     .unwrap_or_else(|| fail(format_args!("malformed trace event {id}")));
                 if tag != kind {
-                    fail(format_args!(
+                    self.replay_mismatch(format_args!(
                         "replay mismatch at event {id}: program requested {kind}"
                     ));
                 }
@@ -392,7 +420,7 @@ impl Runtime {
             Err(e) => format!("{request}-{e}"),
         });
         let value = entry.strip_prefix(&request).unwrap_or_else(|| {
-            fail(format_args!(
+            self.replay_mismatch(format_args!(
                 "replay mismatch at event {}: {kind} arguments changed",
                 self.index.get()
             ))
@@ -408,7 +436,7 @@ impl Runtime {
 
     fn output(&self, s: String) {
         if !matches!(*self.trace.borrow(), Trace::Live) && self.event("out", || s.clone()) != s {
-            fail(format_args!(
+            self.replay_mismatch(format_args!(
                 "output mismatch at event {}",
                 self.index.get()
             ));
@@ -428,6 +456,7 @@ impl Runtime {
         .unwrap_or_else(|_| fail("invalid timestamp in trace"))
     }
     fn finish(&self) {
+        self.effect_site.set(None);
         if !self.event("end", String::new).is_empty() {
             fail("invalid trace terminator");
         }
@@ -454,6 +483,23 @@ fn append_range(mut first: i64, end: i64, items: &mut Vec<i64>, mut value: impl 
         items.extend((first..stop).map(&mut value));
         first = stop;
     }
+}
+
+// When the sole entry is replaced, none of its (potentially nested)
+// data belongs in the result. Preserve the normal tree clone for other
+// updates so a large map never needs to be rebuilt entry by entry.
+fn map_snapshot<K: Ord + Clone, V: Clone>(
+    source: &std::collections::BTreeMap<K, V>,
+    key: K,
+    item: V,
+) -> std::collections::BTreeMap<K, V> {
+    let mut result = if source.len() == 1 && source.contains_key(&key) {
+        std::collections::BTreeMap::new()
+    } else {
+        source.clone()
+    };
+    result.insert(key, item);
+    result
 }
 
 fn sequence_ref<T>(items: &[T], index: i64) -> Option<&T> {

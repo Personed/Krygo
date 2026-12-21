@@ -1,0 +1,30 @@
+struct Driver {
+    name: String,
+    points: Int
+}
+
+fn title(win: Bool) -> String {
+    if win {
+        return "João"
+    }
+    return "Bia"
+}
+
+fn main() uses Console {
+    var label = title(true)
+    let driver = Driver(name: label, points: 7)
+    label = "Tóquio"
+    let xs: Array<Int, 3> = [driver.points, 8, 10]
+    var sum = 0
+    for x in xs {
+        sum = sum + x
+    }
+    assert_eq(len(driver.name), 4)
+    assert_eq(len(xs), 3)
+    assert_eq(xs[1].unwrap_or(-1), 8)
+    assert_eq(xs[-1].unwrap_or(-1), -1)
+    assert_eq(driver.name, "João")
+    print(driver.name)
+    print(label)
+    print(sum)
+}

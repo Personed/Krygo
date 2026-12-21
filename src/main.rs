@@ -7,6 +7,7 @@ mod incremental;
 mod manifest;
 mod packages;
 mod tools;
+mod trace;
 use krygo::{compile_package, CodeCache, Target};
 use std::env::{self, consts::EXE_SUFFIX};
 use std::ffi::OsString;
@@ -35,16 +36,19 @@ Krygo — a native programming language with checked effects
   krygo workspace COMMAND [--package NAME] [ARGS]
   krygo doc [PATH]                  Generate .krygo/doc/index.html
   krygo clean [--dry-run]           Remove generated docs and build cache entries
-  krygo bench [PATH] [--samples N] [--target BACKEND] [--json]
+  krygo bench [PATH] [--samples N] [--target BACKEND] [--json] [--report FILE]
   krygo lsp                         Start the language server over stdio
-  krygo check [PATH] [--json] [--stdin] [--incremental DIR]
-  krygo symbols [PATH] [--json] [--stdin]  Index project declarations
-  krygo definition FILE LINE COLUMN [--stdin]  Find a declaration as JSON
+  krygo check [PATH] [--json] [--stdin|--buffers] [--incremental DIR]
+  krygo symbols [PATH] [--json] [--stdin|--buffers]  Index project declarations
+  krygo definition FILE LINE COLUMN [--stdin|--buffers]  Find a declaration as JSON
   krygo fmt [--check] [PATH]        Format a source or project, or use --stdin
   krygo run [PATH] [OPTIONS]        Compile and run a program
-  krygo replay PATH LOG             Replay without file or network effects
+  krygo replay PATH LOG [--target host|rust|native]   Replay without file or network effects
+  krygo trace inspect LOG [--show-values]   List recorded events
+  krygo trace diff LEFT RIGHT       Locate the first differing event
+  krygo trace verify LOG            Check trace structure without execution
   krygo test [PATH]                 Run pure tests across all imports
-  krygo build [PATH] [--tls] [-o FILE]  Build an optimized native program
+  krygo build [PATH] [--tls] [--with-replay] [-o FILE]  Build an optimized native program
   krygo build --target object FILE [--header FILE] [-o FILE]
   krygo --version                   Show the compiler version
 
@@ -226,6 +230,12 @@ fn main() -> ExitCode {
 fn bad_args() -> String {
     format!("invalid arguments\n\n{HELP}")
 }
+fn take_frame<'a>(raw: &mut &'a str) -> Result<&'a str> {
+    let (len, contents) = raw.split_once(':').ok_or_else(bad_args)?;
+    let n = len.parse::<usize>().map_err(|_| bad_args())?;
+    *raw = contents.get(n..).ok_or_else(bad_args)?;
+    Ok(&contents[..n])
+}
 fn run(args: Vec<OsString>) -> Result<u8> {
     let Some((action, rest)) = args.split_first() else {
         println!("{HELP}");
@@ -241,6 +251,7 @@ fn run(args: Vec<OsString>) -> Result<u8> {
             println!("{HELP}");
             return Ok(0);
         }
+        ("trace", args) => return trace::run(args),
         ("fmt", args) => return format_cli::run(args),
         ("workspace" | "bench" | "publish" | "outdated" | "doc" | "clean" | "lsp", args) => {
             return tools::run(cmd, args)
@@ -355,6 +366,7 @@ fn run(args: Vec<OsString>) -> Result<u8> {
     let mut key = false;
     let mut json = false;
     let mut stdin = false;
+    let mut buffers = false;
     if cmd == "definition" {
         let [file, line, column, flags @ ..] = rest else {
             return Err(bad_args());
@@ -362,6 +374,10 @@ fn run(args: Vec<OsString>) -> Result<u8> {
         stdin = match flags {
             [] => false,
             [flag] if flag == "--stdin" => true,
+            [flag] if flag == "--buffers" => {
+                buffers = true;
+                true
+            }
             _ => return Err(bad_args()),
         };
         let number = |n: &OsString| {
@@ -373,9 +389,16 @@ fn run(args: Vec<OsString>) -> Result<u8> {
         cursor = Some((number(line)?, number(column)?));
         input = Some(Path::new(file));
     } else if cmd == "replay" {
-        let [path, trace] = rest else {
+        let [path, trace, options @ ..] = rest else {
             return Err(bad_args());
         };
+        match options {
+            [] => (),
+            [flag, target] if flag == "--target" => {
+                opts.target = Some(target.to_str().ok_or_else(bad_args)?.to_string())
+            }
+            _ => return Err(bad_args()),
+        }
         input = Some(Path::new(path));
         runtime_args.extend([std::ffi::OsStr::new("--replay"), trace.as_os_str()]);
     } else if matches!(cmd, "check" | "symbols" | "run" | "test" | "build") {
@@ -410,6 +433,7 @@ fn run(args: Vec<OsString>) -> Result<u8> {
                     opts.header = Some(PathBuf::from(iter.next().ok_or_else(bad_args)?))
                 }
                 ("build", "--tls") if !tls => tls = true,
+                ("build", "--with-replay") if !opts.with_replay => opts.with_replay = true,
                 ("run", flag @ ("--tls-cert" | "--tls-key")) => {
                     let slot = if flag == "--tls-cert" {
                         &mut cert
@@ -425,6 +449,10 @@ fn run(args: Vec<OsString>) -> Result<u8> {
                 }
                 ("check" | "symbols", "--json") if !json => json = true,
                 ("check" | "symbols", "--stdin") if !stdin => stdin = true,
+                ("check" | "symbols", "--buffers") if !stdin => {
+                    stdin = true;
+                    buffers = true
+                }
                 ("build", "-o") if output.is_none() => {
                     output = Some(PathBuf::from(iter.next().ok_or_else(bad_args)?))
                 }
@@ -447,7 +475,25 @@ fn run(args: Vec<OsString>) -> Result<u8> {
         "test" => Target::Tests,
         _ => Target::Application,
     };
-    let src = if stdin {
+    let mut overlays = std::collections::HashMap::new();
+    let src = if buffers {
+        // The first frame is the entry. Never resolve a path from an
+        // overlay. Only replace contents after ordinary import validation.
+        let input = format_cli::stdin()?;
+        let mut raw = input.as_str();
+        let root = take_frame(&mut raw)?.to_owned();
+        while !raw.is_empty() {
+            let path = PathBuf::from(take_frame(&mut raw)?);
+            if !path.is_absolute()
+                || overlays
+                    .insert(path, take_frame(&mut raw)?.to_owned())
+                    .is_some()
+            {
+                return Err(bad_args());
+            }
+        }
+        root
+    } else if stdin {
         format_cli::stdin()?
     } else {
         fs::read_to_string(file).map_err(|e| path_error(file, e))?
@@ -456,7 +502,7 @@ fn run(args: Vec<OsString>) -> Result<u8> {
     let mut cache = incremental::Cache::open(opts.incremental.as_deref(), cmd == "check")?;
     let mut imports: Vec<(PathBuf, String)> = Vec::new();
     let mut names = vec![];
-    let failures = if cmd == "check" && json && cache.enabled() {
+    let failures = if cmd == "check" && json && cache.enabled() && overlays.is_empty() {
         let key = format!("diagnostic-2 {file:?} {packages:?}");
         if let Some(output) = cache.diagnostic(key.as_bytes(), &project, &src) {
             eprintln!("incremental check: reused diagnostic");
@@ -480,15 +526,30 @@ fn run(args: Vec<OsString>) -> Result<u8> {
             names.push(name.to_owned());
         }
         let path = project.module(name)?;
-        let text = fs::read_to_string(&path).map_err(|e| path_error(&path, e))?;
-        imports.push((path, text.clone()));
+        let text = if let Some(s) = overlays.get(&path) {
+            s.clone()
+        } else {
+            fs::read_to_string(&path).map_err(|e| path_error(&path, e))?
+        };
+        // Non-incremental JSON requests only need the source path to
+        // identify a diagnostic. Do not retain duplicate module buffers.
+        imports.push((
+            path,
+            if json && id.is_none() {
+                String::new()
+            } else {
+                text.clone()
+            },
+        ));
         Ok(text)
     };
     let load = |name: &str| read(None, name);
     if cmd == "symbols" {
         let symbols = krygo::project_symbols(root, &src, &packages, load)
             .map_err(|d| format!("{}: {}", d.code, d.message))?;
+        use std::fmt::Write;
         let mut quoted_paths = Vec::new();
+        let mut output = String::new();
         if json {
             quoted_paths.push(json_string(&file.to_string_lossy()));
             quoted_paths.extend(
@@ -496,7 +557,9 @@ fn run(args: Vec<OsString>) -> Result<u8> {
                     .iter()
                     .map(|(path, _)| json_string(&path.to_string_lossy())),
             );
-            print!("[");
+            // Batch symbol records without retaining the entire index as JSON.
+            output.reserve(16384);
+            output.push('[');
         }
         for (i, s) in symbols.iter().enumerate() {
             let pos = s.at;
@@ -506,11 +569,26 @@ fn run(args: Vec<OsString>) -> Result<u8> {
                 &imports[pos.file - 1].0
             };
             if json {
-                print!("{}{{\"file\":{},\"line\":{},\"column\":{},\"kind\":\"{}\",\"name\":{},\"public\":{}}}",
+                write!(
+                    output,
+                    "{}{{\"file\":{},\"line\":{},\"column\":{},\"kind\":\"{}\",\"name\":",
                     if i == 0 { "" } else { "," },
-                    quoted_paths[pos.file], pos.line, pos.column,
-                    s.kind, json_string(&s.name), s.public
-                );
+                    quoted_paths[pos.file],
+                    pos.line,
+                    pos.column,
+                    s.kind
+                )
+                .unwrap();
+                append_json_string(&mut output, &s.name);
+                output.push_str(if s.public {
+                    ",\"public\":true}"
+                } else {
+                    ",\"public\":false}"
+                });
+                if output.len() >= 8192 {
+                    print!("{output}");
+                    output.clear();
+                }
             } else {
                 println!(
                     "{}:{}:{} {}{} {}",
@@ -524,7 +602,7 @@ fn run(args: Vec<OsString>) -> Result<u8> {
             }
         }
         if json {
-            println!("]");
+            println!("{output}]");
         }
         return Ok(0);
     }
@@ -652,8 +730,14 @@ fn checked(file: &Path, json: bool) -> Result<u8> {
 }
 
 fn json_string(value: &str) -> String {
+    let mut s = String::with_capacity(value.len() + 2);
+    append_json_string(&mut s, value);
+    s
+}
+
+fn append_json_string(s: &mut String, value: &str) {
     use std::fmt::Write;
-    let mut s = String::from("\"");
+    s.push('"');
     for c in value.chars() {
         match c {
             '"' | '\\' => {
@@ -665,5 +749,4 @@ fn json_string(value: &str) -> String {
         }
     }
     s.push('"');
-    s
 }

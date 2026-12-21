@@ -11,7 +11,7 @@ exports.run = async function () {
     await ext.activate();
     assert.equal(doc.languageId, 'krygo');
     const commands = await vscode.commands.getCommands(true);
-    for (const op of ['check', 'test', 'run', 'build', 'dependencies']) assert.ok(commands.includes('krygo.' + op));
+    for (const op of ['check', 'test', 'run', 'build', 'dependencies', 'trace']) assert.ok(commands.includes('krygo.' + op));
     const edits = await vscode.commands.executeCommand('vscode.executeFormatDocumentProvider',
         uri, { insertSpaces: true, tabSize: 4 });
     assert.ok(edits?.length, 'no formatting edits');

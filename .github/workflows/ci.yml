@@ -371,6 +371,9 @@ jobs:
           echo "HTTP confirmation (12 alternating rounds)"
           python -X utf8 benchmarks/api/run.py "$old" "$new" target/scenarios/confirmation/api.json --rounds 12
           python benchmarks/regressions.py target/scenarios/confirmation
+          if [[ "$RUNNER_OS" == "macOS" ]]; then
+            python -X utf8 benchmarks/api/phases.py "$old" "$new" target/scenarios/control --matrix
+          fi
           if [[ "$RUNNER_OS" == "Windows" ]]; then
             python -X utf8 benchmarks/api/phases.py "$old" "$new" target/scenarios/phases
             python -X utf8 benchmarks/api/phases.py "$old" "$new" target/scenarios/phases-8 --clients 8
@@ -380,7 +383,8 @@ jobs:
             python benchmarks/regressions.py target/scenarios/balanced
           fi
       - uses: actions/upload-artifact@v4
-        if: github.event_name == 'pull_request'
+        # Retain the completed comparisons even if a later diagnostic fails.
+        if: github.event_name == 'pull_request' && !cancelled()
         with:
           name: scenarios-${{ runner.os }}-${{ runner.arch }}
           path: target/scenarios/

@@ -1,10 +1,11 @@
 'use strict';
+const path = require('node:path');
 
 const { execFile } = require('node:child_process');
 
 const modules = {
-    task: ['spawn', 'join', 'map', 'batch', 'try_map'],
-    http: ['get', 'post', 'serve', 'json', 'html', 'text'],
+    task: ['spawn', 'join', 'map', 'batch', 'try_map', 'cancel', 'cancelled'],
+    http: ['get', 'post', 'serve', 'serve_keep_alive', 'serve_stream', 'json', 'html', 'text'],
     json: ['parse', 'stringify', 'field', 'at', 'as_int', 'as_float', 'as_string', 'as_bool'],
     text: ['upper', 'lower', 'starts_with', 'ends_with', 'contains', 'replace', 'join', 'lines'],
     math: ['abs', 'min', 'max', 'clamp', 'sqrt'],
@@ -51,4 +52,20 @@ function invoke(binary, args, cwd, input, signal) {
     });
 }
 
-module.exports = { completions, utf16, scalarColumn, invoke };
+// Only give a compiler the open files under its own project directory.
+// Prefix lengths count UTF-8 bytes, independently of editor UTF-16 offsets.
+function snapshot(binary, args, file, source, buffers, signal) {
+    const cwd=path.dirname(file);
+    const frame=s=>Buffer.byteLength(s)+':'+s;
+    const extra=[];
+    for (const [name,text] of buffers) {
+        const relative=path.relative(cwd,name);
+        if (!relative || !name.endsWith('.kg') || relative.startsWith('..'+path.sep) ||
+            path.isAbsolute(relative)) continue;
+        extra.push(frame(name), frame(text));
+    }
+    if (!extra.length || !args.includes('--stdin') || args[0]==='fmt')
+        return invoke(binary,args,cwd,source,signal);
+    return invoke(binary,args.map(a=>a==='--stdin'?'--buffers':a),cwd,frame(source)+extra.join(''),signal);
+}
+module.exports = { snapshot, modules, completions, utf16, scalarColumn, invoke };

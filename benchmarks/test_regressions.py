@@ -33,6 +33,33 @@ class RegressionPolicy(unittest.TestCase):
             with self.assertRaises(ValueError):
                 http_pairs(invalid, '/health', 1)
 
+    def test_bursts_check_wall_and_tail_and_require_matching_loads(self):
+        import json
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from regressions import analyze
+
+        rows = []
+        for route in ('/health', '/profile'):
+            for clients in (1, 8, 32, 128):
+                for name in ('before', 'after'):
+                    slow = route == '/health' and name == 'after'
+                    rows.append(dict(route=route, clients=clients, name=name, round=0,
+                                     wall_ns=115 if slow and clients in (8, 32) else 100,
+                                     p95_ns=120 if slow and clients == 32 else 100))
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            path = root / 'api.json'
+            path.write_text(json.dumps(dict(rows=rows)))
+            self.assertEqual(list(filter(None, analyze(root))), [
+                '/health 8 clients wall_ns +15.0% (1/1 slower)',
+                '/health 32 clients wall_ns +15.0% (1/1 slower)',
+                '/health 32 clients p95_ns +20.0% (1/1 slower)',
+            ])
+            path.write_text(json.dumps(dict(rows=rows[:-1])))
+            with self.assertRaises(ValueError):
+                list(analyze(root))
+
     def test_missing_empty_and_mixed_archives(self):
         import json
         from pathlib import Path
