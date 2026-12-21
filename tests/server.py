@@ -163,7 +163,7 @@ fn route(req: HttpRequest) -> HttpReply {
     return http::text(200, "{req.method}|{req.path}|{req.query}|{host}|{req.body}")
 }
 fn main() uses Listen, Console {
-    match http::serve("127.0.0.1:0", 15, route) {
+    match http::serve("127.0.0.1:0", 16, route) {
         Ok(n) => { print(n) }
         Err(msg) => { print(msg) }
     }
@@ -175,6 +175,10 @@ fn main() uses Listen, Console {
         address = port(server)
         get = b"GET /ok?x HTTP/1.1\r\nHoST: first\r\n"
         post = b"POST /data HTTP/1.1\r\nhost: second\r\ncOnTeNt-LeNgTh: 3\r\n\r\n"
+        # The listener may sit idle longer than the configured I/O budget.
+        # Each accepted socket still gets its own full request deadline.
+        time.sleep(1.2)
+        assert raw(address, (b"", get + b"\r\n"))[0] == 200
         # Wait for the server without completing the request. Both an empty
         # socket and a missing body must time out, close and free the listener.
         for prefix in (b"", post + b"a"):
@@ -212,12 +216,20 @@ fn main() uses Listen, Console {
         status, reply = raw(address, echo + large, finish_writing=True)
         assert status == 200 and reply.split(b"\r\n\r\n", 1)[1] == b"POST|/echo||test|" + large
         out, err = server.communicate(timeout=5)
-        assert server.returncode == 0 and out.strip() == b"15", (out, err)
+        assert server.returncode == 0 and out.strip() == b"16", (out, err)
     finally:
         if server.poll() is None:
             server.kill()
             server.wait()
     print("HTTP: live frames, mixed-case headers, fragmented reads and empty bodies")
+
+
+def windows_deadlines(root):
+    probe = Path("tests/http/windows_deadlines.rs").resolve()
+    subprocess.run(["rustc", "--edition=2021", probe, "-o", "check.exe"],
+                   cwd=root, check=True, timeout=90)
+    subprocess.run([root / "check.exe"], cwd=root, check=True, timeout=15,
+                   env=dict(os.environ, KRYGO_HTTP_TIMEOUT_MS="10000"))
 
 
 def concurrent_requests(root):
@@ -388,6 +400,9 @@ def vertice(root):
 
 
 if __name__ == "__main__":
+    if os.name == "nt":
+        with tempfile.TemporaryDirectory() as temp:
+            windows_deadlines(Path(temp))
     for case in [protocol, live_frames, concurrent_requests, reply_headers, vertice]:
         with tempfile.TemporaryDirectory() as temp:
             case(Path(temp))

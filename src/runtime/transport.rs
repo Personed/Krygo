@@ -22,14 +22,7 @@ impl Transport {
             Self::Tls(_) => "https",
         }
     }
-    fn wrap(&self, stream: TcpStream, try_immediate: bool) -> Result<Connection, String> {
-        let io = Deadline {
-            start: Instant::now(),
-            // A queued request and a small final reply often need no wait.
-            // Only plain, single-use sockets can take this shortcut.
-            immediate: try_immediate && stream.set_nonblocking(true).is_ok(),
-            socket: stream,
-        };
+    fn wrap(&self, io: Deadline) -> Result<Connection, String> {
         match self {
             Self::Off => Ok(Connection::Plain(io)),
             #[cfg(feature = "krygo_tls")]
@@ -44,12 +37,68 @@ impl Transport {
     }
 }
 
+struct RequestListener {
+    socket: TcpListener,
+    // Check the provider once per listener. None means the first accept
+    // still has to confirm both inherited options.
+    #[cfg(windows)]
+    inherited: Option<bool>,
+}
+impl RequestListener {
+    fn new(socket: TcpListener, plain_once: bool) -> Self {
+        #[cfg(windows)]
+        if plain_once {
+            // Winsock accept inherits the listener's socket options. The
+            // standard library exposes these two setters on TcpStream.
+            // Move the same handle back to TcpListener before accepting.
+            use std::os::windows::io::OwnedSocket;
+            let options = TcpStream::from(OwnedSocket::from(socket));
+            let timeout = Some(request_time());
+            let prepared = options.set_read_timeout(timeout).is_ok()
+                && options.set_write_timeout(timeout).is_ok();
+            return Self {
+                socket: TcpListener::from(OwnedSocket::from(options)),
+                inherited: if prepared { None } else { Some(false) },
+            };
+        }
+        Self {
+            socket,
+            #[cfg(windows)]
+            inherited: Some(false),
+        }
+    }
+    fn accept(&mut self, try_immediate: bool) -> io::Result<Deadline> {
+        let socket = loop {
+            match self.socket.accept() {
+                // The request clock only starts after accept. An idle
+                // listener must survive even if its provider times out.
+                #[cfg(windows)]
+                Err(e) if e.kind() == io::ErrorKind::TimedOut => continue,
+                result => break result?.0,
+            }
+        };
+        Ok(Deadline {
+            start: Instant::now(),
+            #[cfg(windows)]
+            inherited: *self.inherited.get_or_insert_with(|| {
+                let budget = Some(request_time());
+                socket.read_timeout().ok() == Some(budget)
+                    && socket.write_timeout().ok() == Some(budget)
+            }),
+            immediate: try_immediate && socket.set_nonblocking(true).is_ok(),
+            socket,
+        })
+    }
+}
+
 // The budget covers the complete handshake and request, even when the
 // transport needs multiple socket operations for one application read.
 struct Deadline {
     socket: TcpStream,
     start: Instant,
     immediate: bool,
+    #[cfg(windows)]
+    inherited: bool,
 }
 impl Deadline {
     fn remaining(&self) -> io::Result<Duration> {
@@ -67,6 +116,13 @@ impl Deadline {
         mut op: impl FnMut(&mut TcpStream) -> io::Result<usize>,
     ) -> io::Result<usize> {
         let mut left = self.remaining()?;
+        // Winsock timeouts round up to whole milliseconds. Skip setsockopt
+        // only while the remaining budget still rounds to the inherited
+        // value. Later fragments and partial writes use the original clock.
+        #[cfg(windows)]
+        if self.inherited && left > request_time() - Duration::from_millis(1) {
+            return op(&mut self.socket);
+        }
         if self.immediate {
             match op(&mut self.socket) {
                 Err(e) if e.kind() == io::ErrorKind::WouldBlock => {

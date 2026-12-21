@@ -567,7 +567,9 @@ impl Runtime {
         // Keep Winsock in blocking mode. A miss there adds two ioctlsocket
         // calls and another recv before the next connection can be accepted.
         // Persistent connections and TLS always use timed blocking I/O.
-        let probe_ready = cfg!(unix) && !EXTENDED && matches!(self.transport, Transport::Off);
+        let plain_once = !EXTENDED && matches!(self.transport, Transport::Off);
+        let mut socket = socket.map(|s| RequestListener::new(s, plain_once));
+        let probe_ready = cfg!(unix) && plain_once;
         let mut blocking_left = 0;
         let mut probe_interval = 4;
         while limit == 0 || served < limit {
@@ -575,15 +577,12 @@ impl Runtime {
             let frame = self.exchange("server.request", &[], || loop {
                 let idle = EXTENDED && connection.is_some();
                 if !idle {
-                    let (stream, _) = socket
-                        .as_ref()
+                    let stream = socket
+                        .as_mut()
                         .unwrap()
-                        .accept()
+                        .accept(probe_ready && blocking_left == 0)
                         .map_err(|e| format!("accept: {e}"))?;
-                    connection = Some(
-                        self.transport
-                            .wrap(stream, probe_ready && blocking_left == 0)?,
-                    );
+                    connection = Some(self.transport.wrap(stream)?);
                 }
                 let stream = connection.as_mut().unwrap();
                 if idle {
