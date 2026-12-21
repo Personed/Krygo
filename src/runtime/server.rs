@@ -544,6 +544,10 @@ impl Runtime {
         let mut served = 0;
         let mut connection = None;
         let mut carry = Vec::new();
+        // Keep Winsock in blocking mode. A miss there adds two ioctlsocket
+        // calls and another recv before the next connection can be accepted.
+        // Persistent connections and TLS always use timed blocking I/O.
+        let probe_ready = cfg!(unix) && !EXTENDED && matches!(self.transport, Transport::Off);
         let mut blocking_left = 0;
         while limit == 0 || served < limit {
             let mut parsed = None;
@@ -557,7 +561,7 @@ impl Runtime {
                         .map_err(|e| format!("accept: {e}"))?;
                     connection = Some(
                         self.transport
-                            .wrap(stream, !EXTENDED && blocking_left == 0)?,
+                            .wrap(stream, probe_ready && blocking_left == 0)?,
                     );
                 }
                 let stream = connection.as_mut().unwrap();
@@ -575,7 +579,7 @@ impl Runtime {
                 );
                 // When clients connect before sending, avoid repeatedly
                 // switching modes. Probe again after three blocking reads.
-                if !EXTENDED {
+                if probe_ready {
                     if blocking_left > 0 {
                         blocking_left -= 1;
                     } else if matches!(stream, Connection::Plain(io) if !io.immediate) {

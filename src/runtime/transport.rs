@@ -27,9 +27,7 @@ impl Transport {
             start: Instant::now(),
             // A queued request and a small final reply often need no wait.
             // Only plain, single-use sockets can take this shortcut.
-            immediate: try_immediate
-                && matches!(self, Self::Off)
-                && stream.set_nonblocking(true).is_ok(),
+            immediate: try_immediate && stream.set_nonblocking(true).is_ok(),
             socket: stream,
         };
         match self {
