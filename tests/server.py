@@ -148,7 +148,7 @@ def concurrent_requests(root):
     (root / "main.kg").write_text('''import std::http
 fn route(req: HttpRequest) -> HttpReply {
     let tag = req.headers["x-id"].unwrap_or("-")
-    return http::text(200, "{req.path}|{tag}")
+    return http::text(200, "{req.method}|{req.path}|{tag}")
 }
 fn main() uses Listen, Console {
     match http::serve("127.0.0.1:0", 40, route) {
@@ -170,14 +170,17 @@ fn main() uses Listen, Console {
                 headers += b"X-Large: " + b"a" * 1024 + b"\r\n"
             if i == 3:
                 headers += b"X-id: duplicate\r\n"
+            method = b"GET" if i % 3 else b"OPTIONS"
+            path = b"/" + b"z" * 600 if i == 2 else b"/health"
             gate.wait()
-            status, reply = raw(address, b"GET /health HTTP/1.1\r\nHost: test\r\n"
+            status, reply = raw(address, method + b" " + path + b" HTTP/1.1\r\nHost: test\r\n"
                                 b"Connection: keep-alive\r\n" + headers + b"\r\n")
             assert b"Connection: close\r\n" in reply, reply
             if i == 3:
                 assert status == 400
             else:
-                assert status == 200 and reply.split(b"\r\n\r\n")[1] == b"/health|" + tag, reply
+                expected = b"|".join((method, path, tag))
+                assert status == 200 and reply.split(b"\r\n\r\n")[1] == expected, reply
 
         for clients in (8, 32):
             gate = threading.Barrier(clients, timeout=15)

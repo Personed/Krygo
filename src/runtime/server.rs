@@ -17,14 +17,25 @@ fn header_value(s: &str) -> bool {
 // Keep only empty, small buffers between requests. Build a new map every
 // time so absent headers cannot survive and duplicate checks stay local.
 #[derive(Default)]
-struct HeaderBuffers(Vec<(String, String)>);
-impl HeaderBuffers {
-    fn recycle(&mut self, headers: BTreeMap<String, String>) {
-        for (mut name, mut value) in headers.into_iter().take(16 - self.0.len()) {
+struct RequestBuffers {
+    method: String,
+    path: String,
+    headers: Vec<(String, String)>,
+}
+impl RequestBuffers {
+    fn recycle(&mut self, request: Data_HttpRequest) {
+        if request.field_method.capacity() + request.field_path.capacity() <= 512 {
+            self.method = request.field_method;
+            self.method.clear();
+            self.path = request.field_path;
+            self.path.clear();
+        }
+        let available = 16 - self.headers.len();
+        for (mut name, mut value) in request.field_headers.into_iter().take(available) {
             if name.capacity() + value.capacity() <= 512 {
                 name.clear();
                 value.clear();
-                self.0.push((name, value));
+                self.headers.push((name, value));
             }
         }
     }
@@ -33,7 +44,7 @@ impl HeaderBuffers {
 fn request_head(
     head: &str,
     extended: bool,
-    buffers: &mut HeaderBuffers,
+    buffers: &mut RequestBuffers,
 ) -> Result<(Data_HttpRequest, usize), u16> {
     let mut lines = head.split("\r\n");
     let mut first = lines.next().unwrap_or("").split(' ');
@@ -58,7 +69,7 @@ fn request_head(
         if !http_token(name) || !header_value(value) {
             return Err(400);
         }
-        let (mut key, mut text) = buffers.0.pop().unwrap_or_default();
+        let (mut key, mut text) = buffers.headers.pop().unwrap_or_default();
         key.push_str(name);
         key.make_ascii_lowercase();
         text.push_str(value.trim());
@@ -94,10 +105,12 @@ fn request_head(
     }
     let length = if coding.is_some() { usize::MAX } else { length };
     let (path, query) = target.split_once('?').unwrap_or((target, ""));
+    buffers.method.push_str(method);
+    buffers.path.push_str(path);
     Ok((
         Data_HttpRequest {
-            field_method: method.into(),
-            field_path: path.into(),
+            field_method: std::mem::take(&mut buffers.method),
+            field_path: std::mem::take(&mut buffers.path),
             field_query: query.into(),
             field_headers: headers,
             field_body: String::new(),
@@ -150,7 +163,8 @@ fn receive_frame<const EXTENDED: bool>(
     stream: &mut Connection,
     spare: String,
     carry: &mut Vec<u8>,
-    buffers: &mut HeaderBuffers,
+    buffers: &mut RequestBuffers,
+    bytes: &mut [u8; 4096],
     idle: bool,
 ) -> Result<Option<(String, Data_HttpRequest)>, u16> {
     let mut buf = spare.into_bytes();
@@ -208,8 +222,7 @@ fn receive_frame<const EXTENDED: bool>(
             required = Some((req, start, length))
         }
         offset = buf.len().saturating_sub(3);
-        let mut bytes = [0u8; 4096];
-        match stream.read(&mut bytes) {
+        match stream.read(bytes) {
             Ok(0) | Err(_) if idle && buf.is_empty() => return Ok(None),
             Ok(0) => return Err(400),
             Ok(n) => buf.extend_from_slice(&bytes[..n]),
@@ -225,7 +238,7 @@ fn receive_frame<const EXTENDED: bool>(
 fn parse_frame(
     data: &str,
     extended: bool,
-    buffers: &mut HeaderBuffers,
+    buffers: &mut RequestBuffers,
 ) -> Result<Data_HttpRequest, String> {
     let (head, body) = data
         .split_once("\r\n\r\n")
@@ -394,7 +407,10 @@ impl Runtime {
         handler: Handler,
     ) -> Result<i64, String> {
         let mut wire = String::new();
-        let mut buffers = HeaderBuffers::default();
+        let mut buffers = RequestBuffers::default();
+        // Only the prefix returned by read is appended to this request.
+        // Initialize the scratch space once, including for fragmented reads.
+        let mut bytes = [0; 4096];
         let mut served = 0;
         let mut connection = None;
         let mut carry = Vec::new();
@@ -419,6 +435,7 @@ impl Runtime {
                     std::mem::take(&mut wire),
                     &mut carry,
                     &mut buffers,
+                    &mut bytes,
                     idle,
                 ) {
                     Ok(Some((data, req))) => {
@@ -455,7 +472,7 @@ impl Runtime {
                     match handler {
                         Handler::Once(route) | Handler::Persistent(route) => {
                             let reply = route(self, &request);
-                            buffers.recycle(request.field_headers);
+                            buffers.recycle(request);
                             (Some(reply), head)
                         }
                         Handler::Stream(generate) => {
