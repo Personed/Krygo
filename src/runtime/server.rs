@@ -14,14 +14,16 @@ fn header_value(s: &str) -> bool {
     s.bytes().all(|b| b == b'\t' || (32..=126).contains(&b))
 }
 
-// Keep only empty, small buffers between requests. A recycled map has
-// no keys, so absent headers cannot survive and duplicate checks stay local.
+// NUL cannot pass header_value. Unlike an empty string, it cannot be
+// confused with a value supplied by this request.
+const UNUSED_HEADER: &str = "\0";
+
 #[derive(Default)]
 struct RequestBuffers {
     method: String,
     path: String,
-    headers: Vec<(String, String)>,
-    empty: BTreeMap<String, String>,
+    key: String,
+    headers: BTreeMap<String, String>,
 }
 impl RequestBuffers {
     fn recycle(&mut self, request: Data_HttpRequest) {
@@ -35,14 +37,16 @@ impl RequestBuffers {
         if headers.len() > 16 {
             return;
         }
-        while let Some((mut name, mut value)) = headers.pop_first() {
-            if self.headers.len() < 16 && name.capacity() + value.capacity() <= 512 {
-                name.clear();
-                value.clear();
-                self.headers.push((name, value));
+        // Clients often reuse the same field names. Keep small tree nodes
+        // in place instead of removing and reinserting every key.
+        for (name, value) in &mut headers {
+            if name.capacity() + value.capacity() > 512 {
+                return;
             }
+            value.clear();
+            value.push_str(UNUSED_HEADER);
         }
-        self.empty = headers;
+        self.headers = headers;
     }
 }
 
@@ -74,13 +78,15 @@ fn request_head(
     let mut coding = None;
     let mut expect = false;
     let mut content_length = None;
-    let mut headers = std::mem::take(&mut buffers.empty);
+    let mut headers = std::mem::take(&mut buffers.headers);
+    let mut unused = headers.len();
+    let mut key = std::mem::take(&mut buffers.key);
     for line in lines {
         let (name, value) = line.split_once(':').ok_or(400u16)?;
         if !http_token(name) || !header_value(value) {
             return Err(400);
         }
-        let (mut key, mut text) = buffers.headers.pop().unwrap_or_default();
+        key.clear();
         key.push_str(name);
         key.make_ascii_lowercase();
         let value = value.trim();
@@ -91,10 +97,24 @@ fn request_head(
             "content-length" => content_length = Some(value),
             _ => {}
         }
-        text.push_str(value);
-        if headers.insert(key, text).is_some() {
-            return Err(400);
+        match headers.get_mut(key.as_str()) {
+            Some(text) if text == UNUSED_HEADER => {
+                unused -= 1;
+                text.clear();
+                text.push_str(value);
+            }
+            Some(_) => return Err(400),
+            None => {
+                headers.insert(std::mem::take(&mut key), value.to_owned());
+            }
         }
+    }
+    if unused != 0 {
+        headers.retain(|_, value| value != UNUSED_HEADER);
+    }
+    if key.capacity() <= 512 {
+        key.clear();
+        buffers.key = key;
     }
     if version == "HTTP/1.1" && !host {
         return Err(400);

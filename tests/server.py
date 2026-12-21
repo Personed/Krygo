@@ -223,7 +223,7 @@ fn route(req: HttpRequest) -> HttpReply {
     return http::text(200, "{req.method}|{req.path}|{tag}")
 }
 fn main() uses Listen, Console {
-    match http::serve("127.0.0.1:0", 40, route) {
+    match http::serve("127.0.0.1:0", 47, route) {
         Ok(n) => { print(n) }
         Err(msg) => { print(msg) }
     }
@@ -254,12 +254,29 @@ fn main() uses Listen, Console {
                 expected = b"|".join((method, path, tag))
                 assert status == 200 and reply.split(b"\r\n\r\n")[1] == expected, reply
 
+        # An empty value differs from a missing header. A new key must
+        # not hide an omitted one just because the map has the same size.
+        for headers, expected in [
+            (b"X-ID: previous\r\n", b"previous"),
+            (b"x-id:\t \r\n", b""),
+            (b"X-New: different\r\n", b"-"),
+            (b"x-Id: updated\r\n", b"updated"),
+            (b"X-ID:\r\nx-id: duplicate\r\n", None),
+            (b"x-id: \x00\r\n", None),
+            (b"", b"-"),
+        ]:
+            status, reply = raw(address, b"GET /check HTTP/1.1\r\nHost: test\r\n" + headers + b"\r\n")
+            if expected is None:
+                assert status == 400, reply
+            else:
+                assert status == 200 and reply.endswith(b"GET|/check|" + expected), reply
+
         for clients in (8, 32):
             gate = threading.Barrier(clients, timeout=15)
             with ThreadPoolExecutor(clients) as pool:
                 list(pool.map(request, range(clients)))
         out, err = server.communicate(timeout=10)
-        assert server.returncode == 0 and out.strip() == b"40", (out, err)
+        assert server.returncode == 0 and out.strip() == b"47", (out, err)
     finally:
         if server.poll() is None:
             server.kill()
