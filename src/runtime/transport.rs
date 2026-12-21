@@ -152,9 +152,10 @@ impl Connection {
                 if rejected {
                     return Self::finish_rejection(stream.socket);
                 }
-                // The complete plain response is queued and send owns
-                // the socket. Close it once, without a second Winsock
-                // call for a half-close immediately before drop.
+                // Signal end of output before closesocket on Winsock, as
+                // in 1.1. Never wait here for the peer to close its side.
+                #[cfg(windows)]
+                stream.socket.shutdown(std::net::Shutdown::Write)?;
                 Ok(())
             }
             #[cfg(feature = "krygo_tls")]

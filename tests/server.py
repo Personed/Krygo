@@ -15,7 +15,7 @@ CLI = Path("target/debug/krygo.exe" if os.name == "nt" else "target/debug/krygo"
 ADDR = "127.0.0.1:0"
 
 
-def raw(port, message):
+def raw(port, message, *, finish_writing=False):
     with socket.create_connection(("127.0.0.1", port), timeout=5) as s:
         if isinstance(message, tuple):
             for part in message:
@@ -24,6 +24,8 @@ def raw(port, message):
             message = b"".join(message)
         else:
             s.sendall(message)
+        if finish_writing:
+            s.shutdown(socket.SHUT_WR)
         with s.makefile("rb") as stream:
             status = int(stream.readline().split()[1])
             headers = bytearray()
@@ -161,7 +163,7 @@ fn route(req: HttpRequest) -> HttpReply {
     return http::text(200, "{req.method}|{req.path}|{req.query}|{host}|{req.body}")
 }
 fn main() uses Listen, Console {
-    match http::serve("127.0.0.1:0", 14, route) {
+    match http::serve("127.0.0.1:0", 15, route) {
         Ok(n) => { print(n) }
         Err(msg) => { print(msg) }
     }
@@ -205,6 +207,10 @@ fn main() uses Listen, Console {
             assert actual == status, (actual, reply)
             if body is not None:
                 assert reply.split(b"\r\n\r\n", 1)[1] == body, reply
+        # A client may finish its writes while the response is still pending.
+        # Check the last byte and EOF in both directions of close initiation.
+        status, reply = raw(address, echo + large, finish_writing=True)
+        assert status == 200 and reply.split(b"\r\n\r\n", 1)[1] == b"POST|/echo||test|" + large
         out, err = server.communicate(timeout=5)
         assert server.returncode == 0 and out.strip() == b"14", (out, err)
     finally:
