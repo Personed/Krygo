@@ -2,6 +2,8 @@
 
 [PR #17](https://github.com/Personed/Krygo/pull/17) · [Measured run](https://github.com/Personed/Krygo/actions/runs/50719001147) · [All tables](measurements.md) · [CSV](comparison.csv) · [Provenance](sources.json)
 
+The [Windows and macOS retests](retest.md) cover the later socket changes through [dc339d4](https://github.com/Personed/Krygo/commit/dc339d4bc6fbe61a79794da950a576c7a42242a2). The tables below describe the original measured revision.
+
 ## macOS ARM64 follow-up
 
 **None of the three original `/health` warnings returned** at eight and 32 clients in either ordinary series or the 18-round control. At 128 clients, wall time and p95 triggered warnings in four rounds for a third consecutive run. The longer series and the control measured much smaller differences. The table compares medians in milliseconds. Positive changes mean more time.
