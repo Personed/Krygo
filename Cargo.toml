@@ -21,3 +21,7 @@ lto = "off"
 codegen-units = 8
 panic = "abort"
 strip = true
+
+# Keep bulk hashing fast during incremental checks on large projects.
+[profile.release.package.sha2]
+opt-level = 3

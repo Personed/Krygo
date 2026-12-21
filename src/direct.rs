@@ -8,6 +8,7 @@ use std::io::Write;
 #[derive(Default)]
 pub struct Options {
     pub target: Option<String>,
+    pub with_replay: bool,
     pub link: Vec<PathBuf>,
     pub header: Option<PathBuf>,
     pub incremental: Option<PathBuf>,
@@ -33,6 +34,9 @@ impl Options {
         if tls && self.incremental.is_some() {
             return Err("--tls and --incremental cannot be combined".into());
         }
+        if self.with_replay && (!matches!(target, "native" | "host") || !self.link.is_empty()) {
+            return Err("--with-replay needs --target host or native without --link".into());
+        }
         if target == "rust" {
             return Ok(Plan::Rust);
         }
@@ -51,7 +55,9 @@ impl Options {
         }
         let linux = cfg!(all(target_os = "linux", target_arch = "x86_64"));
         match target {
-            "native" if self.link.is_empty() => Ok(Plan::Native(args.is_empty())),
+            "native" if self.link.is_empty() => {
+                Ok(Plan::Native(args.is_empty() && !self.with_replay))
+            }
             "native" if linux => Ok(Plan::Direct(Backend::Object)),
             "native" => Err("--link requires Linux x86-64".into()),
             "host" => Ok(Plan::Native(false)),
@@ -93,6 +99,10 @@ impl Options {
                     scratch.insert(Scratch::create()?),
                     &source,
                     cmd == "build",
+                    self.with_replay
+                        || args
+                            .chunks_exact(2)
+                            .any(|p| matches!(p[0].to_str(), Some("--record" | "--replay"))),
                     &mut cache,
                 )?,
                 header: String::new(),
@@ -221,6 +231,7 @@ fn compile_c(
     temp: &Scratch,
     source: &str,
     optimized: bool,
+    with_replay: bool,
     cache: &mut dyn CodeCache,
 ) -> Result<Vec<u8>> {
     let cc = env::var_os("CC").unwrap_or_else(|| {
@@ -237,6 +248,10 @@ fn compile_c(
         if optimized { "-O2" } else { "-O1" },
         "-ffp-contract=off",
     ];
+    if with_replay {
+        // Included in the cache key along with the generated source.
+        flags.push("-DKG_TRACE");
+    }
     if optimized {
         // Drop local symbols at link time without changing code optimization.
         if cfg!(target_os = "macos") {

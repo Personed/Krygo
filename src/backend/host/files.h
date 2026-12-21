@@ -128,10 +128,15 @@ static __attribute__((cold,noinline)) void startup(int argc, char **argv) {
     }
     LocalFree(args);
 #endif
+#ifdef KG_TRACE
     const char *trace_path=NULL;
+#endif
     for (int i=1; i<argc; i+=2) {
         if (i+1>=argc) die("expected option value");
         if (!strcmp(argv[i],"--record") || !strcmp(argv[i],"--replay")) {
+#ifndef KG_TRACE
+            die("rebuild with --with-replay to record or replay");
+#else
             if (trace_path) die("duplicate trace option");
             replaying=!strcmp(argv[i],"--replay");
             if (replaying && argc!=3) die("replay takes no grants");
@@ -140,6 +145,7 @@ static __attribute__((cold,noinline)) void startup(int argc, char **argv) {
             free(argv[i]);
 #endif
             continue;
+#endif
         }
         if (path_type(argv[i+1])!=KG_DIRECTORY) die("expected a grant directory");
         if (!strcmp(argv[i],"--allow-read") && !read_root) read_root=argv[i+1];
@@ -153,6 +159,7 @@ static __attribute__((cold,noinline)) void startup(int argc, char **argv) {
     free(argv);
     atexit(free_grants);
 #endif
+#ifdef KG_TRACE
     if (trace_path) {
         if (replaying && path_type(trace_path)!=KG_REGULAR) die("expected regular trace");
         trace_file=open_file(trace_path,!replaying);
@@ -168,6 +175,7 @@ static __attribute__((cold,noinline)) void startup(int argc, char **argv) {
             if (c!='\n') die("invalid trace header");
         } else if (fputs("krygo-trace 1\n",trace_file)==EOF) die("trace write failed");
     }
+#endif
 }
 static bool segment(const char *s,size_t n) {
     if (!n || s[n-1]=='.' || s[n-1]==' ') return false;

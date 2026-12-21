@@ -82,8 +82,21 @@ pub(crate) fn emit(p: &Program, target: Target) -> Result<String> {
     if features.json || features.float {
         code.push_str("#define KG_MATH\n");
     }
+    // The same generated source works with and without -DKG_TRACE.
+    // Avoid system file headers on the ordinary scalar and text paths.
+    if features.files {
+        code.push_str("#define KG_FILES\n");
+    }
+    if features.clock {
+        code.push_str("#define KG_CLOCK\n");
+    }
+    if features.text || features.json || target == Target::Tests {
+        code.push_str("#define KG_TEXT\n");
+    }
     code.push_str(&source!("values.h"));
+    code.push_str("#if defined(KG_TEXT) || defined(KG_FILES) || defined(KG_TRACE)\n");
     code.push_str(&source!("text.h"));
+    code.push_str("#endif\n");
     code.push_str(&declarations);
     if features.upper || features.lower {
         code.push_str(&source!("case.h"));
@@ -107,7 +120,9 @@ pub(crate) fn emit(p: &Program, target: Target) -> Result<String> {
     if features.json {
         code.push_str(&source!("json.h"));
     }
+    code.push_str("#if defined(KG_FILES) || defined(KG_TRACE)\n");
     code.push_str(&source!("files.h"));
+    code.push_str("#else\nstatic void startup(int n, char **args) { init_io(); if(n!=1) die(\"no grants expected, use --with-replay to record or replay\"); }\n#endif\n");
     code.push_str(&source!("trace.h"));
     // These immutable strings live for the entire translation unit. They are
     // never linked into the sweep list, so the marker always skips them.
@@ -175,6 +190,9 @@ fn value_array(fields: &[usize]) -> String {
 #[derive(Default)]
 struct Features {
     heap: bool,
+    text: bool,
+    files: bool,
+    clock: bool,
     float: bool,
     upper: bool,
     lower: bool,
@@ -485,8 +503,11 @@ impl<'a, 'b> Emitter<'a, 'b> {
         self.load(e, false)
     }
     fn load(&mut self, e: &'a Expr, inspect: bool) -> Result<usize> {
+        self.features.text |= e.ty == Ty::Text;
         self.features.float |= e.ty == Ty::Float;
         if let Kind::Op(Op::Standard(s), _) = &e.kind {
+            self.features.files |= s.starts_with("fs_");
+            self.features.text |= s.starts_with("text_");
             self.features.upper |= *s == "text_upper";
             self.features.lower |= *s == "text_lower";
             self.features.json |= s.starts_with("json_");
@@ -592,12 +613,16 @@ impl<'a, 'b> Emitter<'a, 'b> {
                             // Formatting a float may allocate a temporary.
                             self.managed = true;
                             self.heap_ops += 1;
+                            self.features.text = true;
                             "print_float"
                         }
                         _ => unreachable!("checked print operand"),
                     },
                     Op::Input => "input",
-                    Op::Clock => "clock",
+                    Op::Clock => {
+                        self.features.clock = true;
+                        "clock"
+                    }
                     Op::Len if args[0].ty == Ty::Text => "len",
                     Op::Len => "count",
                     Op::Str => "str",
@@ -647,12 +672,7 @@ impl<'a, 'b> Emitter<'a, 'b> {
                         self.args(args)?
                     };
                 if matches!(op, Op::Print | Op::Input | Op::Clock) || f.starts_with("fs_") {
-                    writeln!(
-                        self.out,
-                        "source_line={}; source_column={};",
-                        e.at.line, e.at.column
-                    )
-                    .unwrap();
+                    writeln!(self.out, "KG_SITE({},{});", e.at.line, e.at.column).unwrap();
                 }
                 format!("k_{f}({})", slots(&operands))
             }

@@ -49,7 +49,14 @@ def replay(root):
     src = root / 'console.kg'
     src.write_text('fn main() uses Console {\n print(input())\n print(true)\n print(43)\n}\n')
     app = root / ('console' + EXT)
-    execute(root, CLI, 'build', src, '--target', 'host', '-o', app)
+    plain = root / ('plain' + EXT)
+    execute(root, CLI, 'build', src, '--target', 'host', '--incremental', 'cache', '-o', plain)
+    assert b'--with-replay' in execute(root, plain, '--record', 'unused.ktr', fail=True)
+    assert not (root/'unused.ktr').exists()
+    execute(root, CLI, 'build', src, '--target', 'host', '--with-replay',
+            '--incremental', 'cache', '-o', app)
+    execute(root, CLI, 'build', src, '--target', 'wasm', '--with-replay', fail=True)
+    execute(root, CLI, 'run', session, '--target', 'host', data=b'Ana\n')
     data = 'São Paulo 🏁\0\r\n'.encode()
     execute(root, app, '--record', 'one.ktr', data=data)
     execute(root, app, '--record', 'one.ktr', data=data, fail=True)

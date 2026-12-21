@@ -1,6 +1,8 @@
 /* Portable krygo-trace 1. Keep all bytes length-delimited, including NUL.
  * Only the live branch may call a file primitive or read stdin. */
+#ifdef KG_TRACE
 static size_t event_id, source_line, source_column;
+#define KG_SITE(l,c) do { source_line=(l); source_column=(c); } while (0)
 static _Noreturn void mismatch(const char *reason) {
     fprintf(stderr,"krygo: %s at event %zu (line %zu:%zu)\n",
             reason,event_id,source_line,source_column);
@@ -122,11 +124,26 @@ static V k_fs_create(V path,V data) { return file_event(CREATE_TEXT,path,data); 
 static V k_fs_read(V path) { return file_event(READ_TEXT,path,unit()); }
 static V k_fs_exists(V path) { return file_event(EXISTS,path,unit()); }
 
+#else
+#define KG_SITE(l,c) ((void)0)
+#define finish_trace() ((void)0)
+#define k_input live_input
+#define k_fs_read live_read
+#define k_fs_exists live_exists
+#define k_fs_write(path,data) save(path,data,false)
+#define k_fs_create(path,data) save(path,data,true)
+#endif
+
+#ifdef KG_CLOCK
 #ifndef _WIN32
 #include <time.h>
+#elif !defined(KG_FILES) && !defined(KG_TRACE)
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
 #endif
 static V k_clock(void) {
     int64_t milliseconds=0;
+#ifdef KG_TRACE
     if (replaying) {
         Buffer b=read_event("clock");
         if (!b.n) mismatch("missing timestamp");
@@ -137,7 +154,10 @@ static V k_clock(void) {
             milliseconds=milliseconds*10+digit;
         }
         free(b.p);
-    } else {
+        return integer(milliseconds);
+    }
+#endif
+    {
 #ifdef _WIN32
         FILETIME now;
         GetSystemTimeAsFileTime(&now);
@@ -149,11 +169,14 @@ static V k_clock(void) {
         milliseconds=(int64_t)now.tv_sec*1000+now.tv_nsec/1000000;
 #endif
         if (milliseconds<0) die("clock precedes the Unix epoch");
+#ifdef KG_TRACE
         if (trace_file) {
             char buf[32];
             int n=snprintf(buf,sizeof buf,"%" PRId64,milliseconds);
             write_event("clock",buf,(size_t)n);
         }
+#endif
     }
     return integer(milliseconds);
 }
+#endif

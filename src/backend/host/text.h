@@ -103,11 +103,12 @@ static bool whitespace(int c) {
 }
 static V k_trim(V v) {
     const char *s=bytes(v);
-    size_t start=0, end=byte_length(v);
+    size_t start=0, end=byte_length(v), removed=0;
     while (start<end) {
         size_t next=start;
         if (!whitespace(decode(s,end,&next))) break;
         start=next;
+        removed++;
     }
     /* Valid UTF-8 lets us walk backwards to the start of the last scalar. */
     while (end>start) {
@@ -116,9 +117,12 @@ static V k_trim(V v) {
         size_t at=last;
         if (!whitespace(decode(s,end,&at))) break;
         end=last;
+        removed++;
     }
-    if (!start && end==byte_length(v)) return v;
-    return text(s+start,end-start);
+    if (!removed) return v;
+    V trimmed=text(s+start,end-start);
+    if (v.obj->chars && end>start) trimmed.obj->chars=v.obj->chars-(uint32_t)removed;
+    return trimmed;
 }
 static bool parse_integer(V v, int64_t *result) {
     const unsigned char *p=(const unsigned char *)bytes(v);
@@ -246,12 +250,22 @@ static V live_input(void) {
     return value;
 }
 /* Text parts are immutable. Allocate the final string once. */
-static V join_strings(const V *parts,size_t n,const char *sep,size_t width) {
+static V join_strings(const V *parts,size_t n,const char *sep,size_t width,uint32_t sep_chars) {
     if (!n) return string("");
     if (n==1) return parts[0];
-    size_t size=byte_length(parts[0]);
-    for (size_t i=1; i<n; i++) size=plus(size,plus(width,byte_length(parts[i])));
+    /* Preserve cached scalar counts without forcing a scan of unknown inputs.
+     * A zero count denotes either the empty string or an uncached length. */
+    size_t size=0, chars=0;
+    bool known=!width || sep_chars;
+    for (size_t i=0; i<n; i++) {
+        size_t bytes_i=byte_length(parts[i]);
+        size=plus(size,plus(i ? width : 0,bytes_i));
+        uint32_t count_i=parts[i].obj->chars;
+        known &= !bytes_i || count_i;
+        chars+=count_i;
+    }
     V v=fresh_text(size);
+    if (known && size<=UINT32_MAX) v.obj->chars=(uint32_t)(chars+(n-1)*sep_chars);
     char *out=storage(v);
     for (size_t i=0; i<n; i++) {
         if (i && width) {
@@ -264,14 +278,14 @@ static V join_strings(const V *parts,size_t n,const char *sep,size_t width) {
     return v;
 }
 static V join_parts(const V *parts,size_t n,V sep) {
-    return join_strings(parts,n,bytes(sep),byte_length(sep));
+    return join_strings(parts,n,bytes(sep),byte_length(sep),sep.obj->chars);
 }
 static V k_text_join(V parts,V sep) {
-    return join_strings(parts.obj->data,count(parts),bytes(sep),byte_length(sep));
+    return join_strings(parts.obj->data,count(parts),bytes(sep),byte_length(sep),sep.obj->chars);
 }
 static V join_values(V *parts,size_t n) {
     for (size_t i=0; i<n; i++) parts[i]=k_str(parts[i]);
-    return join_strings(parts,n,"",0);
+    return join_strings(parts,n,"",0,0);
 }
 static bool at_text(V s,V sub,size_t i) {
     return byte_length(sub)<=byte_length(s)-i && !memcmp(bytes(s)+i,bytes(sub),byte_length(sub));

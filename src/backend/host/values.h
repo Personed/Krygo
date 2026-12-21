@@ -230,8 +230,13 @@ static V k_math_sqrt(V x) {
 }
 #endif
 
+#ifdef KG_TRACE
 static void check_output(const char *,size_t);
 static FILE *trace_file;
+#else
+static FILE *const trace_file=NULL;
+#define check_output(s,n) ((void)0)
+#endif
 static V k_print_int(V v) {
     if (trace_file) {
         char buf[32];

@@ -38,9 +38,9 @@ Krygo — a native programming language with checked effects
   krygo clean [--dry-run]           Remove generated docs and build cache entries
   krygo bench [PATH] [--samples N] [--target BACKEND] [--json] [--report FILE]
   krygo lsp                         Start the language server over stdio
-  krygo check [PATH] [--json] [--stdin] [--incremental DIR]
-  krygo symbols [PATH] [--json] [--stdin]  Index project declarations
-  krygo definition FILE LINE COLUMN [--stdin]  Find a declaration as JSON
+  krygo check [PATH] [--json] [--stdin|--buffers] [--incremental DIR]
+  krygo symbols [PATH] [--json] [--stdin|--buffers]  Index project declarations
+  krygo definition FILE LINE COLUMN [--stdin|--buffers]  Find a declaration as JSON
   krygo fmt [--check] [PATH]        Format a source or project, or use --stdin
   krygo run [PATH] [OPTIONS]        Compile and run a program
   krygo replay PATH LOG [--target host|rust|native]   Replay without file or network effects
@@ -48,7 +48,7 @@ Krygo — a native programming language with checked effects
   krygo trace diff LEFT RIGHT       Locate the first differing event
   krygo trace verify LOG            Check trace structure without execution
   krygo test [PATH]                 Run pure tests across all imports
-  krygo build [PATH] [--tls] [-o FILE]  Build an optimized native program
+  krygo build [PATH] [--tls] [--with-replay] [-o FILE]  Build an optimized native program
   krygo build --target object FILE [--header FILE] [-o FILE]
   krygo --version                   Show the compiler version
 
@@ -433,6 +433,7 @@ fn run(args: Vec<OsString>) -> Result<u8> {
                     opts.header = Some(PathBuf::from(iter.next().ok_or_else(bad_args)?))
                 }
                 ("build", "--tls") if !tls => tls = true,
+                ("build", "--with-replay") if !opts.with_replay => opts.with_replay = true,
                 ("run", flag @ ("--tls-cert" | "--tls-key")) => {
                     let slot = if flag == "--tls-cert" {
                         &mut cert

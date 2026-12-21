@@ -8,6 +8,7 @@ from tempfile import TemporaryDirectory
 EXT = ".exe" if os.name == "nt" else ""
 CLI = Path(__file__).resolve().parents[1] / "target/release" / ("krygo" + EXT)
 RANDOM_CASES = 4000
+OUTPUTS = 12
 PROGRAM = r'''
 import std::text
 
@@ -20,6 +21,8 @@ fn main() uses Console {
         let pieces = split(row, sep)
         print(len(row))
         print(trim(row))
+        print(len(trim(text::join(["　", row, "🏁", ""], " → "))))
+        print(len(trim(text::join([row, "", "東京"], sep))))
         print(text::contains(row, sep))
         print(text::join(pieces, to))
         print(text::replace(row, sep, to))
@@ -90,16 +93,16 @@ def exercise(root):
 
     expected = run("rust")
     actual = run("host")
-    assert expected.count(b"\n") == cases * 10 + pages * 2
+    assert expected.count(b"\n") == cases * OUTPUTS + pages * 2
     if actual != expected:
         for i, (a, b) in enumerate(zip(actual.split(b"\n"), expected.split(b"\n"))):
             if a != b:
-                if i >= cases * 10:
-                    page, direction = divmod(i - cases * 10, 2)
+                if i >= cases * OUTPUTS:
+                    page, direction = divmod(i - cases * OUTPUTS, 2)
                     raise AssertionError(f"Unicode page {page}, conversion {direction} differs")
-                raise AssertionError(f"case {i // 10}, output {i % 10}: {a!r} != {b!r}")
+                raise AssertionError(f"case {i // OUTPUTS}, output {i % OUTPUTS}: {a!r} != {b!r}")
         raise AssertionError("different output lengths")
-    print(f"Host matched Rust for {cases} UTF-8 cases and {cases * 10} outputs")
+    print(f"Host matched Rust for {cases} UTF-8 cases and {cases * OUTPUTS} outputs")
     print("Uppercase and lowercase matched Rust on every isolated non-ASCII scalar")
 
 
