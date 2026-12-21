@@ -1,6 +1,6 @@
 [package]
 name = "krygo"
-version = "1.1.0"
+version = "1.2.0"
 edition = "2021"
 rust-version = "1.80"
 description = "A small native language with checked effects and replayable programs"
@@ -16,8 +16,8 @@ serde_json = "1"
 sha2 = "0.10.9"
 
 [profile.release]
-opt-level = 2
+opt-level = "s"
 lto = "off"
-codegen-units = 16
+codegen-units = 8
 panic = "abort"
 strip = true

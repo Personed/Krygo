@@ -2,7 +2,18 @@
 use std::net::TcpStream;
 use std::time::{Duration, Instant};
 
-const REQUEST_TIME: Duration = Duration::from_secs(10);
+fn request_time() -> Duration {
+    static TIME: std::sync::OnceLock<Duration> = std::sync::OnceLock::new();
+    *TIME.get_or_init(|| match std::env::var("KRYGO_HTTP_TIMEOUT_MS") {
+        Ok(s) => Duration::from_millis(
+            s.parse()
+                .ok()
+                .filter(|v| (1..=300_000).contains(v))
+                .unwrap_or_else(|| fail("KRYGO_HTTP_TIMEOUT_MS must be 1..300000")),
+        ),
+        Err(_) => Duration::from_secs(10),
+    })
+}
 impl Transport {
     fn scheme(&self) -> &'static str {
         match self {
@@ -38,7 +49,7 @@ struct Deadline {
 }
 impl Deadline {
     fn remaining(&self) -> io::Result<Duration> {
-        let left = REQUEST_TIME.saturating_sub(self.start.elapsed());
+        let left = request_time().saturating_sub(self.start.elapsed());
         if left.is_zero() {
             Err(io::ErrorKind::TimedOut.into())
         } else {
@@ -90,8 +101,24 @@ impl Connection {
         }
         Ok(())
     }
-    // Each connection serves exactly one frame. Consume the stream so
-    // the ordinary response closes it immediately after the last write.
+    fn restart(&mut self) {
+        match self {
+            Self::Plain(s) => s.start = Instant::now(),
+            #[cfg(feature = "krygo_tls")]
+            Self::Secure(s) => s.sock.start = Instant::now(),
+        }
+    }
+    fn part(&mut self, data: &[u8]) -> io::Result<()> {
+        match self {
+            Self::Plain(s) => s.write_all(data),
+            #[cfg(feature = "krygo_tls")]
+            Self::Secure(s) => {
+                s.write_all(data)?;
+                s.flush()
+            }
+        }
+    }
+    // Final writes consume the socket and close the connection.
     // TLS additionally requires an explicit close notification and flush.
     fn send(self, buf: &[u8], rejected: bool) -> io::Result<()> {
         match self {

@@ -3,6 +3,7 @@
 use crate::{ir, Pos, Result, Target};
 mod arm64;
 mod elf;
+mod flat;
 pub(crate) mod host;
 mod lower;
 mod macho;

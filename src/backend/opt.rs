@@ -140,8 +140,17 @@ fn optimize(f: &mut Func) {
     let mut known = vec![None; f.slots];
     f.body = fold(std::mem::take(&mut f.body), &mut known);
     let mut reads = vec![0; f.slots];
-    count_reads(&f.body, &mut reads, 1, 1);
-    prune(&mut f.body, &reads);
+    // Removing a dead copy may make its inputs dead too. Bound the
+    // work on adversarial copy chains, and never discard a possible trap.
+    for _ in 0..4 {
+        reads.fill(0);
+        count_reads(&f.body, &mut reads, 1, 1);
+        let mut changed = false;
+        prune(&mut f.body, &reads, &mut changed);
+        if !changed {
+            break;
+        }
+    }
 }
 
 fn calc(op: &str, l: i64, r: i64) -> Option<i64> {
@@ -223,23 +232,33 @@ fn fold(body: Block, known: &mut [Option<i64>]) -> Block {
     result
 }
 
-fn prune(body: &mut Block, reads: &[u64]) {
+fn prune(body: &mut Block, reads: &[u64], changed: &mut bool) {
+    let before = body.len();
     body.retain_mut(|step| match step {
         Step::Const(d, _) | Step::Copy(d, _) | Step::Select(d, ..) => reads[*d] != 0,
+        Step::Calc(d, op, ..)
+            if matches!(
+                op.as_str(),
+                "==" | "!=" | "<" | "<=" | ">" | ">=" | "normalize"
+            ) =>
+        {
+            reads[*d] != 0
+        }
         Step::Loop(tests, b) => {
             for (check, _) in tests {
-                prune(check, reads);
+                prune(check, reads, changed);
             }
-            prune(b, reads);
+            prune(b, reads, changed);
             true
         }
         Step::If(_, a, b) => {
-            prune(a, reads);
-            prune(b, reads);
-            true
+            prune(a, reads, changed);
+            prune(b, reads, changed);
+            !a.is_empty() || !b.is_empty()
         }
         _ => true,
     });
+    *changed |= before != body.len();
 }
 
 // Leaf functions can keep hot slots in volatile registers. Output helpers

@@ -49,6 +49,8 @@ static V concat(V a, V b) {
     V v=fresh_text(plus(byte_length(a),byte_length(b)));
     memcpy(storage(v),bytes(a),byte_length(a));
     memcpy(storage(v)+byte_length(a),bytes(b),byte_length(b));
+    if (a.obj->chars && b.obj->chars && v.obj->len<=UINT32_MAX)
+        v.obj->chars=a.obj->chars+b.obj->chars;
     return v;
 }
 /* Consume exactly one scalar. Reject surrogate code points, overlong forms
@@ -196,6 +198,7 @@ static V k_str(V v) {
     return string(buf);
 }
 static V k_print_text(V v) {
+    check_output(bytes(v),byte_length(v));
     if (fwrite(bytes(v),1,byte_length(v),stdout)!=byte_length(v) ||
         putchar('\n')==EOF || fflush(stdout)) die("console write failed");
     return unit();
@@ -212,7 +215,7 @@ static int input_byte(void) {
     return getchar();
 #endif
 }
-static V k_input(void) {
+static V live_input(void) {
     /* Keep short lines on the stack. For long lines, spill whole chunks
      * and validate only after reassembly (a UTF-8 scalar can straddle chunks). */
     char line[256];
@@ -352,6 +355,7 @@ static V k_text_lines(V s) {
 /* Equal nonzero byte widths preserve every match offset. Search the
  * original string and patch one fresh copy, even for overlapping needles. */
 static V k_replace_fixed(V s, V from, V to) {
+    if (same_text(from,to)) return s;
     size_t at=find_text(s,from,0);
     if (at==byte_length(s)) return s;
     V v=text(bytes(s),byte_length(s));

@@ -20,6 +20,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 #[inline(never)]
 fn fail(message: impl Display) -> ! {
     eprintln!("krygo: {message}");
+    if let Some((line, col)) = EFFECT_SITE.get() {
+        eprintln!("at line {line}:{col}")
+    }
     std::process::exit(1)
 }
 
@@ -185,7 +188,18 @@ fn decode(s: &str) -> Option<String> {
     String::from_utf8(bytes).ok()
 }
 
+thread_local! { static EFFECT_SITE:Cell<Option<(usize,usize)>>=const{Cell::new(None)}; }
 impl Runtime {
+    #[inline]
+    fn site<T>(&self, value: T, line: usize, col: usize) -> T {
+        if matches!(
+            *self.trace.borrow(),
+            Trace::Replay(_) | Trace::Playback { .. }
+        ) {
+            EFFECT_SITE.set(Some((line, col)));
+        }
+        value
+    }
     // An argument-free process and a pure worker both start without grants.
     fn live() -> Self {
         Self {

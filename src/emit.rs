@@ -207,7 +207,10 @@ fn value(e: &Expr, moves: &[&str]) -> String {
                     }]
                 ) =>
         {
-            format!("rt.with_input(|line|function_{n}(rt,line))")
+            format!(
+                "{{rt.site((),{},{});rt.with_input(|line|function_{n}(rt,line))}}",
+                args[0].at.line, args[0].at.column
+            )
         }
         Kind::Call(n, ts, args) => {
             let mut inputs = vec!["rt".to_string()];
@@ -250,11 +253,18 @@ fn value(e: &Expr, moves: &[&str]) -> String {
                 worker(items, n)
             )
         }
-        Kind::Serve(addr, count, n) => format!(
-            "rt.serve({},{},|ctx,req|function_{n}(ctx,&req).into())",
-            expr(addr),
-            expr(count)
-        ),
+        Kind::Serve(addr, count, n, mode) => {
+            let f = if *mode == "Stream" {
+                format!("|ctx,req,i|function_{n}(ctx,req,i)")
+            } else {
+                format!("|ctx,req|function_{n}(ctx,&req).into()")
+            };
+            format!(
+                "rt.serve({},rt.site({},{loc}),Handler::{mode}({f}))",
+                expr(addr),
+                expr(count)
+            )
+        }
         Kind::Record(fields) => {
             let pairs = fields
                 .iter()
@@ -387,14 +397,22 @@ fn builtin(op: Op, args: &[Expr], loc: &str, moves: &[&str]) -> String {
             let inputs = args.iter().map(borrow).collect::<Vec<_>>();
             format!("rt.{symbol}({})", inputs.join(","))
         }
+        Standard(symbol)
+            if symbol.starts_with("fs_") || matches!(symbol, "http_get" | "http_post") =>
+        {
+            let mut values: Vec<_> = args.iter().map(expr).collect();
+            let last = values.last_mut().unwrap();
+            *last = format!("rt.site({last},{loc})");
+            format!("rt.{symbol}({})", values.join(","))
+        }
         Standard(symbol) => format!(
             "rt.{symbol}({})",
             args.iter().map(expr).collect::<Vec<_>>().join(",")
         ),
-        Print => format!("rt.output(({}).to_string())", host()),
+        Print => format!("rt.output(rt.site(({}).to_string(),{loc}))", host()),
         Str => format!("({}).to_string()", host()),
-        Input => "rt.input()".into(),
-        Clock => "rt.now_ms()".into(),
+        Input => format!("{{rt.site((),{loc});rt.input()}}"),
+        Clock => format!("{{rt.site((),{loc});rt.now_ms()}}"),
         Assert => format!("check({}, {loc})", arg(0)),
         AssertEq => format!("check_eq({}, {}, {loc})", arg(0), arg(1)),
         Len if args[0].ty == Ty::Text => format!("(({}).chars().count() as i64)", host()),

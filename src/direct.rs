@@ -41,10 +41,13 @@ impl Options {
             || !args.is_empty()
                 && (!local
                     || args.chunks_exact(2).any(|pair| {
-                        !matches!(pair[0].to_str(), Some("--allow-read" | "--allow-write"))
+                        !matches!(
+                            pair[0].to_str(),
+                            Some("--allow-read" | "--allow-write" | "--replay" | "--record")
+                        )
                     }))
         {
-            return Err("TLS, recording and network grants require --target rust. File grants require rust, native or host".into());
+            return Err("TLS and network grants require --target rust. Traces and file grants require rust, native or host".into());
         }
         let linux = cfg!(all(target_os = "linux", target_arch = "x86_64"));
         match target {

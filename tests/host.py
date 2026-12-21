@@ -377,7 +377,7 @@ fn main() uses Console {
         'fn main() { var x = 9223372036854775807 if true { x = x + 1 } else { x = x - 1 } }')
     _, errors = run(CLI, "run", "trap.kg", "--target", "host", fail=True)
     assert "integer overflow or division by zero" in errors, errors
-    for args in [["--record", "x.ktr"], ["--allow-net", "http://localhost"]]:
+    for args in [["--record","x.ktr","--record","y.ktr"], ["--allow-net", "http://localhost"]]:
         run(CLI, "run", "heap.kg", "--target", "native", *args, fail=True)
     _, errors = run(CLI, "build", EXAMPLES / "tasks.kg", "--target", "native", fail=True)
     assert "E101" in errors, errors

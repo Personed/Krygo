@@ -77,13 +77,15 @@ fn direct_formats_and_subset_diagnostics_are_stable() {
                 assert_eq!(first[18], 62);
             }
         }
+        build("fn main(){var s=\"x\" s=\"y\" assert(s==\"y\")}", backend).unwrap();
+        build("fn main() uses Console{print(\"a\"==\"b\")}", backend).unwrap();
         for unsupported in [
             "fn main(){let v=[1,2,3]}",
             "fn main() uses Clock{let n=now_ms()}",
             "fn main() uses Console{print(input())}",
             "fn main(){let pi=3.14}",
-            "fn main(){var s=\"x\" s=\"y\"}",
-            "fn main() uses Console{print(\"a\"==\"b\")}",
+            "fn main(){var s=\"x\" s=s+\"y\"}",
+            "fn main() uses Console{print(input()==\"b\")}",
         ] {
             assert_eq!(build(unsupported, backend).unwrap_err().code, "E101");
         }

@@ -4,20 +4,20 @@ const os = require('node:os');
 const path = require('node:path');
 const { fileURLToPath,pathToFileURL } = require('node:url');
 const { service,offset } = require('./language');
-const { invoke,utf16 } = require('./core');
+const { snapshot,utf16 } = require('./core');
 
 const binary = process.env.KRYGO_BIN || 'krygo';
 const cache = fs.mkdtempSync(path.join(os.tmpdir(),'krygo-lsp-'));
 const versions = new Map();
 const buffers = new Map(), pending = new Map(), checking = new Map(), reports = new Map();
 const methods = new Set(['completion','signatureHelp','hover','definition','documentSymbol','formatting',
-    'prepareRename','rename','references','codeAction']);
+    'prepareRename','rename','references','codeAction','inlayHint']);
 let roots=[], stopped=false, initialized=false;
 const capabilities = {
     positionEncoding:'utf-16',textDocumentSync:{openClose:true,change:2,save:true},
     completionProvider:{triggerCharacters:[':', '.']},signatureHelpProvider:{triggerCharacters:['(',',']},
     hoverProvider:true,definitionProvider:true,documentSymbolProvider:true,documentFormattingProvider:true,
-    renameProvider:{prepareProvider:true},referencesProvider:true,codeActionProvider:{codeActionKinds:['quickfix']}
+    renameProvider:{prepareProvider:true},referencesProvider:true,inlayHintProvider:true,codeActionProvider:{codeActionKinds:['quickfix','refactor.rewrite']}
 };
 function cancel(file) {
     const current=checking.get(file);
@@ -48,8 +48,8 @@ function schedule(file) {
     const {signal}=controller;
     const timer=setTimeout(async()=>{
         try {
-            const report=await invoke(binary,['check',file,'--json','--stdin','--incremental',cache],
-                path.dirname(file),buffers.get(file),signal);
+            const report=await snapshot(binary,['check',file,'--json','--stdin','--incremental',cache],
+                file,buffers.get(file),buffers,signal);
             if (signal.aborted) return;
             if (report.ok) return publish(file);
             const target=path.resolve(path.dirname(file),report.file);
@@ -92,12 +92,12 @@ async function handle(message) {
         if (!method?.startsWith('textDocument/')) return fail(-32601,'Unknown method');
         const action=method.slice('textDocument/'.length);
         const doc=params.textDocument, file=fileURLToPath(doc.uri);
-        if (action==='didClose') {cancel(file);versions.delete(file);buffers.delete(file);return publish(file);}
+        if (action==='didClose') {cancel(file);versions.delete(file);buffers.delete(file);for(const f of buffers.keys()) schedule(f);return publish(file);}
         if (action==='didOpen') {
             if (typeof doc.text!=='string' || !Number.isInteger(doc.version)) return;
             versions.set(file,doc.version);
             buffers.set(file,doc.text);
-            return schedule(file);
+            for(const f of buffers.keys()) schedule(f);return;
         }
         if (action==='didSave') {for (const f of buffers.keys()) schedule(f);return;}
         if (action==='didChange') {
@@ -113,7 +113,7 @@ async function handle(message) {
             }
             versions.set(file,doc.version);
             buffers.set(file,text);
-            return schedule(file);
+            for(const f of buffers.keys()) schedule(f);return;
         }
         if (id===undefined) return;
         if (!methods.has(action)) return fail(-32601,'Unknown method');

@@ -78,15 +78,12 @@ pub(crate) fn emit(p: &Program, target: Target) -> Result<String> {
         writeln!(main, "fn{id}();").unwrap();
     }
     // JSON may format a float even if no visible expression has Float type.
-    let text = target == Target::Tests || features.text || features.files || features.json;
     let mut code = String::new();
     if features.json || features.float {
         code.push_str("#define KG_MATH\n");
     }
     code.push_str(&source!("values.h"));
-    if text {
-        code.push_str(&source!("text.h"));
-    }
+    code.push_str(&source!("text.h"));
     code.push_str(&declarations);
     if features.upper || features.lower {
         code.push_str(&source!("case.h"));
@@ -110,18 +107,16 @@ pub(crate) fn emit(p: &Program, target: Target) -> Result<String> {
     if features.json {
         code.push_str(&source!("json.h"));
     }
-    if features.files {
-        code.push_str(&source!("files.h"));
-    } else {
-        code.push_str("static void startup(int n, char **args) { init_io(); if(n!=1) die(\"no file grants expected\"); }\n");
-    }
+    code.push_str(&source!("files.h"));
+    code.push_str(&source!("trace.h"));
     // These immutable strings live for the entire translation unit. They are
     // never linked into the sweep list, so the marker always skips them.
     for (text, id) in features.literals {
         writeln!(
             code,
-            "static Object lit{id} = {{.len={}, .tag=\"{}\", .marked=true}};",
+            "static Object lit{id} = {{.len={}, .chars={}, .tag=\"{}\", .marked=true}};",
             text.len(),
+            text.chars().count(),
             escaped(text.as_bytes())
         )
         .unwrap();
@@ -134,7 +129,7 @@ pub(crate) fn emit(p: &Program, target: Target) -> Result<String> {
         // Count the final empty sweep without linking a collector.
         code.push_str("  cycles++;\n");
     }
-    code.push_str("  report_heap();\n  return 0;\n}\n");
+    code.push_str("  finish_trace(); report_heap();\n  return 0;\n}\n");
     Ok(code)
 }
 
@@ -180,12 +175,10 @@ fn value_array(fields: &[usize]) -> String {
 #[derive(Default)]
 struct Features {
     heap: bool,
-    text: bool,
     float: bool,
     upper: bool,
     lower: bool,
     json: bool,
-    files: bool,
     literals: BTreeMap<String, usize>,
 }
 
@@ -492,14 +485,11 @@ impl<'a, 'b> Emitter<'a, 'b> {
         self.load(e, false)
     }
     fn load(&mut self, e: &'a Expr, inspect: bool) -> Result<usize> {
-        self.features.text |= e.ty == Ty::Text;
         self.features.float |= e.ty == Ty::Float;
         if let Kind::Op(Op::Standard(s), _) = &e.kind {
-            self.features.text |= s.starts_with("text_");
             self.features.upper |= *s == "text_upper";
             self.features.lower |= *s == "text_lower";
             self.features.json |= s.starts_with("json_");
-            self.features.files |= s.starts_with("fs_");
         }
         if inspect {
             if let Kind::Var(n) = &e.kind {
@@ -601,7 +591,6 @@ impl<'a, 'b> Emitter<'a, 'b> {
                         Ty::Float => {
                             // Formatting a float may allocate a temporary.
                             self.managed = true;
-                            self.features.text = true;
                             self.heap_ops += 1;
                             "print_float"
                         }
@@ -656,6 +645,14 @@ impl<'a, 'b> Emitter<'a, 'b> {
                     } else {
                         self.args(args)?
                     };
+                if matches!(op, Op::Print | Op::Input) || f.starts_with("fs_") {
+                    writeln!(
+                        self.out,
+                        "source_line={}; source_column={};",
+                        e.at.line, e.at.column
+                    )
+                    .unwrap();
+                }
                 format!("k_{f}({})", slots(&operands))
             }
             Kind::Record(fields) => {

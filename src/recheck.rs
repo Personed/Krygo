@@ -493,7 +493,7 @@ fn standalone(text: &str, span: Span, body: &ast::Block) -> Option<()> {
 // File numbering follows discovery, whereas merged signatures follow
 // postorder. Associate functions and tests in their original lexical order.
 fn body_order(m: &Module, id: usize) -> Vec<Option<usize>> {
-    let mut order = Vec::new();
+    let mut order = Vec::with_capacity(m.functions.len().min(256));
     for (i, f) in m.functions.iter().enumerate() {
         if f.name.at.file == id && f.foreign.is_none() {
             order.push((f.name.at.line, f.name.at.column, Some(i)));
@@ -678,8 +678,9 @@ pub fn check_incremental(
         return Ok(hit);
     }
     let old = saved.as_ref().map(|r| &r.files);
-    let mut files = Vec::new();
-    let mut texts = Vec::new();
+    let capacity = old.map_or(1, Vec::len);
+    let mut files = Vec::with_capacity(capacity);
+    let mut texts = Vec::with_capacity(capacity);
     let (m, access) = project::collect_with(root, packages, &mut |id, name, at| {
         let text = if id == 0 {
             Cow::Borrowed(source)

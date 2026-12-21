@@ -9,11 +9,12 @@ fn unsupported(at: Pos, what: impl std::fmt::Display) -> crate::Diagnostic {
     )
 }
 fn scalar(ty: &Ty) -> bool {
-    matches!(ty, Ty::Int | Ty::Bool)
+    matches!(ty, Ty::Int | Ty::Bool | Ty::Text)
 }
 
 pub(super) fn lower(program: &ir::Program, target: Target, backend: Backend) -> Result<Unit> {
     let mut unit = Unit::default();
+    let pool = flat::vocabulary(program);
     let indices: HashMap<_, _> = program
         .functions
         .iter()
@@ -44,7 +45,9 @@ pub(super) fn lower(program: &ir::Program, target: Target, backend: Backend) -> 
                 .at
                 .error("E100", format!("duplicate external symbol '{name}'")));
         }
-        if !sig.generics.is_empty()
+        if ((foreign || export && matches!(backend, Backend::Wasm | Backend::Object))
+            && (sig.params.iter().any(|(_, t)| *t == Ty::Text) || sig.result == Ty::Text))
+            || !sig.generics.is_empty()
             || sig.params.iter().any(|(_, t)| !scalar(t))
             || (!scalar(&sig.result) && sig.result != Ty::Unit)
         {
@@ -75,7 +78,7 @@ pub(super) fn lower(program: &ir::Program, target: Target, backend: Backend) -> 
         if main {
             unit.entry = Some(unit.functions.len());
         }
-        let mut cx = Lower::new(&mut unit, &indices);
+        let mut cx = Lower::new(&mut unit, &indices, &pool);
         let mut body = vec![];
         for (param, ty) in &sig.params {
             let slot = cx.alloc();
@@ -99,7 +102,7 @@ pub(super) fn lower(program: &ir::Program, target: Target, backend: Backend) -> 
     }
     if target == Target::Tests {
         unit.entry = Some(unit.functions.len());
-        let mut cx = Lower::new(&mut unit, &indices);
+        let mut cx = Lower::new(&mut unit, &indices, &pool);
         let mut body = vec![];
         for (name, test) in &program.tests {
             cx.text(&format!("test {name}\n"), &mut body);
@@ -143,19 +146,21 @@ pub(super) fn lower(program: &ir::Program, target: Target, backend: Backend) -> 
 
 enum Binding {
     Value(Slot),
-    Literal(String),
+    Fields(Vec<(String, Slot)>),
 }
 struct Lower<'a> {
     unit: &'a mut Unit,
     indices: &'a HashMap<&'a str, usize>,
+    pool: &'a [String],
     vars: Vec<(String, Binding)>,
     slots: usize,
 }
 impl<'a> Lower<'a> {
-    fn new(unit: &'a mut Unit, indices: &'a HashMap<&'a str, usize>) -> Self {
+    fn new(unit: &'a mut Unit, indices: &'a HashMap<&'a str, usize>, pool: &'a [String]) -> Self {
         Self {
             unit,
             indices,
+            pool,
             vars: vec![],
             slots: 0,
         }
@@ -193,21 +198,93 @@ impl<'a> Lower<'a> {
         self.unit.text.extend_from_slice(s.as_bytes());
         out.push(Step::Text(offset, s.len()));
     }
+    fn fields(&mut self, e: &Expr, out: &mut Block) -> Result<Vec<(String, Slot)>> {
+        let mut items = vec![];
+        match &e.kind {
+            Kind::Var(n) => {
+                if let Binding::Fields(parts) = self.get(n) {
+                    return Ok(parts.clone());
+                } else {
+                    return Err(unsupported(e.at, "aggregate source"));
+                }
+            }
+            Kind::Record(fields) if fields.len() <= 128 => {
+                for (name, x) in fields {
+                    items.push((name.clone(), self.value(x, out)?))
+                }
+                items.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+            }
+            Kind::Items(xs) if xs.len() <= 128 && matches!(e.ty, Ty::Array(..)) => {
+                for x in xs {
+                    items.push((String::new(), self.value(x, out)?))
+                }
+            }
+            Kind::Repeat(x, n) if *n <= 128 && matches!(e.ty, Ty::Array(..)) => {
+                let v = self.value(x, out)?;
+                items.resize(*n, (String::new(), v));
+            }
+            _ => {
+                return Err(unsupported(
+                    e.at,
+                    "this aggregate (use a flat record or a small fixed array)",
+                ))
+            }
+        }
+        Ok(items)
+    }
+    // Freeze all fields before assignment, including aliases and swaps.
+    fn snapshot(&mut self, e: &Expr, out: &mut Block) -> Result<Vec<(String, Slot)>> {
+        let mut fields = self.fields(e, out)?;
+        for (_, slot) in &mut fields {
+            let d = self.alloc();
+            out.push(Step::Copy(d, *slot));
+            *slot = d;
+        }
+        Ok(fields)
+    }
+    fn equals_index(&mut self, i: usize, key: Slot, out: &mut Block) -> Slot {
+        let index = self.literal(i as i64, out);
+        let guard = self.alloc();
+        out.push(Step::Calc(guard, "==".into(), key, index));
+        guard
+    }
+    fn select(
+        &mut self,
+        values: &[(String, Slot)],
+        key: Slot,
+        base: Slot,
+        out: &mut Block,
+    ) -> Slot {
+        let mut current = base;
+        for (i, (_, value)) in values.iter().enumerate() {
+            let test = self.equals_index(i, key, out);
+            let next = self.alloc();
+            out.push(Step::Select(next, test, *value, current));
+            current = next;
+        }
+        current
+    }
     fn print(&mut self, e: &Expr, out: &mut Block) -> Result<()> {
         match &e.kind {
             Kind::Text(s) => self.text(s, out),
-            Kind::Var(n) if e.ty == Ty::Text => {
-                let Binding::Literal(s) = self.get(n) else {
-                    return Err(unsupported(e.at, "dynamic text"));
-                };
-                self.text(&s.clone(), out);
-            }
             Kind::Join(parts) => {
                 for part in parts {
                     self.print(part, out)?
                 }
             }
             Kind::Op(Op::Str, args) => self.print(&args[0], out)?,
+            _ if e.ty == Ty::Text => {
+                let key = self.value(e, out)?;
+                if self.pool.len() > 256 {
+                    return Err(unsupported(e.at, "more than 256 dynamic text alternatives"));
+                }
+                for (i, s) in self.pool.iter().enumerate() {
+                    let guard = self.equals_index(i, key, out);
+                    let mut body = vec![];
+                    self.text(s, &mut body);
+                    out.push(Step::If(guard, body, vec![]));
+                }
+            }
             _ if e.ty == Ty::Int => {
                 let slot = self.value(e, out)?;
                 self.unit.numbers = true;
@@ -302,14 +379,19 @@ impl<'a> Lower<'a> {
         let before = self.vars.len();
         for stmt in stmts {
             match stmt {
-                Stmt::Let(
-                    n,
-                    false,
-                    Expr {
-                        kind: Kind::Text(s),
-                        ..
-                    },
-                ) => self.vars.push((n.clone(), Binding::Literal(s.clone()))),
+                Stmt::Let(n, _, e) if matches!(e.ty, Ty::Array(..) | Ty::Named(..)) => {
+                    let parts = self.snapshot(e, out)?;
+                    self.vars.push((n.clone(), Binding::Fields(parts)));
+                }
+                Stmt::Set(n, e) if matches!(e.ty, Ty::Array(..) | Ty::Named(..)) => {
+                    let parts = self.snapshot(e, out)?;
+                    let Binding::Fields(dest) = self.get(n) else {
+                        return Err(unsupported(e.at, "aggregate assignment"));
+                    };
+                    for ((_, d), (_, v)) in dest.iter().zip(parts) {
+                        out.push(Step::Copy(*d, v))
+                    }
+                }
                 Stmt::Let(n, _, e) => {
                     // A fresh expression result already owns a slot. A
                     // reference to another variable still needs a snapshot.
@@ -374,6 +456,23 @@ impl<'a> Lower<'a> {
                     let one = self.literal(1, out);
                     let mut repeat = vec![];
                     self.vars.push((n.clone(), Binding::Value(index)));
+                    self.block(body, &mut repeat)?;
+                    self.vars.pop();
+                    repeat.push(Step::Calc(index, "+".into(), index, one));
+                    out.push(Step::Loop(
+                        vec![(vec![Step::Calc(test, "<".into(), index, bound)], test)],
+                        repeat,
+                    ));
+                }
+                Stmt::For(name, e, None, body) if matches!(e.ty, Ty::Array(..)) => {
+                    let values = self.snapshot(e, out)?;
+                    let index = self.literal(0, out);
+                    let bound = self.literal(values.len() as i64, out);
+                    let one = self.literal(1, out);
+                    let test = self.alloc();
+                    let mut repeat = vec![];
+                    let item = self.select(&values, index, bound, &mut repeat);
+                    self.vars.push((name.clone(), Binding::Value(item)));
                     self.block(body, &mut repeat)?;
                     self.vars.pop();
                     repeat.push(Step::Calc(index, "+".into(), index, one));
@@ -471,6 +570,53 @@ impl<'a> Lower<'a> {
         }
         match &e.kind {
             Kind::Var(n) => return self.var(n, e.at),
+            Kind::Field(host, name) => {
+                return self
+                    .fields(host, out)?
+                    .into_iter()
+                    .find(|(n, _)| n == name)
+                    .map(|(_, v)| v)
+                    .ok_or_else(|| unsupported(e.at, "field"));
+            }
+            Kind::Op(Op::Len, args) if matches!(args[0].ty, Ty::Array(..)) => {
+                let fields = self.fields(&args[0], out)?;
+                return Ok(self.literal(fields.len() as i64, out));
+            }
+            Kind::Op(Op::Len, args) if args[0].ty == Ty::Text => {
+                let key = self.value(&args[0], out)?;
+                if self.pool.len() > 256 {
+                    return Err(unsupported(e.at, "more than 256 dynamic text alternatives"));
+                }
+                let mut values = vec![];
+                for text in self.pool {
+                    values.push((
+                        String::new(),
+                        self.literal(text.chars().count() as i64, out),
+                    ))
+                }
+                let zero = self.literal(0, out);
+                return Ok(self.select(&values, key, zero, out));
+            }
+            Kind::Op(Op::UnwrapOr, args) => {
+                if let Kind::Op(Op::Get, indexed) = &args[0].kind {
+                    if matches!(indexed[0].ty, Ty::Array(..)) {
+                        let values = self.fields(&indexed[0], out)?;
+                        let key = self.value(&indexed[1], out)?;
+                        let fallback = self.value(&args[1], out)?;
+                        return Ok(self.select(&values, key, fallback, out));
+                    }
+                }
+                return Err(unsupported(e.at, "non-array fallback"));
+            }
+            Kind::Text(_) | Kind::Binary(..) if e.ty == Ty::Text => {
+                let text = flat::constant(e)
+                    .ok_or_else(|| unsupported(e.at, "dynamic text concatenation"))?;
+                let id = self
+                    .pool
+                    .binary_search(&text)
+                    .map_err(|_| unsupported(e.at, "text value"))?;
+                return Ok(self.literal(id as i64, out));
+            }
             Kind::Int(n) => return Ok(self.literal(*n, out)),
             Kind::Bool(v) => return Ok(self.literal(i64::from(*v), out)),
             _ => {}

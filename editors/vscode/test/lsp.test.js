@@ -98,3 +98,34 @@ test('stdio server accepts fragmented frames, incremental UTF-16 edits and effec
     send('exit');
     assert.equal(await new Promise(resolve=>child.once('exit',resolve)),0);
 });
+
+test('unsaved dependency graph, imports, parameter hints and checked refactors',async t=>{
+    const {snapshot}=require('../core');
+    const root=fs.mkdtempSync(path.join(os.tmpdir(),'krygo overlays '));
+    t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+    const file=path.join(root,'main.kg'), lib=path.join(root,'scores.kg');
+    const code='import scores\nfn main() uses Console {\n    var laps = 17\n    print(scores::total(laps, 2))\n}\n';
+    const dep='// 🚀\npub fn total(rounds: Int, scale: Int) -> Int { return rounds * scale }';
+    fs.writeFileSync(file,'fn main() {}');
+    fs.writeFileSync(lib,'pub fn old() {}');
+    const buffers=new Map([[file,code],[lib,dep]]);
+    const check=()=>snapshot(binary,['check',file,'--json','--stdin','--incremental',path.join(root,'cache')],file,code,buffers);
+    assert.equal((await check()).ok,true);
+    buffers.set(lib,dep.replace('rounds * scale','unknown'));
+    assert.equal(path.resolve(root,(await check()).file),lib);
+    buffers.set(lib,dep);
+    assert.equal((await check()).ok,true);
+    assert.equal(fs.readFileSync(lib,'utf8'),'pub fn old() {}');
+    const request=service({binary,roots:[root],buffers});
+    const ask=(method,extra={})=>request(method,{textDocument:{uri:pathToFileURL(file).href},...extra});
+    const hints=await ask('inlayHint');
+    assert.deepEqual(hints.map(h=>h.label),[': Int','rounds:','scale:']);
+    const actions=await ask('codeAction',{position:{line:2,character:5},context:{diagnostics:[]}});
+    assert.equal(actions.filter(x=>x.kind==='refactor.rewrite').length,2);
+    buffers.set(file,'fn main() { scores::to }');
+    const items=await ask('completion',{position:{line:0,character:22}});
+    assert.equal(items.find(x=>x.label==='total').additionalTextEdits[0].newText,'import scores\n');
+    buffers.set(file,'fn main() {\n var i = 1\n i = 2\n}');
+    const edits=await ask('codeAction',{position:{line:1,character:3},context:{diagnostics:[]}});
+    assert.ok(!edits.some(x=>x.title.includes('immutable')));
+});

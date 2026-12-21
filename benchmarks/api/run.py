@@ -13,6 +13,7 @@ import shutil
 from statistics import median
 import subprocess
 import sys
+import threading
 from tempfile import TemporaryDirectory
 from time import perf_counter_ns
 
@@ -115,10 +116,19 @@ def measure(proc, port, route, expected, concurrency, count):
             raise ValueError('Incorrect HTTP response')
         return ns
     with ThreadPoolExecutor(concurrency) as pool:
+        if concurrency > 8:
+            # Force creation of the full worker pool before timing. Use
+            # a common starting gate on the first measured wave.
+            gate = threading.Barrier(concurrency, timeout=30)
+            list(pool.map(lambda _: gate.wait(), range(concurrency)))
+        def timed(i):
+            if concurrency > 8 and i < concurrency:
+                gate.wait()
+            return request(i)
         list(pool.map(request, range(16)))
         before = memory.memory_info().rss
         t = perf_counter_ns()
-        times = list(pool.map(request, range(count)))
+        times = list(pool.map(timed, range(count)))
         wall = perf_counter_ns()-t
         after = memory.memory_info().rss
     row = dict(route=route, clients=concurrency, samples_ns=times, wall_ns=wall,
@@ -194,8 +204,13 @@ def main(args):
                         assert profile == reference
                         cases['/profile'] = profile
                     for route, expected in cases.items():
-                        for clients in [1, 8]:
-                            row = measure(proc, port, route, expected, clients, args.samples)
+                        # Keep the longer confirmation series and language
+                        # controls comparable with the original 1/8-client suite.
+                        levels = [1, 8]
+                        if name in compilers and args.rounds == 4 and not args.balanced:
+                            levels.extend([32, 128])
+                        for clients in levels:
+                            row = measure(proc, port, route, expected, clients, max(args.samples, clients))
                             data['rows'].append(dict(name=name, round=round_number, **row))
         for name in compilers:
             data['allocations'][name] = allocations(servers[name+'-meter'],work)

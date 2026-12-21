@@ -316,11 +316,17 @@ fn bench(mut args: &[&str]) -> Result<()> {
     let mut cmd = cli()?;
     cmd.arg("build").arg("-o").arg(&bin);
     let mut count = 20;
+    let mut report = None;
     let mut json = false;
     let mut input = false;
     while let [first, tail @ ..] = args {
         args = tail;
         match *first {
+            "--report" if report.is_none() => {
+                let (path, tail) = args.split_first().ok_or_else(bad_args)?;
+                report = Some(PathBuf::from(path));
+                args = tail;
+            }
             "--samples" | "--target" => {
                 let (arg, tail) = args.split_first().ok_or_else(bad_args)?;
                 args = tail;
@@ -367,12 +373,29 @@ fn bench(mut args: &[&str]) -> Result<()> {
     sorted.sort_unstable();
     let median = (sorted[(count - 1) / 2] + sorted[count / 2]) / 2;
     let p95 = sorted[(count * 95).div_ceil(100) - 1];
+    let size = fs::metadata(&bin).map_err(|e| e.to_string())?.len();
+    let mut deviations: Vec<_> = times.iter().map(|n| n.abs_diff(median)).collect();
+    deviations.sort_unstable();
+    let mad = (deviations[(count - 1) / 2] + deviations[count / 2]) / 2;
+    let version = env!("CARGO_PKG_VERSION");
+    let os = env::consts::OS;
+    let arch = env::consts::ARCH;
+    let result = format!(
+        r#"{{"version":"{version}","os":"{os}","arch":"{arch}","bytes":{size},"build_ns":{build},"samples_ns":{times:?},"median_ns":{median},"p95_ns":{p95},"mad_ns":{mad}}}"#
+    );
+    if let Some(path) = report {
+        use std::io::Write;
+        let mut out = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+            .map_err(|e| path_error(&path, e))?;
+        writeln!(out, "{result}").map_err(|e| path_error(&path, e))?;
+    }
     if json {
-        println!(
-            r#"{{"build_ns":{build},"samples_ns":{times:?},"median_ns":{median},"p95_ns":{p95}}}"#
-        )
+        println!("{result}")
     } else {
-        println!("{count} runs, median {median} ns, p95 {p95} ns, build {build} ns")
+        println!("{count} runs, median {median} ns, p95 {p95} ns, MAD {mad} ns, build {build} ns, {size} bytes")
     }
     Ok(())
 }

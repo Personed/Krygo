@@ -297,3 +297,7 @@ def exercise(root):
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as temp:
         exercise(Path(temp))
+    # Exercise new direct programs on the local kernel and WebAssembly,
+    # then check the portable C11/Rust boundary with the same compiler.
+    import portable
+    portable.main()
