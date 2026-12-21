@@ -133,7 +133,7 @@ fn worker(items: &Expr, name: &str) -> String {
 // A returned constructor can take ownership of a same-block local if
 // the entire return reads it just once. Count uses even in operands that
 // borrow the value. On unrecognised control flow retain ordinary copies.
-fn returned(e: &Expr, previous: &[Stmt]) -> String {
+fn returned(e: &Expr, previous: &[Stmt], owned: &[String]) -> String {
     fn reads<'a>(e: &'a Expr, names: &mut Vec<&'a str>) -> bool {
         match &e.kind {
             Kind::Var(name) => {
@@ -147,12 +147,23 @@ fn returned(e: &Expr, previous: &[Stmt]) -> String {
             Kind::Variant(_, args) | Kind::Op(_, args) | Kind::Call(_, _, args) => {
                 args.iter().all(|v| reads(v, names))
             }
+            Kind::Match(subject, arms) => {
+                reads(subject, names)
+                    && arms.iter().all(|arm| match &arm.body {
+                        ArmBody::Value(v) => reads(v, names),
+                        ArmBody::Block(..) => false,
+                    })
+            }
             _ => false,
         }
     }
     if !matches!(
         e.kind,
-        Kind::Var(_) | Kind::Record(_) | Kind::Variant(..) | Kind::Op(Op::Push | Op::Put, _)
+        Kind::Var(_)
+            | Kind::Record(_)
+            | Kind::Variant(..)
+            | Kind::Op(Op::Push | Op::Put, _)
+            | Kind::Match(..)
     ) {
         return expr(e);
     }
@@ -162,12 +173,14 @@ fn returned(e: &Expr, previous: &[Stmt]) -> String {
     }
     names.sort_unstable();
     let mut moves = Vec::new();
-    for stmt in previous {
-        if let Stmt::Let(n, ..) = stmt {
-            let i = names.partition_point(|&x| x < n.as_str());
-            if names.get(i) == Some(&n.as_str()) && names.get(i + 1) != Some(&n.as_str()) {
-                moves.push(n.as_str());
-            }
+    let locals = previous.iter().filter_map(|s| match s {
+        Stmt::Let(n, ..) => Some(n),
+        _ => None,
+    });
+    for n in owned.iter().chain(locals) {
+        let i = names.partition_point(|&x| x < n.as_str());
+        if names.get(i) == Some(&n.as_str()) && names.get(i + 1) != Some(&n.as_str()) {
+            moves.push(n.as_str());
         }
     }
     value(e, &moves)
@@ -331,7 +344,17 @@ fn value(e: &Expr, moves: &[&str]) -> String {
             text
         }
         Kind::Match(subject, arms) => {
-            let mut s = format!("(match {} {{", expr(subject));
+            // A tag-only match need not materialize the payload. Otherwise
+            // consume a last-use owner or take an independent snapshot.
+            let input = if arms.iter().all(|a| match &a.pattern {
+                Pattern::Variant(_, names) => names.iter().all(|n| n == "_"),
+                _ => true,
+            }) {
+                place(subject)
+            } else {
+                value(subject, moves)
+            };
+            let mut s = format!("(match {input} {{");
             for arm in arms {
                 let pat = match &arm.pattern {
                     Pattern::Wildcard => "_".into(),
@@ -351,7 +374,10 @@ fn value(e: &Expr, moves: &[&str]) -> String {
                     }
                 };
                 let rhs = match &arm.body {
-                    ArmBody::Value(v) => expr(v),
+                    ArmBody::Value(v) => match &arm.pattern {
+                        Pattern::Variant(_, bindings) => returned(v, &[], bindings),
+                        _ => expr(v),
+                    },
                     ArmBody::Block(b, _) => match &arm.pattern {
                         Pattern::Variant(_, owned) => scoped_block(b, &[], owned),
                         _ => block(b),
@@ -381,6 +407,13 @@ fn builtin(op: Op, args: &[Expr], loc: &str, moves: &[&str]) -> String {
     use Op::*;
     let arg = |i: usize| value(&args[i], if matches!(op, Push | Put) { moves } else { &[] });
     let host = || place(&args[0]);
+    let key = || {
+        if args[1].ty == Ty::Text {
+            borrow(&args[1])
+        } else {
+            format!("&({})", arg(1))
+        }
+    };
     match op {
         Standard("text_join") if matches!(&args[0].kind, Kind::Items(xs) if !xs.is_empty()) => {
             // A literal list used only by join needs a stack slice of
@@ -418,7 +451,7 @@ fn builtin(op: Op, args: &[Expr], loc: &str, moves: &[&str]) -> String {
         Len if args[0].ty == Ty::Text => format!("(({}).chars().count() as i64)", host()),
         Len => format!("(({}).len() as i64)", host()),
         Get if matches!(args[0].ty, Ty::Map(..)) => {
-            format!("({}).get(&({})).cloned()", host(), arg(1))
+            format!("({}).get({}).cloned()", host(), key())
         }
         Get if lists::last(args) => format!("({}).last().cloned()", host()),
         Get => format!("sequence_get(&({}),{})", host(), arg(1)),
@@ -432,7 +465,7 @@ fn builtin(op: Op, args: &[Expr], loc: &str, moves: &[&str]) -> String {
         ),
         Remove => format!("{{let mut xs={}; xs.remove(&({})); xs}}", arg(0), arg(1)),
         Contains if matches!(args[0].ty, Ty::Map(..)) => {
-            format!("({}).contains_key(&({}))", host(), arg(1))
+            format!("({}).contains_key({})", host(), key())
         }
         Contains => format!("({}).contains(&({}))", host(), arg(1)),
         Keys => format!("({}).keys().cloned().collect::<Vec<_>>()", host()),
@@ -590,8 +623,8 @@ fn scoped_block(stmts: &[Stmt], functions: &[Function], owned: &[String]) -> Str
                 writeln!(out, "let {prefix}v_{n}: {} = {};", ty(&v.ty), expr(v))
             }
             Stmt::Set(n, v) => {
-                // Match subjects are evaluated by value. Only the direct
-                // arm owns its bindings, never an inner loop or branch.
+                // Only the direct scope owns its by-value parameters or
+                // pattern bindings, never an inner loop or branch.
                 if let Kind::Var(src) = &v.kind {
                     if owned.contains(src) && fusion::dead_after(&stmts[index + 1..], src, src) {
                         writeln!(out, "v_{n} = v_{src};").unwrap();
@@ -602,7 +635,7 @@ fn scoped_block(stmts: &[Stmt], functions: &[Function], owned: &[String]) -> Str
                     .unwrap_or_else(|| assignment(n, v));
                 writeln!(out, "{code}")
             }
-            Stmt::Return(v) => writeln!(out, "return {};", returned(v, &stmts[..index])),
+            Stmt::Return(v) => writeln!(out, "return {};", returned(v, &stmts[..index], owned)),
             Stmt::If(cond, a, b) => {
                 if let Some((name, choice)) = selected_adjustment(cond, a, b, 3) {
                     writeln!(
@@ -812,7 +845,12 @@ pub(crate) fn rust(mut program: Program, target: Target, mut out: String) -> Str
             }
         }
         write!(params, ") -> {}", ty(&s.result)).unwrap();
-        let body = scoped_block(&f.body, &program.functions, &[]);
+        // Generic parameters use the by-value ABI, even for collections.
+        let mut owned = Vec::new();
+        if !s.generics.is_empty() {
+            owned.extend(s.params.iter().map(|(name, _)| name.clone()));
+        }
+        let body = scoped_block(&f.body, &program.functions, &owned);
         let name = &s.name;
         let mut entry = format!("function_{name}");
         if expand_recursion(f) {

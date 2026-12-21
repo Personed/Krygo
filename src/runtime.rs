@@ -23,18 +23,6 @@ fn fail(message: impl Display) -> ! {
     std::process::exit(1)
 }
 
-// Keep malformed-trace diagnostics stable. A source location is only
-// meaningful when the program requests a different effect or value.
-#[cold]
-#[inline(never)]
-fn replay_mismatch(message: impl Display) -> ! {
-    eprintln!("krygo: {message}");
-    if let Some((line, col)) = EFFECT_SITE.get() {
-        eprintln!("at line {line}:{col}")
-    }
-    std::process::exit(1)
-}
-
 fn io_or_fail<T>(v: io::Result<T>) -> T {
     v.unwrap_or_else(|e| fail(e))
 }
@@ -160,6 +148,7 @@ enum Trace {
 struct Runtime {
     trace: RefCell<Trace>,
     index: Cell<usize>,
+    effect_site: Cell<Option<(usize, usize)>>,
     read_root: Option<PathBuf>,
     write_root: Option<PathBuf>,
     origins: Vec<String>,
@@ -197,23 +186,32 @@ fn decode(s: &str) -> Option<String> {
     String::from_utf8(bytes).ok()
 }
 
-thread_local! { static EFFECT_SITE:Cell<Option<(usize,usize)>>=const{Cell::new(None)}; }
 impl Runtime {
+    // Diagnostics belong to this runtime, including in nested task workers.
     #[inline]
     fn site<T>(&self, value: T, line: usize, col: usize) -> T {
-        if matches!(
-            *self.trace.borrow(),
-            Trace::Replay(_) | Trace::Playback { .. }
-        ) {
-            EFFECT_SITE.set(Some((line, col)));
-        }
+        self.effect_site.set(Some((line, col)));
         value
     }
+
+    // Keep malformed-trace diagnostics stable. A source location is only
+    // meaningful when the program requests a different effect or value.
+    #[cold]
+    #[inline(never)]
+    fn replay_mismatch(&self, message: std::fmt::Arguments<'_>) -> ! {
+        eprintln!("krygo: {message}");
+        if let Some((line, col)) = self.effect_site.get() {
+            eprintln!("at line {line}:{col}")
+        }
+        std::process::exit(1)
+    }
+
     // An argument-free process and a pure worker both start without grants.
     fn live() -> Self {
         Self {
             trace: RefCell::new(Trace::Live),
             index: Cell::new(0),
+            effect_site: Cell::new(None),
             read_root: None,
             write_root: None,
             origins: vec![],
@@ -311,6 +309,7 @@ impl Runtime {
         Self {
             trace: RefCell::new(trace),
             index: Cell::new(0),
+            effect_site: Cell::new(None),
             read_root,
             write_root,
             origins,
@@ -332,7 +331,7 @@ impl Runtime {
                 Self::record_value(trace, kind, &value);
                 value
             }
-            _ => Self::replay_value(trace, id, kind),
+            _ => self.replay_value(trace, id, kind),
         }
     }
 
@@ -354,14 +353,14 @@ impl Runtime {
     // closure used for a live read.
     #[cold]
     #[inline(never)]
-    fn replay_value(trace: &mut Trace, id: usize, kind: &str) -> String {
+    fn replay_value(&self, trace: &mut Trace, id: usize, kind: &str) -> String {
         match trace {
             Trace::Playback { data, offset } if TASK_TRACES => {
                 let (tag, frame) = data[*offset..]
                     .split_once('\t')
                     .unwrap_or_else(|| fail(format_args!("missing worker event {id} ({kind})")));
                 if tag != kind {
-                    replay_mismatch(format_args!(
+                    self.replay_mismatch(format_args!(
                         "worker replay mismatch at event {id}: expected {kind}"
                     ))
                 }
@@ -384,7 +383,7 @@ impl Runtime {
                     .split_once('\t')
                     .unwrap_or_else(|| fail(format_args!("malformed trace event {id}")));
                 if tag != kind {
-                    replay_mismatch(format_args!(
+                    self.replay_mismatch(format_args!(
                         "replay mismatch at event {id}: program requested {kind}"
                     ));
                 }
@@ -415,7 +414,7 @@ impl Runtime {
             Err(e) => format!("{request}-{e}"),
         });
         let value = entry.strip_prefix(&request).unwrap_or_else(|| {
-            replay_mismatch(format_args!(
+            self.replay_mismatch(format_args!(
                 "replay mismatch at event {}: {kind} arguments changed",
                 self.index.get()
             ))
@@ -431,7 +430,7 @@ impl Runtime {
 
     fn output(&self, s: String) {
         if !matches!(*self.trace.borrow(), Trace::Live) && self.event("out", || s.clone()) != s {
-            replay_mismatch(format_args!(
+            self.replay_mismatch(format_args!(
                 "output mismatch at event {}",
                 self.index.get()
             ));
@@ -451,7 +450,7 @@ impl Runtime {
         .unwrap_or_else(|_| fail("invalid timestamp in trace"))
     }
     fn finish(&self) {
-        EFFECT_SITE.set(None);
+        self.effect_site.set(None);
         if !self.event("end", String::new).is_empty() {
             fail("invalid trace terminator");
         }

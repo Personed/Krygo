@@ -173,6 +173,13 @@ impl JsonReader<'_> {
         self.expect("\"")?;
         let mut s = String::new();
         loop {
+            // Quotes, escapes and controls are ASCII. Both ends of a plain
+            // run are therefore UTF-8 boundaries, even for multibyte text.
+            let start = self.pos;
+            while matches!(self.byte(), Some(b) if b >= b' ' && b != b'"' && b != b'\\') {
+                self.pos += 1;
+            }
+            s.push_str(&self.source[start..self.pos]);
             match self.next_char()? {
                 '"' => return Ok(s),
                 '\\' => s.push(match self.next_char()? {
@@ -185,8 +192,7 @@ impl JsonReader<'_> {
                     'u' => self.unicode()?,
                     _ => return Err(self.error("invalid escape")),
                 }),
-                c if c < ' ' => return Err(self.error("unescaped control character")),
-                c => s.push(c),
+                _ => return Err(self.error("unescaped control character")),
             }
         }
     }

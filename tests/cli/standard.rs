@@ -122,6 +122,12 @@ fn json_is_strict_bounded_and_round_trips_native_values() {
         for i in 0..20 {data=data+data}
         assert(!json::parse(data+"x").is_ok())
         assert(!json::stringify(Json::String(data)).is_ok())
+    }
+    test "plain UTF-8 runs keep escape boundaries and byte offsets" {
+        let parsed=json::parse("\"🏁ação\\n東京\\u00e9!\"")
+        assert_eq(parsed.unwrap_or(Json::Null),Json::String("🏁ação\n東京é!"))
+        assert_eq(json::parse("\"é\n\""),Err("JSON at byte 4: unescaped control character"))
+        assert_eq(json::parse("\"🏁"),Err("JSON at byte 5: unterminated string"))
     }"#,
     );
     p.ok(&["test"]);

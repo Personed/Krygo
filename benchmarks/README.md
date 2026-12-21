@@ -1,6 +1,6 @@
 # Comparing Krygo with Kotlin, Rust, Python, Go and C++
 
-The [1.2 candidate report](results/v1.2.0/README.md) compares the compiler, generated programs and Vértice with 1.1.0. The four-round API run exercises both versions at 1, 8, 32 and 128 clients. The 12-round confirmation covers 1, 8 and 32 clients. The balanced Windows run and other language controls retain 1 and 8. The [separate connection reuse experiment](results/v1.2.0/keepalive.py) checks that a single HTTP/1.1 client keeps its socket.
+The [1.2 candidate report](results/v1.2.0/README.md) compares the compiler, generated programs and Vértice with 1.1.0. The four-round API run exercises both versions at 1, 8, 32 and 128 clients. The 12-round confirmation repeats all four levels. The balanced Windows run and other language controls retain 1 and 8. The [separate connection reuse experiment](results/v1.2.0/keepalive.py) checks that a single HTTP/1.1 client keeps its socket.
 
 [Published results and raw samples](results/README.md) · [Runner](run.py) · [Compiler CI](https://github.com/Personed/Krygo/actions/workflows/ci.yml)
 

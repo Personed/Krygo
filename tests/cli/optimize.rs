@@ -43,6 +43,38 @@ fn map_updates_read_the_original_before_insertion() {
 }
 
 #[test]
+fn match_returns_preserve_live_inputs_and_repeated_payloads() {
+    let p = Project::new(
+        r#"
+        fn require<T>(item:Option<T>)->Result<T,String> {
+            return match item { Some(value)=>Ok(value), None=>Err("missing") }
+        }
+        fn duplicate<T>(item:Option<T>)->List<T> {
+            return match item { Some(value)=>[value,value], None=>[] }
+        }
+        fn again<T>(item:Option<T>)->Option<T> {
+            return match item { Some(value)=>item, None=>None }
+        }
+        fn present(item:Option<List<String>>)->Bool {
+            return match item { Some(_)=>true, None=>false }
+        }
+        fn key()->String uses Console { print("key") return "ação" }
+        fn main() uses Console {
+            let table={"ação":["🏁","á"]}
+            assert(contains(table,key()))
+            let item=table[key()]
+            assert(present(item))
+            assert_eq(require(item).unwrap_or([]),["🏁","á"])
+            assert_eq(again(item),item)
+            assert_eq(duplicate(item),[["🏁","á"],["🏁","á"]])
+            assert(!require(table["missing"]).is_ok())
+        }
+    "#,
+    );
+    assert_eq!(success(built(&p)), "key\nkey\n");
+}
+
+#[test]
 fn checked_operations_keep_the_original_diagnostic_in_optimized_builds() {
     let cases = [
         ("fn main(){\nvar a={1:9223372036854775807}\na=put(a,1,a[1].unwrap_or(0)+1)\n}", '+'),
