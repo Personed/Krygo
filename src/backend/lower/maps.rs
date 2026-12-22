@@ -41,34 +41,49 @@ impl Lower<'_> {
         if !matches!(&args[0].kind,Kind::Var(n) if n == name) {
             return Ok(false);
         }
-        let updated = self.edit_map(dest, args, true, out)?;
+        let updated = self.edit_map(dest, args, Some(name), out)?;
         out.push(Step::Copy(dest, updated));
         Ok(true)
     }
 
     pub(super) fn change_map(&mut self, map: Slot, args: &[Expr], out: &mut Block) -> Result<Slot> {
-        self.edit_map(map, args, false, out)
+        self.edit_map(map, args, None, out)
     }
 
     fn edit_map(
         &mut self,
         map: Slot,
         args: &[Expr],
-        assignment: bool,
+        binding: Option<&str>,
         out: &mut Block,
     ) -> Result<Slot> {
         let key = self.value(&args[1], out)?;
-        // Neither search nor mutation may consume the original map before
-        // the key and value finish evaluating, including a failing '?'.
-        let value = if let Some(v) = args.get(2) {
-            self.value(v, out)?
+        let update = match (binding, args.len()) {
+            (Some(name), 3) => ir::map_update(name, args),
+            _ => None,
+        };
+        let (value, pos) = if let Some((fallback, op, rhs)) = update {
+            // The same pure key indexes the same map. Keep the position of
+            // both hits and misses. The eager fallback and RHS can still
+            // observe the old map or return early before the edit.
+            let mut b = self.builder(out);
+            let pos = b.search(map, key, &args[1].ty);
+            let (found, old) = b.map_value_at(map, pos);
+            let default = self.value(fallback, out)?;
+            let left = self.builder(out).select(found, old, default);
+            let right = self.value(rhs, out)?;
+            (self.builder(out).calc(left, op, right), pos)
         } else {
-            self.literal(0, out)
+            let value = if let Some(v) = args.get(2) {
+                self.value(v, out)?
+            } else {
+                self.literal(0, out)
+            };
+            (value, self.builder(out).search(map, key, &args[1].ty))
         };
         let mut b = self.builder(out);
-        let pos = b.search(map, key, &args[1].ty);
         let put = b.lit(i64::from(args.len() == 3));
-        let private = b.lit(i64::from(assignment));
+        let private = b.lit(i64::from(binding.is_some()));
         Ok(b.call(Routine::Edit, &[map, key, value, pos, put, private]))
     }
 
@@ -132,6 +147,9 @@ impl Builder<'_> {
     }
     pub(super) fn map_lookup(&mut self, map: Slot, key: Slot, ty: &Ty) -> (Slot, Slot) {
         let pos = self.search(map, key, ty);
+        self.map_value_at(map, pos)
+    }
+    fn map_value_at(&mut self, map: Slot, pos: Slot) -> (Slot, Slot) {
         let value = self.lit(0);
         let found = self.calc(pos, ">=", value);
         self.when(found, |b| {
@@ -268,4 +286,34 @@ impl Builder<'_> {
         });
         view
     }
+}
+
+#[test]
+fn direct_map_updates_search_once_only_for_matching_pure_keys() {
+    let source = r#"
+        fn key() -> Int uses Console { print(7) return 7 }
+        fn main() uses Console {
+            var m: Map<Int, Int> = {}
+            let k = 7
+            m = put(m, k, m[k].unwrap_or(1) + 2)
+            m = put(m, 9, m[7].unwrap_or(0) + 1)
+            m = put(m, key(), m[key()].unwrap_or(0) - 1)
+        }
+    "#;
+    let (module, access) =
+        crate::project::collect("main.kg", source, &[], &mut |_| unreachable!()).unwrap();
+    let program = crate::check::validate(&module, access, Target::Application).unwrap();
+    let unit = lower(&program, Target::Application, Backend::Native).unwrap();
+    let mut searches = 0;
+    let mut counts = vec![];
+    for step in &unit.functions[unit.entry.unwrap()].body {
+        if let Step::Call(_, id, _) = step {
+            match unit.functions[*id].name.as_str() {
+                "$direct_Search(false)" => searches += 1,
+                "$direct_Edit" => counts.push(std::mem::take(&mut searches)),
+                _ => {}
+            }
+        }
+    }
+    assert_eq!(counts, [1, 2, 2]);
 }

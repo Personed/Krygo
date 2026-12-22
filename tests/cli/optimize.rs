@@ -40,6 +40,7 @@ fn map_updates_read_the_original_before_insertion() {
     let expected = "100\n10\n7\n2\n4\n3\n";
     assert_eq!(success(built(&p)), expected);
     assert_eq!(p.ok(&["run", "--target", "host"]), expected);
+    assert_eq!(p.ok(&["run", "--target", "native"]), expected);
 }
 
 #[test]
