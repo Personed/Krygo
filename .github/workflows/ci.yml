@@ -133,6 +133,12 @@ jobs:
         run: |
           python benchmarks/compare_host.py --baseline target/host-base --rust-cases fib map --samples 60 --out target/regressions/base
           cat target/regressions/base/summary.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Confirm C11 collector performance on an independent Linux runner
+        if: github.event_name == 'pull_request' && runner.os == 'Linux'
+        run: |
+          python benchmarks/compare_host.py --baseline target/host-base --host-cases gc --samples 60 --out target/regressions/gc
+          python benchmarks/regressions.py target/regressions/gc
+          cat target/regressions/gc/summary.md >> "$GITHUB_STEP_SUMMARY"
       - name: Check out the reference before the 0.9.2 regressions
         if: github.event_name == 'pull_request' && runner.os == 'Linux'
         uses: actions/checkout@v4
@@ -258,6 +264,9 @@ jobs:
           target/release/krygo fmt --check benchmarks
           python -m unittest discover -s benchmarks
           python -X utf8 benchmarks/results/v1.3.0/verify.py
+          if test -f benchmarks/results/v1.3.0/final-check/sources.json; then
+            python -X utf8 benchmarks/results/v1.3.0/final_check.py
+          fi
           python benchmarks/run.py
           cat target/benchmarks/summary.md >> "$GITHUB_STEP_SUMMARY"
       - name: Check out the comparison revision for paired C11 measurements

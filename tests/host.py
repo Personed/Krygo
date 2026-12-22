@@ -331,6 +331,42 @@ fn main() uses Console {
         assert hits > 0 and peak <= reserved <= peak + 128 * 1024 and cached == 0, stats
         print(f"{case} verified. {stats.strip()}")
 
+    # Exercise relinking with live and dead objects interleaved in the heap.
+    # Packets nest reusable small objects and arrays too large for the cache.
+    # The oldest retained objects must survive repeated sweeps and reuse.
+    (root / "relink.kg").write_text("""
+struct Packet {
+    payload: Array<Int, 64>,
+    label: String
+}
+fn packet(i:Int) -> Packet {
+    return Packet(payload: [i; 64], label: str(i))
+}
+fn main() {
+    var retained: List<Packet> = []
+    for i in 0..2000 {
+        let temporary = packet(i + 10000)
+        if i % 47 == 0 {
+            retained = push(retained, packet(i))
+        }
+        assert_eq(temporary.payload[63], Some(i + 10000))
+        assert_eq(temporary.label, str(i + 10000))
+    }
+    assert_eq(len(retained), 43)
+    for i in 0..43 {
+        let p = retained[i].unwrap_or(packet(-1))
+        assert_eq(p.payload[0], Some(i * 47))
+        assert_eq(p.payload[63], Some(i * 47))
+        assert_eq(p.label, str(i * 47))
+    }
+}
+""", encoding="utf-8")
+    app, _ = build("relink.kg", "relink", "host")
+    out, stats = run(app)
+    assert not out and "live=0 " in stats and " cached=0" in stats, (out, stats)
+    assert int(re.search(r"collections=(\d+)", stats)[1]) > 10, stats
+    assert int(re.search(r"reused=(\d+)", stats)[1]) > 0, stats
+
     mixed = ROOT / "benchmarks/host/utf8.kg"
     out, _ = run(CLI, "test", mixed, "--target", "host")
     assert out.endswith("1 passed\n"), out

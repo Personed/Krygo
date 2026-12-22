@@ -24,7 +24,7 @@ FOLLOW_UP = Snapshot(HERE / "follow-up", "cc324ff7339da9ff68bcf05892dc0a22b013e8
                      "ab258e1fde1593926dbbf2201690abf99b9d6fd8", 50963642673)
 
 
-def entries(system):
+def entries(system, focused=False):
     suffix = PLATFORMS[system]
     yield "build.json", "krygo-" + suffix, "build.json"
     yield "replica.json", "replica-" + suffix, "build.json"
@@ -46,6 +46,8 @@ def entries(system):
             yield f"{suite}/{report}", "krygo-lists-" + suffix, f"{suite}/{report}"
         if system == "linux":
             yield "fib-map/" + report, "krygo-regressions-linux-x64", "base/" + report
+            if focused:
+                yield "gc-repeat/" + report, "krygo-regressions-linux-x64", "gc/" + report
         for suite in ("host", "rust", "native", "tools", "vertice"):
             source = report if suite == "host" else f"{suite}/{report}"
             archive = "krygo-c11-" + suffix
@@ -55,7 +57,7 @@ def entries(system):
             yield f"{suite}/{report}", archive, source
 
 
-def package(folder, snapshot=INITIAL):
+def package(folder, snapshot=INITIAL, focused=False):
     output = snapshot.folder
     artifacts = {}
     for file in folder.glob("*.json"):
@@ -71,7 +73,7 @@ def package(folder, snapshot=INITIAL):
     manifest = dict(run=snapshot.run, head=snapshot.head, baseline=BASE, merge=snapshot.merge, archives={}, files={})
     bundles = {}
     for system in PLATFORMS:
-        for name, archive, entry in entries(system):
+        for name, archive, entry in entries(system, focused):
             meta = artifacts[archive]
             path = folder / f"{meta['id']}.zip"
             if archive not in manifest["archives"]:

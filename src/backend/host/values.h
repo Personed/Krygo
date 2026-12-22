@@ -42,7 +42,7 @@ typedef struct Frame {
     size_t count;
 } Frame;
 static Frame *roots;
-static Object *heap, *pending;
+static Object *heap;
 static size_t live, peak, cycles, threshold = 32768;
 /* Keep recently used size classes and one detached text buffer. Object
  * headers track physical size separately from logical element counts. */
@@ -105,22 +105,26 @@ static __attribute__((noinline)) V object(int kind, size_t len, size_t payload) 
     if (reserved>reserved_peak) reserved_peak=reserved;
     return (V){.kind=kind, .obj=p};
 }
-static void mark(V v) {
-    if (v.kind < KG_STRING || v.obj->marked) return;
-    v.obj->marked = true;
-    if (v.kind==KG_STRING) return; /* Leaves have no children. */
-    v.obj->gray = pending;
-    pending = v.obj;
+static Object *mark(const V *v, Object *pending) {
+    if (v->kind < KG_STRING || v->obj->marked) return pending;
+    Object *p=v->obj;
+    p->marked = true;
+    if (v->kind==KG_STRING) return pending; /* Leaves have no children. */
+    p->gray = pending;
+    return p;
 }
-static __attribute__((cold)) void collect(void) {
+/* Keep the tracing and sweep loops optimized for speed even though polls
+ * rarely enter them. GCC's cold attribute otherwise favors code size. */
+static __attribute__((noinline)) void collect(void) {
     clock_t start=profile_gc ? clock() : 0;
     size_t before=live;
+    Object *pending=NULL;
     for (Frame *f = roots; f; f = f->parent)
-        for (size_t i=0; i<f->count; i++) mark(f->slots[i]);
+        for (size_t i=0; i<f->count; i++) pending=mark(&f->slots[i],pending);
     while (pending) {
         Object *p = pending;
         pending = p->gray;
-        for (size_t i=0; i<p->len; i++) mark(p->data[i]);
+        for (size_t i=0; i<p->len; i++) pending=mark(&p->data[i],pending);
     }
     /* There are only 33 size classes. Expire the cold lists directly
      * instead of maintaining another index of nonempty classes. */
@@ -136,14 +140,19 @@ static __attribute__((cold)) void collect(void) {
             free(p);
         }
     }
+    /* Walk the original chain once, relinking only survivors. In particular,
+     * a long run of dead objects no longer updates the preceding link on
+     * every iteration. Keep survivors in order and terminate the chain
+     * before the next allocation or safe point. */
     Object **link = &heap;
-    while (*link) {
-        Object *p = *link;
+    Object *p=heap;
+    while (p) {
+        Object *next=p->next;
         if (p->marked) {
             p->marked = false;
+            *link=p;
             link = &p->next;
         } else {
-            *link = p->next;
             live -= p->bytes;
             size_t payload=p->bytes-sizeof(Object);
             if (roots && payload<=SMALL_PAYLOAD && cached+p->bytes<=CACHE_LIMIT-SCRATCH_LIMIT) {
@@ -153,7 +162,9 @@ static __attribute__((cold)) void collect(void) {
                 cached+=p->bytes;
             } else free(p);
         }
+        p=next;
     }
+    *link=NULL;
     cycles++;
     /* Give a mostly live heap extra room to avoid scanning it too often. */
     size_t room=live>before/2 ? live/2 : live/4;
@@ -167,7 +178,7 @@ static __attribute__((cold)) void collect(void) {
         }
     }
 }
-static void poll_heap(void) { if (live >= threshold) collect(); }
+static void poll_heap(void) { if (__builtin_expect(live >= threshold, 0)) collect(); }
 static V leave(Frame *frame, V result) {
     if (frame) roots = frame->parent;
     return result;

@@ -158,6 +158,9 @@ impl Context<'_> {
                 {
                     return Err(args[2].1.at.error("E091","expected a handler (HttpRequest) -> HttpReply or HttpResponse without Listen"));
                 }
+                // Both HTTP control operations require Clock; the checker
+                // propagates effects through every call in the handler.
+                let control = f.effects.contains(&Effect::Clock);
                 for e in f.effects {
                     self.effect(n, e)?
                 }
@@ -172,6 +175,7 @@ impl Context<'_> {
                             "http::serve_keep_alive" => "Persistent",
                             _ => "Once",
                         },
+                        control,
                     ),
                 ))
             }

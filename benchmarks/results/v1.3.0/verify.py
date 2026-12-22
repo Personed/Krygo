@@ -280,14 +280,14 @@ def geometric_change(series):
     return 100 * math.expm1(sum(math.log(float(r[7]) / float(r[6])) for r in series) / len(series))
 
 
-def unpack(root, snapshot):
+def unpack(root, snapshot, focused=False):
     manifest = json.loads((snapshot.folder / "sources.json").read_bytes())
     assert (manifest["run"], manifest["head"], manifest["merge"], manifest["baseline"]) == (
         snapshot.run, snapshot.head, snapshot.merge, BASE)
     expected = {}
     for system in SYSTEMS:
         with ZipFile(snapshot.folder / (system + ".zip")) as z:
-            members = list(entries(system))
+            members = list(entries(system, focused))
             assert sorted(z.namelist()) == sorted(name for name, _, _ in members)
             for name, archive, entry in members:
                 raw = z.read(name)

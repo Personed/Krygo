@@ -26,5 +26,6 @@ panic = "abort"
 # Keep the compiler compact without forcing an optimized build of sha2
 # on the critical path before build.rs can start.
 [profile.release.package.krygo]
+codegen-units = 16
 opt-level = "s"
 strip = true

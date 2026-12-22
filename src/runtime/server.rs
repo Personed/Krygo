@@ -565,7 +565,13 @@ impl Runtime {
     fn http_shutdown(&self) -> bool {
         self.reply_buffers.deadline.get().is_some() && !self.reply_buffers.stopping.replace(true)
     }
-    fn serve(&self, addr: String, limit: i64, handler: Handler) -> Result<i64, String> {
+    fn serve(
+        &self,
+        addr: String,
+        limit: i64,
+        handler: Handler,
+        control: bool,
+    ) -> Result<i64, String> {
         if limit < 0 {
             return Err("expected a non-negative request count".into());
         }
@@ -604,6 +610,11 @@ impl Runtime {
             eprintln!("krygo: listening on {}://{local}", self.transport.scheme());
             Ok(String::new())
         })?;
+        // Cancellation and shutdown are cooperative Clock effects. A
+        // checked callback without Clock cannot observe a handler deadline.
+        // Retain configuration validation, but avoid a clock read on every
+        // request (especially QueryPerformanceCounter on Windows).
+        let handler_time = control.then_some(handler_time);
         // Specialize framing and connection management once per listener.
         // Ordinary serve never needs a pipeline, idle reads or chunk parsing.
         let result = match handler {
@@ -622,7 +633,7 @@ impl Runtime {
         mut pool: Option<HttpPool>,
         limit: i64,
         handler: Handler,
-        handler_time: Duration,
+        handler_time: Option<Duration>,
     ) -> Result<i64, String> {
         let server_site = self.effect_site.get();
         let live = matches!(*self.trace.borrow(), Trace::Live);
@@ -722,9 +733,9 @@ impl Runtime {
                             s.split(',').any(|x| x.trim().eq_ignore_ascii_case("close"))
                         });
                     wire = data;
-                    self.reply_buffers
-                        .deadline
-                        .set(Some(Instant::now() + handler_time));
+                    if let Some(time) = handler_time {
+                        self.reply_buffers.deadline.set(Some(Instant::now() + time));
+                    }
                     match handler {
                         Handler::Once(route) | Handler::Persistent(route) => {
                             let reply = route(self, &request);
@@ -849,7 +860,9 @@ impl Runtime {
             if wire.capacity() > HEADER_LIMIT {
                 wire = String::new()
             }
-            self.reply_buffers.deadline.set(None);
+            if handler_time.is_some() {
+                self.reply_buffers.deadline.set(None);
+            }
             served += 1;
             if self.reply_buffers.stopping.get() {
                 break;

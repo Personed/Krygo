@@ -279,14 +279,14 @@ fn value(e: &Expr, moves: &[&str]) -> String {
                 worker(items, n)
             )
         }
-        Kind::Serve(addr, count, n, mode) => {
+        Kind::Serve(addr, count, n, mode, control) => {
             let f = if *mode == "Stream" {
                 format!("|ctx,req,i|function_{n}(ctx,req,i)")
             } else {
                 format!("|ctx,req|function_{n}(ctx,req).into()")
             };
             format!(
-                "rt.serve({},rt.site({},{loc}),Handler::{mode}({f}))",
+                "rt.serve({},rt.site({},{loc}),Handler::{mode}({f}),{control})",
                 expr(addr),
                 expr(count)
             )
