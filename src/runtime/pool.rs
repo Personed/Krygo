@@ -258,7 +258,7 @@ impl HttpPool {
                                     && !session.reused
                                     && !self.streaming
                                     && self.waiting.len() + self.idle.len() < self.capacity
-                                    && io.start.elapsed() < Duration::from_millis(1) =>
+                                    && io.start.elapsed() < Duration::from_millis(2) =>
                             {
                                 self.waiting.push_back(session);
                                 return Ok(None);
@@ -450,10 +450,15 @@ impl HttpPool {
         let active_wait = Duration::from_micros(250);
         let mut fast_until = Instant::now() + active_wait;
         let mut completed = self.events.try_recv().ok();
-        // Avoid opening the whole backlog before serving ready clients.
-        // Prefetch up to four waves of work, then give waiting requests
-        // priority. New clients still get turns during long pipelines.
-        let burst = self.capacity.min(self.worker_limit * 4);
+        // Winsock can complete a burst of connections before any client
+        // starts sending. Keep only one wave of speculative work for
+        // plaintext keep-alive, so early sessions can make progress.
+        let fair_accept = cfg!(windows)
+            && self.extended
+            && !self.streaming
+            && matches!(transport, Transport::Off);
+        let waves = if fair_accept { 1 } else { 4 };
+        let burst = self.capacity.min(self.worker_limit * waves);
         'poll: loop {
             if let Some((id, event)) = completed.take() {
                 #[cfg(not(windows))]
@@ -491,7 +496,13 @@ impl HttpPool {
                         session
                     }
                     None => {
-                        if self.idle.len() >= burst && Instant::now() < fast_until {
+                        // Give a lone recent writer a short chance to
+                        // follow up. Use the original parking time so an
+                        // idle socket cannot keep delaying the backlog.
+                        let follow_up = fair_accept
+                            && self.idle.len() == 1
+                            && self.idle[0].0.elapsed() < Duration::from_micros(100);
+                        if follow_up || (self.idle.len() >= burst && Instant::now() < fast_until) {
                             break;
                         }
                         let block = self.free.len() == self.worker_limit && self.idle.is_empty();

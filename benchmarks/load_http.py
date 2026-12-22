@@ -7,8 +7,6 @@ import ssl
 import subprocess
 from time import perf_counter_ns
 
-import psutil
-
 SERVICE = '''import std::http
 fn answer(req: HttpRequest) -> HttpReply {
     if req.headers["authorization"].unwrap_or("") != "Bearer test-only" {
@@ -56,6 +54,7 @@ def certificate(work):
 
 @contextmanager
 def server(binary, label, args):
+    import psutil
     env = {k: v for k, v in os.environ.items() if not k.startswith("KRYGO_HTTP_")}
     if label == "after":
         env.update(CONFIG)
