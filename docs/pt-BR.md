@@ -14,7 +14,7 @@ Compile a candidata com `cargo build --release --locked`. O executável fica em 
 - Defina `KRYGO_HTTP_WORKERS=4` para atender conexões concorrentes. Os handlers continuam em ordem, com fila limitada e prazo de inatividade configurável. O [exemplo de autenticação](../examples/guard.kg) usa uma permissão específica para ler a variável de ambiente do token.
 - A biblioteca padrão ganhou datas, temporizadores, caminhos, bytes, codificações e registros estruturados. Nos geradores diretos, strings dinâmicas e listas usam uma área de 64 MiB que recupera temporários em retornos escalares e laços compatíveis. Para serviços de longa duração, consulte as [opções de runtime](backends.md).
 
-Veja o [guia da 1.3](1.3.md) e a [metodologia de medição](../benchmarks/scale.md).
+Veja o [guia da 1.3](1.3.md), os [resultados em Linux, Windows e macOS](../benchmarks/results/v1.3.0/README.md) e a [metodologia de medição](../benchmarks/scale.md).
 
 ## Krygo 1.2.0
 
