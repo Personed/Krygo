@@ -799,7 +799,9 @@ pub(crate) fn runtime_sources(access: &crate::project::Access) -> String {
         out.push_str("const TASK_TRACES: bool = false;\ntype WorkerDeadline = ();\n");
         out.push_str("#[derive(Clone, Debug, PartialEq)] struct Data_Task<T>(std::marker::PhantomData<T>);\n");
     }
-    if access.imports_standard("env") || access.imports_standard("time") {
+    let env = access.imports_standard("env");
+    writeln!(out, "const ENV_GRANTS: bool = {env};").unwrap();
+    if env || access.imports_standard("time") {
         out.push_str(&source!("standard.rs"));
     }
     if access.imports_standard("path")

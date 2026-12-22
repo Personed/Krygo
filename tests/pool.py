@@ -159,6 +159,26 @@ def idle_limits(app):
             drain(second, server, 2)
 
 
+def fragmented_reuse(app):
+    # A peer can become readable with a partial header, or a whole
+    # pipeline. Keep the same socket across both transitions.
+    with serve(app, workers=1) as (server, address):
+        with closing(client(address)) as peer:
+            assert request(peer, "/initial") == b"/initial|"
+            sock = peer.sock
+            with sock.makefile("rb") as stream:
+                sock.sendall(b"POST /fragment HTTP/1.1\r\nHost: test\r\nContent-Len")
+                time.sleep(0.05)
+                body = b"x" * 8192
+                sock.sendall(b"gth: 8192\r\n\r\n" + body +
+                             b"GET /final HTTP/1.1\r\nHost: test\r\nConnection: close\r\n\r\n")
+                replies = stream.read()
+            assert replies.count(b"200 OK") == 2, replies[:200]
+            assert b"/fragment|" + body + b"HTTP" in replies and replies.endswith(b"/final|")
+        with closing(client(address)) as last:
+            drain(last, server, 4)
+
+
 def saturation(app):
     with serve(app, workers=1, queue=1) as (server, address):
         endpoint = ("127.0.0.1", address)
@@ -215,6 +235,7 @@ if __name__ == "__main__":
         app = build(Path(tmp), APP)
         invalid_settings(app)
         idle_limits(app)
+        fragmented_reuse(app)
         saturation(app)
         for record in (False, True):
             persistent(app, record)

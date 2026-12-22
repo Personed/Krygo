@@ -139,6 +139,21 @@ fn main() uses Console, Clock, FileRead {
         full = run(*direct, "--step", data=b"bad\n\nc\n")
         assert full.stdout == live and b"verified (7 events)" in full.stderr
         assert b"unknown replay command" in full.stderr and b"event 3" not in full.stderr
+        # A command can span input buffers. Ignore its entire invalid line,
+        # then accept a CRLF step and a final command without a newline.
+        commands = run(*direct, "--step", data=b"c" * 32768 + b"\n\r\nq")
+        assert commands.stdout == b"start\n" and b"stopped after 1 event" in commands.stderr
+        assert commands.stderr.count(b"unknown replay command") == 1
+        if target == "rust":
+            for bad in ["+1", "0", "-1", "1x", "18446744073709551616"]:
+                run(*direct, "--until", bad, fail=True)
+            # Programs without network and environment imports must still
+            # validate the corresponding grants at startup.
+            for flag, value in [("--allow-env", "1BAD"), ("--allow-env", "X="),
+                                ("--allow-net", "http://example.com/"),
+                                ("--allow-net", "http://example.com?key"),
+                                ("--allow-net", "http://example.com:0")]:
+                assert flag.encode() in run(app, flag, value, fail=True).stderr
         for path, n, loc in [("different.ktr", "4", b"line 6:"), ("output.ktr", "7", b"line 9:")]:
             run(app, "--replay", path, "--until", str(int(n) - 1))
             mismatch = run(app, "--replay", path, "--until", n, fail=True)

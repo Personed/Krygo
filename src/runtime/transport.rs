@@ -146,8 +146,9 @@ impl Deadline {
 impl io::Read for Deadline {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         // On Winsock a shutdown on a duplicated handle does not reliably
-        // interrupt an outstanding synchronous recv. Park only for absent
-        // bytes, keeping the original absolute deadline across fragments.
+        // interrupt an outstanding synchronous recv. A timed park can cost
+        // a full scheduler tick even when data arrives almost immediately.
+        // Yield briefly before parking, once per request, not per fragment.
         #[cfg(windows)]
         if let Some(stop) = &self.stop_reading {
             self.socket.set_nonblocking(true)?;
@@ -159,7 +160,11 @@ impl io::Read for Deadline {
                 let left = self.remaining()?;
                 match self.socket.read(buf) {
                     Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
-                        std::thread::park_timeout(left.min(Duration::from_millis(1)));
+                        if request_time() - left < Duration::from_millis(2) {
+                            std::thread::yield_now();
+                        } else {
+                            std::thread::park_timeout(left.min(Duration::from_millis(1)));
+                        }
                     }
                     result => return result,
                 }

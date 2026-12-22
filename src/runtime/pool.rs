@@ -277,7 +277,7 @@ impl HttpPool {
         Ok(())
     }
 
-    fn wake_idle(&mut self) {
+    fn wake_idle(&mut self, bytes: &mut [u8; 4096]) {
         // Rotate a bounded batch so a burst of N peers does not require
         // N socket probes for every dispatched response.
         for _ in 0..self.idle.len().min(8) {
@@ -285,7 +285,19 @@ impl HttpPool {
             if since.elapsed() >= self.idle_time {
                 continue;
             }
-            match session.stream.socket().peek(&mut [0]) {
+            // Read once if a plain socket can dispatch immediately. Leave
+            // queued bytes in the kernel until a worker is free, and let
+            // rustls consume encrypted records itself.
+            let ready = match &mut session.stream {
+                Connection::Plain(io) if self.waiting.is_empty() && !self.free.is_empty() => {
+                    io.socket.read(bytes).map(|n| {
+                        session.carry.extend_from_slice(&bytes[..n]);
+                        n
+                    })
+                }
+                _ => session.stream.socket().peek(&mut [0]),
+            };
+            match ready {
                 Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
                     self.idle.push_back((since, session))
                 }
@@ -357,7 +369,12 @@ impl HttpPool {
     ) -> Result<(HttpSession, HttpFrame), String> {
         // A local client often issues another request just after reading
         // its response. Give it a short turn before the first timed wait.
-        let fast_until = Instant::now() + Duration::from_micros(125);
+        let active_wait = if cfg!(windows) {
+            Duration::from_millis(2)
+        } else {
+            Duration::from_micros(250)
+        };
+        let mut fast_until = Instant::now() + active_wait;
         let mut completed = self.events.try_recv().ok();
         // Avoid opening the whole backlog before serving ready clients.
         // Prefetch up to four waves of work, then give waiting requests
@@ -372,15 +389,22 @@ impl HttpPool {
                 self.free.push(id);
                 match event {
                     HttpEvent::Frame(session, frame) => return Ok((session, frame)),
-                    HttpEvent::Finished(Some(session)) => self.park(session)?,
+                    HttpEvent::Finished(Some(session)) => {
+                        self.park(session)?;
+                        // A worker may have spent the original interval
+                        // writing, particularly during a TLS handshake.
+                        fast_until = Instant::now() + active_wait;
+                    }
                     HttpEvent::Finished(None) => {}
                 }
             }
-            self.wake_idle();
+            self.wake_idle(bytes);
             while !self.free.is_empty() {
                 let session = match self.waiting.pop_front() {
                     Some(session) => {
-                        if self.waiting.len() + self.idle.len() + 1 < burst
+                        let alone =
+                            session.reused && self.waiting.is_empty() && self.idle.is_empty();
+                        if (!alone && self.waiting.len() + self.idle.len() + 1 < burst)
                             || self.last_accept.elapsed() >= Duration::from_millis(1)
                         {
                             if let Some(peer) = self.accept(transport, false)? {
@@ -414,20 +438,16 @@ impl HttpPool {
                 };
                 self.waiting.push_back(session);
             }
-            let wait =
-                if !self.free.is_empty() && !self.idle.is_empty() && Instant::now() < fast_until {
-                    Duration::ZERO
-                } else {
-                    Duration::from_millis(1)
-                };
-            completed = match self.events.recv_timeout(wait) {
-                Ok(event) => Some(event),
-                Err(mpsc::RecvTimeoutError::Timeout) => {
-                    if wait.is_zero() {
-                        std::thread::yield_now();
-                    }
-                    None
+            if !self.free.is_empty() && !self.idle.is_empty() && Instant::now() < fast_until {
+                completed = self.events.try_recv().ok();
+                if completed.is_none() {
+                    std::thread::yield_now();
                 }
+                continue;
+            }
+            completed = match self.events.recv_timeout(Duration::from_millis(1)) {
+                Ok(event) => Some(event),
+                Err(mpsc::RecvTimeoutError::Timeout) => None,
                 Err(mpsc::RecvTimeoutError::Disconnected) => {
                     return Err("HTTP workers stopped".into())
                 }

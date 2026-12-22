@@ -85,6 +85,7 @@ fn check_eq<T: PartialEq + Debug>(a: T, b: T, line: usize, column: usize) {
     }
 }
 
+#[inline(never)]
 fn grant_root(path: &Path) -> PathBuf {
     let root = path
         .canonicalize()
@@ -98,19 +99,15 @@ fn grant_root(path: &Path) -> PathBuf {
 // Require an exact origin, including the scheme and any explicit port.
 // Only DNS names and IPv4 are accepted. Keep the transport's URL grammar
 // small so that its authority cannot be reinterpreted as user information.
+#[inline(never)]
 fn http_origin(url: &str) -> Option<&str> {
-    if url.len() > 8192
-        || url
-            .chars()
-            .any(|c| c.is_control() || c.is_whitespace() || matches!(c, '\\' | '#'))
-    {
+    if url.len() > 8192 {
         return None;
     }
-    let (scheme, rest) = url.split_once("://")?;
+    let (scheme, authority) = url.split_once("://")?;
     if !matches!(scheme, "http" | "https") {
         return None;
     }
-    let authority = rest.split(['/', '?']).next()?;
     let host = if let Some((host, port)) = authority.split_once(':') {
         if !port.bytes().all(|c| c.is_ascii_digit()) || port.parse::<u16>().ok()? == 0 {
             return None;
@@ -130,7 +127,7 @@ fn http_origin(url: &str) -> Option<&str> {
     {
         return None;
     }
-    Some(&url[..scheme.len() + 3 + authority.len()])
+    Some(url)
 }
 
 const MAX_BYTES: usize = 1_048_576;
@@ -251,6 +248,7 @@ impl Runtime {
     }
 
     #[cold]
+    #[inline(never)]
     fn configured(mut args: std::env::ArgsOs) -> Self {
         let count = args.len();
         let mut step = false;
@@ -274,12 +272,11 @@ impl Runtime {
             let path = Path::new(&value);
             match flag {
                 "--until" if until == 0 => {
-                    until = value
-                        .to_str()
-                        .filter(|s| s.bytes().all(|c| c.is_ascii_digit()))
-                        .and_then(|s| s.parse::<usize>().ok())
-                        .filter(|n| *n > 0)
-                        .unwrap_or_else(|| fail("expected a positive event number for --until"));
+                    let number = value.to_str().unwrap_or("");
+                    until = number.parse().unwrap_or(0);
+                    if until == 0 || number.starts_with('+') {
+                        fail("expected a positive event number for --until")
+                    }
                 }
                 "--record" | "--replay" if log.is_none() => {
                     log = Some((flag == "--replay", PathBuf::from(value)))
@@ -287,13 +284,14 @@ impl Runtime {
                 "--allow-env" => {
                     let name = value.to_str().unwrap_or("");
                     if name.is_empty()
-                        || !name.bytes().enumerate().all(|(i, b)| {
-                            b == b'_' || b.is_ascii_alphabetic() || (i != 0 && b.is_ascii_digit())
-                        })
+                        || name.as_bytes()[0].is_ascii_digit()
+                        || !name.bytes().all(|b| b == b'_' || b.is_ascii_alphanumeric())
                     {
                         fail("expected --allow-env KEY with a portable variable name")
                     }
-                    env_keys.push(name.to_owned());
+                    if ENV_GRANTS {
+                        env_keys.push(name.to_owned());
+                    }
                 }
                 "--allow-read" if read_root.is_none() => read_root = Some(grant_root(path)),
                 "--allow-write" if write_root.is_none() => write_root = Some(grant_root(path)),
@@ -310,7 +308,7 @@ impl Runtime {
                 }
                 "--allow-net" => {
                     let s = value.to_str().unwrap_or("");
-                    if http_origin(s) != Some(s) {
+                    if http_origin(s).is_none() {
                         fail("expected --allow-net http[s]://host[:port]")
                     }
                     if NETWORK_GRANTS {
