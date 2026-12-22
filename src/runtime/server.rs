@@ -593,7 +593,7 @@ impl Runtime {
                         workers.unwrap_or(1),
                         queue.unwrap_or(64),
                         Duration::from_millis(idle.unwrap_or(10_000) as u64),
-                        !matches!(handler, Handler::Once(_)),
+                        &handler,
                         live,
                     )
                     .map_err(|e| format!("HTTP pool: {e}"))?,

@@ -106,6 +106,7 @@ struct HttpPool {
     capacity: usize,
     idle_time: Duration,
     extended: bool,
+    streaming: bool,
     last_accept: Instant,
     #[cfg(windows)]
     stop_reading: std::sync::Arc<std::sync::atomic::AtomicBool>,
@@ -139,10 +140,11 @@ impl HttpPool {
         workers: usize,
         capacity: usize,
         idle_time: Duration,
-        extended: bool,
+        handler: &Handler,
         live: bool,
     ) -> io::Result<Self> {
         socket.set_nonblocking(true)?;
+        let extended = !matches!(handler, Handler::Once(_));
         let (tx, events) = mpsc::sync_channel(workers);
         let mut pool = Self {
             listener: RequestListener::new(socket, false),
@@ -154,6 +156,7 @@ impl HttpPool {
             capacity,
             idle_time,
             last_accept: Instant::now(),
+            streaming: matches!(handler, Handler::Stream(_)),
             #[cfg(windows)]
             stop_reading: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
             extended,
@@ -197,9 +200,26 @@ impl HttpPool {
         if self.extended {
             if session.carry.is_empty() {
                 if let Some(io) = session.stream.immediate_plain() {
-                    if io.remaining().is_ok() {
-                        if let Ok(size) = io.socket.read(bytes) {
-                            session.carry.extend_from_slice(&bytes[..size]);
+                    // A new client often sends its first bytes just after
+                    // accept. Only retry inline if no other peer needs us.
+                    let alone = !self.streaming
+                        && self.free.len() == self.workers.len()
+                        && self.waiting.is_empty()
+                        && self.idle.is_empty();
+                    while io.remaining().is_ok() {
+                        match io.socket.read(bytes) {
+                            Ok(size) => {
+                                session.carry.extend_from_slice(&bytes[..size]);
+                                break;
+                            }
+                            Err(e)
+                                if e.kind() == io::ErrorKind::WouldBlock
+                                    && alone
+                                    && io.start.elapsed() < Duration::from_micros(100) =>
+                            {
+                                std::thread::yield_now();
+                            }
+                            Err(_) => break,
                         }
                     }
                 }
@@ -353,7 +373,11 @@ impl HttpPool {
             ..stream
         };
         self.last_accept = stream.start;
-        let _ = stream.socket.set_nodelay(true);
+        // Let TCP coalesce consecutive plaintext chunks as in the serial
+        // server. TLS still needs prompt delivery of handshake records.
+        if !self.streaming || !matches!(transport, Transport::Off) {
+            let _ = stream.socket.set_nodelay(true);
+        }
         Ok(Some(HttpSession {
             stream: transport.wrap(stream)?,
             carry: Vec::new(),
@@ -369,11 +393,7 @@ impl HttpPool {
     ) -> Result<(HttpSession, HttpFrame), String> {
         // A local client often issues another request just after reading
         // its response. Give it a short turn before the first timed wait.
-        let active_wait = if cfg!(windows) {
-            Duration::from_millis(2)
-        } else {
-            Duration::from_micros(250)
-        };
+        let active_wait = Duration::from_micros(250);
         let mut fast_until = Instant::now() + active_wait;
         let mut completed = self.events.try_recv().ok();
         // Avoid opening the whole backlog before serving ready clients.
@@ -438,10 +458,19 @@ impl HttpPool {
                 };
                 self.waiting.push_back(session);
             }
-            if !self.free.is_empty() && !self.idle.is_empty() && Instant::now() < fast_until {
+            // Incoming connections and idle sockets do not signal the
+            // worker channel. On Windows, avoid a coarse timed channel
+            // wait during the first few milliseconds of a burst.
+            let fast = !self.idle.is_empty() && Instant::now() < fast_until;
+            let recent = cfg!(windows) && fast_until.elapsed() < Duration::from_millis(10);
+            if !self.free.is_empty() && (fast || recent) {
                 completed = self.events.try_recv().ok();
                 if completed.is_none() {
-                    std::thread::yield_now();
+                    if fast {
+                        std::thread::yield_now();
+                    } else {
+                        std::thread::sleep(Duration::from_micros(100));
+                    }
                 }
                 continue;
             }

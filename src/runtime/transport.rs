@@ -148,11 +148,13 @@ impl io::Read for Deadline {
         // On Winsock a shutdown on a duplicated handle does not reliably
         // interrupt an outstanding synchronous recv. A timed park can cost
         // a full scheduler tick even when data arrives almost immediately.
-        // Yield briefly before parking, once per request, not per fragment.
+        // Keep the same absolute deadline across fragments. During a burst
+        // sleep uses a high-resolution timer on supported Windows versions.
         #[cfg(windows)]
         if let Some(stop) = &self.stop_reading {
             self.socket.set_nonblocking(true)?;
             self.immediate = true;
+            let mut waiting = None;
             loop {
                 if stop.load(std::sync::atomic::Ordering::Acquire) {
                     return Err(io::ErrorKind::ConnectionAborted.into());
@@ -160,9 +162,13 @@ impl io::Read for Deadline {
                 let left = self.remaining()?;
                 match self.socket.read(buf) {
                     Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
-                        if request_time() - left < Duration::from_millis(2) {
+                        let stalled = waiting.get_or_insert_with(Instant::now).elapsed();
+                        if request_time() - left < Duration::from_micros(250) {
                             std::thread::yield_now();
+                        } else if stalled < Duration::from_millis(10) {
+                            std::thread::sleep(left.min(Duration::from_micros(100)));
                         } else {
+                            // Long stalls still allow an immediate unpark on drain.
                             std::thread::park_timeout(left.min(Duration::from_millis(1)));
                         }
                     }

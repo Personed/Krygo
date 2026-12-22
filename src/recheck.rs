@@ -15,7 +15,7 @@ mod session;
 use parallel::prepare;
 pub use session::{CheckedProgram, CompilerSession};
 
-const FORMAT: &[u8] = b"K7";
+const FORMAT: &[u8] = b"K8";
 
 pub enum CheckUpdate {
     Reused,
@@ -125,7 +125,7 @@ fn read_number(input: &mut &[u8]) -> Option<usize> {
 struct Grid {
     files: Range<usize>,
     groups: Range<usize>,
-    width: usize,
+    direct: bool,
 }
 
 fn grids(files: &[File<'_>]) -> Vec<Grid> {
@@ -143,23 +143,25 @@ fn grids(files: &[File<'_>]) -> Vec<Grid> {
             end += 1;
         }
         // A changed single-body file always checks its only body.
-        let (width, count) = match largest {
-            0 | 1 => (0, 0),
-            2..=8 => (0, largest),
-            n => {
-                let dimensions = if n > 256 { 4 } else { 3 };
-                let mut width = 2usize;
-                while width.saturating_pow(dimensions) < n {
-                    width += 1;
-                }
-                let last = n.div_ceil(width.pow(dimensions - 1));
-                (width, (dimensions as usize - 1) * width + last)
+        let direct = largest <= 8;
+        let count = if largest < 2 {
+            0
+        } else if direct {
+            largest
+        } else {
+            // Each additional group pairs with every two earlier groups.
+            // Accumulate C(k, 3) without multiplying three large factors.
+            let (mut k, mut capacity) = (2usize, 0usize);
+            while capacity < largest {
+                capacity = capacity.saturating_add(k * (k - 1) / 2);
+                k += 1;
             }
+            k
         };
         grids.push(Grid {
             files: start..end,
             groups: offset..offset + count,
-            width,
+            direct,
         });
         start = end;
         offset += count;
@@ -168,26 +170,41 @@ fn grids(files: &[File<'_>]) -> Vec<Grid> {
 }
 
 impl Grid {
-    // One change touches one group on each axis. Multiple edits can
-    // add extra intersections but cannot exclude any changed body.
-    fn axes(&self, mut i: usize) -> impl Iterator<Item = usize> + '_ {
-        let w = self.width;
-        (0..self.groups.len()).step_by(w).map(move |start| {
-            let group = start + i % w;
-            i /= w;
-            group
-        })
+    // Enumerate distinct triples a < b < c, increasing the largest
+    // coordinate last. A single edit changes exactly three groups. No
+    // other triple can be a subset of those groups. Multiple edits may
+    // recheck extra bodies, but every changed body remains selected.
+    fn next_triple() -> impl FnMut() -> [usize; 3] {
+        let (mut a, mut b, mut c) = (0, 1, 2);
+        move || {
+            let triple = [a, b, c];
+            a += 1;
+            if a == b {
+                a = 0;
+                b += 1;
+                if b == c {
+                    b = 1;
+                    c += 1;
+                }
+            }
+            triple
+        }
     }
 
-    fn affected(&self, i: usize, count: usize, prior: &[Hash], fresh: &[Hash]) -> bool {
-        let dirty = |n: usize| fresh[n] != prior[n];
-        if count == 1 {
-            true
-        } else if self.width == 0 {
-            dirty(i)
-        } else {
-            self.axes(i).all(dirty)
-        }
+    fn affected(&self, count: usize, prior: &[Hash], fresh: &[Hash]) -> impl Iterator<Item = bool> {
+        let dirty: Vec<_> = prior.iter().zip(fresh).map(|(a, b)| a != b).collect();
+        let direct = self.direct;
+        let mut next = Self::next_triple();
+        (0..count).map(move |i| {
+            if count == 1 {
+                true
+            } else if direct {
+                dirty[i]
+            } else {
+                let [a, b, c] = next();
+                dirty[a] && dirty[b] && dirty[c]
+            }
+        })
     }
 
     fn fingerprints(&self, files: &[File<'_>], texts: &[Cow<'_, str>]) -> Option<Vec<Hash>> {
@@ -197,14 +214,15 @@ impl Grid {
             if spans.len() <= 1 {
                 continue;
             }
+            let mut next = Self::next_triple();
             for (i, span) in spans.iter().enumerate() {
                 // Include the header to isolate signature changes as well
                 // as body edits. File-level namespace equality guards names.
                 let body = texts[id].get(span.declaration..span.end)?.as_bytes();
-                if self.width == 0 {
+                if self.direct {
                     groups[i].field(body);
                 } else {
-                    for group in self.axes(i) {
+                    for group in next() {
                         groups[group].field(body);
                     }
                 }
@@ -704,8 +722,10 @@ fn previous(
             let text = &texts[id];
             let mut pending = Vec::new();
             let before = bodies;
-            for (i, span) in f.index.spans.iter().enumerate() {
-                if grid.affected(i, f.index.spans.len(), prior, &fresh) {
+            let affected = grid.affected(f.index.spans.len(), prior, &fresh);
+            for (i, changed) in affected.enumerate() {
+                if changed {
+                    let span = &f.index.spans[i];
                     let src = text.get(span.start..span.end)?;
                     let body = parse::isolated_body(lex::tokens(src, id).ok()?)?;
                     bodies += 1;
@@ -833,8 +853,10 @@ fn reusable(
                 continue;
             }
             let items = &order[id];
-            for (i, &(_, _, body)) in items.iter().enumerate() {
-                if grid.affected(i, items.len(), before, after) {
+            for (&(_, _, body), affected) in
+                items.iter().zip(grid.affected(items.len(), before, after))
+            {
+                if affected {
                     skip[body] = false;
                     if body < changed.len() && changed_files[id] {
                         changed[body] = true;
@@ -918,6 +940,60 @@ pub fn check_incremental(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn compact_groups_isolate_single_edits_to_signatures_and_bodies() {
+        // 24 groups have 2,024 distinct triples. Include the boundaries
+        // where adding one declaration needs another group.
+        for (n, expected) in [
+            (1, 0),
+            (8, 8),
+            (9, 5),
+            (256, 13),
+            (1936, 24),
+            (2024, 24),
+            (2025, 25),
+        ] {
+            let src: String = (0..n)
+                .map(|i| format!("fn f{i}()->Int{{return 0}}\n"))
+                .collect();
+            let mut spans = Vec::new();
+            let m = parse::parse(lex::tokens(&src, 0).unwrap(), None, Some(&mut spans)).unwrap();
+            let files = [File {
+                name: Cow::Borrowed("main"),
+                digest: hash(src.as_bytes()),
+                index: Arc::new(Index::new(&src, spans, &m)),
+            }];
+            let grid = grids(&files).pop().unwrap();
+            assert_eq!(grid.groups.len(), expected);
+            let run = |s: &str| grid.fingerprints(&files, &[Cow::Borrowed(s)]).unwrap();
+            let prior = run(&src);
+            for i in [0, n / 2, n - 1] {
+                let span = files[0].index.spans[i];
+                for offset in [span.start - 1, span.end - 2] {
+                    let mut edited = src.clone();
+                    edited.replace_range(offset..offset + 1, "1");
+                    let fresh = run(&edited);
+                    let affected: Vec<_> = grid
+                        .affected(n, &prior, &fresh)
+                        .enumerate()
+                        .filter_map(|(j, hit)| hit.then_some(j))
+                        .collect();
+                    assert_eq!(affected, [i]);
+                }
+            }
+            if n > 1 {
+                let mut edited = src.clone();
+                for i in [0, n - 1] {
+                    let end = files[0].index.spans[i].end;
+                    edited.replace_range(end - 2..end - 1, "2");
+                }
+                let fresh = run(&edited);
+                let hits: Vec<_> = grid.affected(n, &prior, &fresh).collect();
+                assert!(hits[0] && hits[n - 1]);
+            }
+        }
+    }
 
     #[test]
     fn buffered_fields_preserve_cache_encoding_across_flushes() {
