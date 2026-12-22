@@ -223,7 +223,16 @@ jobs:
       - run: python benchmarks/regressions.py target/focused
       - name: Compare clean compiler builds in alternating order
         shell: bash
-        run: python -X utf8 benchmarks/results/incremental/rebuild.py target/base . > target/focused/rebuild.json
+        run: |
+          base=target/base
+          if [[ "$RUNNER_OS" == "macOS" ]]; then
+            # Cargo walks ancestor directories for config. Keep the release
+            # outside the PR checkout so its own build settings are measured.
+            export RUSTUP_TOOLCHAIN=stable
+            base="$RUNNER_TEMP/krygo-build-reference"
+            git -C target/base worktree add --detach "$base" HEAD
+          fi
+          python -X utf8 benchmarks/results/incremental/rebuild.py "$base" . > target/focused/rebuild.json
       - uses: actions/upload-artifact@v4
         with:
           name: krygo-lists-${{ runner.os }}-${{ runner.arch }}
