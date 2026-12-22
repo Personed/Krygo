@@ -7,7 +7,6 @@ samples or treat the identical-binary control as candidate data.
 import argparse
 import json
 from pathlib import Path
-from statistics import median
 from tempfile import TemporaryDirectory
 
 from collect import BASE, HERE, Snapshot, package
@@ -44,12 +43,13 @@ def render(snapshot):
         rows = list(v.measurements(data))
         for system in v.SYSTEMS:
             rows.extend(v.scale(system, root))
-        control = phases.summarize(root / "windows/phases")
-        for label in ("after", "control"):
-            for key, metric in (("wall_ns", "wall"), ("p95_ns", "p95")):
-                rows.append(v.measure("windows", "socket-" + label, "/health x1", metric, "ms",
-                                      [control["before"][key], control[label][key]],
-                                      f"windows/phases/{label}.json"))
+        for clients, folder in ((1, "phases"), (8, "phases-8")):
+            control = phases.summarize(root / "windows" / folder)
+            for label in ("after", "control"):
+                for key, metric in (("wall_ns", "wall"), ("p95_ns", "p95")):
+                    rows.append(v.measure("windows", "socket-" + label, f"/health x{clients}", metric, "ms",
+                                          [control["before"][key], control[label][key]],
+                                          f"windows/{folder}/{label}.json"))
         for key in ("calls", "peak_bytes", "reserved_peak", "collections"):
             rows.append(v.measure("linux", "gc-repeat", "gc", key,
                                   "bytes" if key.endswith("_bytes") else "count",
@@ -62,10 +62,15 @@ def render(snapshot):
         f"[PR #18](https://github.com/Personed/Krygo/pull/18) · "
         f"[Actions run {snapshot.run}](https://github.com/Personed/Krygo/actions/runs/{snapshot.run}) · "
         f"[Measured head](https://github.com/Personed/Krygo/commit/{snapshot.head})", "",
-        f"Test merge: `{snapshot.merge}`. Stable baseline: `{BASE}`.",
-        f"Validated {len(manifest['files'])} original report members; {len(rows)} comparisons. "
-        "All measurements compare the two compilers on the same host. Negative timing changes are improvements. "
-        "A warning needs at least 10% median slowdown and at least 75% slower pairs; a smaller difference is not proof of equivalence.",
+        f"GitHub tested `{snapshot.merge}` against [v1.2.0](https://github.com/Personed/Krygo/commit/{BASE}). "
+        f"The verifier checked {len(manifest['files'])} original files and produced "
+        f"[{len(rows):,} comparisons](comparison.csv). Independent builds matched on all three platforms.", "",
+        "Each cell gives the 1.2.0 and 1.3.0 medians from paired runs on the same machine. Lower times are better. "
+        "For the monitored timings, ⚠ means a median slowdown of at least 10% with at least 75% of pairs slower. "
+        "Smaller differences can still matter. Timings alone do not fail CI.", "",
+        "Clean builds measure the compiler itself. The C11 rows distinguish building the telemetry program "
+        "from running it. Vértice uses fresh connections with default settings on both versions. "
+        "The [scale tests](../../../scale.md) compare four opt-in I/O workers in 1.3 with the serial 1.2 listener.",
         "", "| Workload | Linux x86-64 | Windows x86-64 | macOS ARM64 |",
         "| --- | ---: | ---: | ---: |",
     ]
@@ -75,38 +80,89 @@ def render(snapshot):
 
     for title, suite, case, metric in [
         ("Clean compiler build (ms)", "rebuild", "compiler", "build"),
+        ("Check one edit in 50,000 functions (ms)", "scale", "project-50000-edited", "elapsed"),
+        ("Native lists, 30,000 entries (ms)", "scale", "native-lists", "elapsed"),
+        ("Verify one million events (ms)", "scale", "events-1000000", "verify"),
+        ("C11 telemetry build (ms)", "host", "gc", "build"),
         ("C11 rolling telemetry (ms)", "host", "gc", "process"),
         ("Vértice /health 1 client, wall, 12 pairs (ms)", "confirmation", "/health x1", "wall"),
         ("Vértice /health 1 client, p95, 12 pairs (ms)", "confirmation", "/health x1", "p95"),
+        ("Persistent 1 client p95 (ms)", "scale", "persistent-1", "p95_session"),
         ("Persistent 8 clients p95 (ms)", "scale", "persistent-8", "p95_session"),
         ("Persistent 32 clients p95 (ms)", "scale", "persistent-32", "p95_session"),
+        ("Streaming 32 clients p95 (ms)", "scale", "streams-32", "p95_session"),
     ]:
         lines.append("| " + title + " | " + " | ".join(cell(index[s, suite, case, metric]) for s in v.SYSTEMS) + " |")
+    lines.extend(["", "Clean compiler builds use four pairs with alternating order and fresh target directories. "
+                  "The candidate uses 16 codegen units for Krygo and keeps the existing dependency settings. "
+                  "Compare each result with the baseline on its own runner. The [previous run](../follow-up/README.md#compiler) "
+                  "used six units for Krygo and ran on separate machines.",
+                  "", "## Compiler size and C11 memory", "",
+                  "| Bytes | Linux x86-64 | Windows x86-64 | macOS ARM64 |", "| --- | ---: | ---: | ---: |"])
+    for title, suite, case, metric in [
+        ("Compiler", "rebuild", "compiler", "size"),
+        ("Telemetry managed peak", "scale-heap", "gc", "peak"),
+        ("Telemetry reserved peak", "scale-heap", "gc", "reserved_peak"),
+    ]:
+        cells = []
+        for system in v.SYSTEMS:
+            r = index[system, suite, case, metric]
+            cells.append(f"{float(r[6]):,.0f} → {float(r[7]):,.0f} ({float(r[8]):+.1f}%)")
+        lines.append(f"| {title} | " + " | ".join(cells) + " |")
     lines.extend(["", "## Focused confirmation", "",
-                  "| Workload | Before → after | Slower pairs |",
+                  "| Workload | Median time in ms | Slower pairs |",
                   "| --- | ---: | ---: |"])
     for title, key in [
         ("Linux C11 telemetry, independent 60 pairs", ("linux", "gc-repeat", "gc", "process")),
+        ("Windows /health, initial 4 pairs", ("windows", "api", "/health x1", "wall")),
+        ("Windows /health, confirmation 12 pairs", ("windows", "confirmation", "/health x1", "wall")),
         ("Windows /health, balanced 12 pairs", ("windows", "balanced", "/health x1", "wall")),
         ("Windows /health, socket phases, candidate", ("windows", "socket-after", "/health x1", "wall")),
         ("Windows /health, identical baseline control", ("windows", "socket-control", "/health x1", "wall")),
+        ("Windows /health, 8 clients, initial p95", ("windows", "api", "/health x8", "p95")),
+        ("Windows /health, 8 clients, confirmation p95", ("windows", "confirmation", "/health x8", "p95")),
+        ("Windows /health, 8 clients, balanced p95", ("windows", "balanced", "/health x8", "p95")),
+        ("Windows /health, 8 clients, socket p95", ("windows", "socket-after", "/health x8", "p95")),
+        ("Windows /health, 8 clients, control p95", ("windows", "socket-control", "/health x8", "p95")),
     ]:
         r = index[key]
         lines.append(f"| {title} | {cell(r)} | {r[14]}/{r[5]} |")
-    lines.extend(["", "The identical baseline control measures runner and TCP stack variation, not changes in Krygo. "
-                  "No claim about a Windows-specific fix follows solely from the control or a Linux measurement.", "",
-                  "## Warnings", ""])
+    lines.extend(["", "For each single-client Vértice measurement, the client opens 200 connections. "
+                  "The socket experiment runs all six launch orders three times each. "
+                  "Two launches run the identical 1.2.0 executable, exposing variation from the client, runner and TCP stack.",
+                  "", "When interpreting Windows latency, compare the slower-pair counts and the identical-binary control "
+                  "alongside the median. The socket control measures run-to-run variation and does not correct the candidate times. "
+                  "The CSV also includes median absolute deviations for both versions.",
+                  "", "## Warnings and repeat measurements", "",
+                  "The table includes every flagged candidate timing. Each scale warning triggers a 12-pair retest. "
+                  "Vértice runs four initial and twelve confirmation pairs. Windows also varies the order of the servers "
+                  "at one and eight clients. The Linux telemetry repeat uses a second runner. "
+                  "A dash means there is no matching repeat for that row.", ""])
     alerts = [r for r in rows if r[12] and r[1] != "socket-control"]
     if alerts:
-        lines.extend(f"- {r[0]} / {r[1]} / {r[2]} / {r[3]}: {float(r[8]):+.1f}% ({r[14]}/{r[5]} slower)"
-                     for r in alerts)
+        lines.extend(["| Platform | Suite | Workload | Metric | Change | Slower pairs | Repeat |",
+                      "| --- | --- | --- | --- | ---: | ---: | ---: |"])
+        for r in alerts:
+            suite = {"scale": "scale-repeat", "api": "confirmation", "confirmation": "balanced",
+                     "rust": "repeat", "host": "gc-repeat"}.get(r[1])
+            repeat = index.get((r[0], suite, r[2], r[3]))
+            result = "—"
+            if repeat:
+                result = f"{float(repeat[8]):+.1f}% ({repeat[14]}/{repeat[5]})" + (" ⚠" if repeat[12] else "")
+            lines.append(f"| {v.SYSTEMS[r[0]][0]} | {r[1]} | {r[2]} | {r[3]} | "
+                         f"{float(r[8]):+.1f}% | {r[14]}/{r[5]} | {result} |")
     else:
         lines.append("No series crossed the warning threshold.")
     lines.extend(["", "## Raw results and reproduction", "",
                   "[All comparisons](comparison.csv) · [Linux](linux.zip) · [Windows](windows.zip) · "
                   "[macOS](macos.zip) · [Source manifest](sources.json).", "",
                   "Run `python -X utf8 benchmarks/results/v1.3.0/final_check.py` to verify and regenerate in memory. "
-                  "Pass `--write` to refresh these generated tables.", ""])
+                  "Pass `--write` to refresh these generated tables. The source manifest maps each archived file "
+                  "to its original Actions artifact and digest.", "",
+                  "Earlier comparisons cover the [initial candidate](../README.md) and "
+                  "[revised Windows scheduler](../follow-up/README.md). Separate local diagnostics isolate "
+                  "the [build profile](../profile-linux/README.md), [C11 collector](../collector-linux/README.md) "
+                  "and [HTTP handlers](../http-linux/README.md).", ""])
     return {"comparison.csv": v.csv_text(rows), "README.md": "\n".join(lines)}
 
 

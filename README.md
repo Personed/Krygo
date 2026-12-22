@@ -28,7 +28,7 @@ This is [a complete program](examples/session.kg). The greeting has no external 
 
 ## Krygo 1.3.0 candidate
 
-[Try the 1.3 changes](docs/1.3.md) from source. Keep the checker running between edits, step through a recording, export a redacted timeline or serve multiple HTTP connections with a bounded worker pool. The direct backends can build more programs with UTF-8 strings, lists and nested records. [Compare the candidate with 1.2.0](benchmarks/results/v1.3.0/follow-up/README.md) or [run the scale tests](benchmarks/scale.md).
+[Try the 1.3 changes](docs/1.3.md) from source. Keep the checker running between edits, step through a recording, export a redacted timeline or serve multiple HTTP connections with a bounded worker pool. The direct backends can build more programs with UTF-8 strings, lists and nested records. [Compare the candidate with 1.2.0](benchmarks/results/v1.3.0/final-check/README.md) or [run the scale tests](benchmarks/scale.md).
 
 ## Krygo 1.2.0
 

@@ -1,0 +1,68 @@
+{
+  "rustc": "rustc 1.100.0 (0ef1bc386 2026-11-09)",
+  "cargo": "cargo 1.100.0 (3acc79c0c 2026-11-05)",
+  "affinity": [
+    0,
+    1,
+    2,
+    3
+  ],
+  "jobs": 4,
+  "dev_lock_override": "Only uncached dev-only serde/memchr versions downgraded equally, normal release dependencies unchanged",
+  "orders": [
+    [
+      "after",
+      "previous",
+      "before"
+    ],
+    [
+      "previous",
+      "before",
+      "after"
+    ],
+    [
+      "after",
+      "before",
+      "previous"
+    ]
+  ],
+  "before": {
+    "revision": "323b0931ae3471d63bd474a03d38ae7375350856",
+    "build_ns": [
+      7148231488,
+      7558909238,
+      6949683020
+    ],
+    "sizes": [
+      1633184,
+      1633184,
+      1633184
+    ]
+  },
+  "previous": {
+    "revision": "f286641de5e41001c50a1f0bfd600151b581431a",
+    "build_ns": [
+      7624111925,
+      7887207877,
+      7516682924
+    ],
+    "sizes": [
+      1798752,
+      1798752,
+      1798752
+    ]
+  },
+  "after": {
+    "revision": "f286641de5e41001c50a1f0bfd600151b581431a + package codegen-units=16",
+    "build_ns": [
+      7168462616,
+      7342254624,
+      7496443180
+    ],
+    "sizes": [
+      1825032,
+      1825032,
+      1825032
+    ]
+  }
+}

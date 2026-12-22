@@ -9,7 +9,7 @@
 - Add time, environment, path, byte, encoding and structured logging modules. Grant environment variables by name.
 - Reuse C11 allocation classes and temporary buffers, skip nonescaping aggregates and report collection pauses.
 
-See the [1.3 guide](docs/1.3.md) for examples, limits and compatibility. The [benchmark report](benchmarks/results/v1.3.0/README.md) compares Linux, Windows and macOS with 1.2.0.
+See the [1.3 guide](docs/1.3.md) for examples, limits and compatibility. The [benchmark report](benchmarks/results/v1.3.0/final-check/README.md) compares Linux, Windows and macOS with 1.2.0.
 
 ## 1.2.0 · December 21, 2026
 
