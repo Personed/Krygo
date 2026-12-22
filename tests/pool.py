@@ -1,6 +1,6 @@
 """Exercise HTTP concurrency and replay on real loopback sockets."""
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, ExitStack
 from http.client import HTTPConnection
 import os
 from pathlib import Path
@@ -214,6 +214,31 @@ def fragmented_reuse(app):
             drain(last, server, 4)
 
 
+def connection_burst(app):
+    # Accept can complete before the clients have written any data.
+    # Keep one reader blocked while a burst takes several turns, then
+    # prove the late peer can still finish its first request.
+    with serve(app, workers=4, queue=16) as (server, address):
+        with ExitStack() as stack:
+            pending = stack.enter_context(socket.create_connection(("127.0.0.1", address), timeout=4))
+            peers = [stack.enter_context(closing(client(address))) for _ in range(8)]
+            for peer in peers:
+                peer.connect()
+            sockets = [peer.sock for peer in peers]
+            for turn in range(3):
+                paths = [f"/client-{i}/turn-{turn}" for i in range(len(peers))]
+                for peer, path in zip(peers, paths):
+                    peer.request("GET", path)
+                for peer, path in reversed(list(zip(peers, paths))):
+                    reply = peer.getresponse()
+                    assert reply.status == 200 and reply.read() == (path + "|").encode()
+                assert sockets == [peer.sock for peer in peers]
+            pending.sendall(b"GET /late HTTP/1.1\r\nHost: test\r\nConnection: close\r\n\r\n")
+            with pending.makefile("rb") as stream:
+                assert stream.read().endswith(b"/late|")
+            drain(peers[0], server, 26)
+
+
 def saturation(app):
     with serve(app, workers=1, queue=1) as (server, address):
         endpoint = ("127.0.0.1", address)
@@ -272,6 +297,7 @@ if __name__ == "__main__":
         worker_lifetime(app)
         idle_limits(app)
         fragmented_reuse(app)
+        connection_burst(app)
         saturation(app)
         for record in (False, True):
             persistent(app, record)

@@ -249,6 +249,20 @@ impl HttpPool {
                             {
                                 std::thread::yield_now();
                             }
+                            // Winsock can accept a whole burst before its first
+                            // payload arrives. Give these sockets another turn
+                            // in the bounded FIFO before tying up a reader.
+                            #[cfg(windows)]
+                            Err(e)
+                                if e.kind() == io::ErrorKind::WouldBlock
+                                    && !session.reused
+                                    && !self.streaming
+                                    && self.waiting.len() + self.idle.len() < self.capacity
+                                    && io.start.elapsed() < Duration::from_millis(1) =>
+                            {
+                                self.waiting.push_back(session);
+                                return Ok(None);
+                            }
                             Err(_) => break,
                         }
                     }
@@ -330,7 +344,14 @@ impl HttpPool {
     fn wake_idle(&mut self, bytes: &mut [u8; 4096]) {
         // Rotate a bounded batch so a burst of N peers does not require
         // N socket probes for every dispatched response.
-        for _ in 0..self.idle.len().min(8) {
+        // On Winsock avoid peeking at every peer again while ready
+        // frames are queued. Still rotate one for pipeline fairness.
+        let budget = if cfg!(windows) && !self.waiting.is_empty() {
+            1
+        } else {
+            8
+        };
+        for _ in 0..self.idle.len().min(budget) {
             let (since, mut session) = self.idle.pop_front().unwrap();
             if since.elapsed() >= self.idle_time {
                 continue;
@@ -357,6 +378,9 @@ impl HttpPool {
                     {
                         session.stream.restart();
                         self.waiting.push_back(session);
+                        if cfg!(windows) && !self.free.is_empty() {
+                            break;
+                        }
                     }
                 }
                 _ => {}
@@ -430,7 +454,7 @@ impl HttpPool {
         // Prefetch up to four waves of work, then give waiting requests
         // priority. New clients still get turns during long pipelines.
         let burst = self.capacity.min(self.worker_limit * 4);
-        loop {
+        'poll: loop {
             if let Some((id, event)) = completed.take() {
                 #[cfg(not(windows))]
                 {
@@ -454,9 +478,12 @@ impl HttpPool {
                     Some(session) => {
                         let alone =
                             session.reused && self.waiting.is_empty() && self.idle.is_empty();
-                        if (!alone && self.waiting.len() + self.idle.len() + 1 < burst)
-                            || self.last_accept.elapsed() >= Duration::from_millis(1)
-                        {
+                        // Prioritize the next ready frame over speculative
+                        // accepts. Keep a periodic accept for long pipelines.
+                        let prefetch = !alone
+                            && (!cfg!(windows) || !session.reused)
+                            && self.waiting.len() + self.idle.len() + 1 < burst;
+                        if prefetch || self.last_accept.elapsed() >= Duration::from_millis(1) {
                             if let Some(peer) = self.accept(transport, false)? {
                                 self.waiting.push_back(peer);
                             }
@@ -476,6 +503,12 @@ impl HttpPool {
                 };
                 if let Some(frame) = self.dispatch(session, buffers, bytes)? {
                     return Ok(frame);
+                }
+                // A deferred read must not starve ready keep-alive
+                // peers or a worker that completed during the turn.
+                if cfg!(windows) && !self.waiting.is_empty() {
+                    completed = self.events.try_recv().ok();
+                    continue 'poll;
                 }
             }
             while self.free.is_empty()
