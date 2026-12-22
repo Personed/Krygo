@@ -1,5 +1,5 @@
-//! Successful incremental checks store source fingerprints and parser-confirmed
-//! boundaries, never source text or a serialized copy of the compiler's IR.
+//! One-shot checks store fingerprints and parser-confirmed boundaries.
+//! A check server can also persist typed bodies in an explicit trusted cache.
 use crate::{
     ast::{self, Module},
     check, is_identifier, lex,
@@ -12,6 +12,7 @@ use std::{borrow::Cow, collections::HashSet, ops::Range, sync::Arc};
 mod dependencies;
 mod parallel;
 mod session;
+mod typed;
 use parallel::prepare;
 pub use session::{CheckedProgram, CompilerSession};
 

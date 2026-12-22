@@ -428,11 +428,25 @@ impl<'a, 'b> Emitter<'a, 'b> {
                     self.block(b)?;
                     self.out.push_str("if (active) poll_heap();\n}\n");
                 }
-                Stmt::For(n, first, last, b) => {
+                Stmt::For(n, first, last, body) => {
+                    let prior = b[..index].last();
+                    let b = body;
                     let a = self.expr(first)?;
                     let d = self.alloc(last.is_none());
                     if let Some(end) = last {
                         let z = self.expr(end)?;
+                        if let (Some(Stmt::Let(name, true, init)), [Stmt::Set(dst, val)]) =
+                            (prior, b.as_slice())
+                        {
+                            if name == dst
+                                && n != name
+                                && matches!(&init.kind,Kind::Items(items) if items.is_empty())
+                                && matches!(&val.kind, Kind::Op(Op::Push,items) if matches!(&items[0].kind, Kind::Var(from) if from==name))
+                            {
+                                let slot = self.var(name);
+                                writeln!(self.out,"SLOT({slot})=prepare_append(SLOT({slot}),SLOT({a}).i,SLOT({z}).i);").unwrap();
+                            }
+                        }
                         writeln!(self.out,"for (int64_t i{d}=SLOT({a}).i; i{d}<SLOT({z}).i; i{d}++) {{\nSLOT({d})=integer(i{d});").unwrap();
                     } else {
                         writeln!(self.out,"for (size_t i{d}=0; i{d}<count(SLOT({a})); i{d}++) {{\nSLOT({d})=item(SLOT({a}),i{d});").unwrap();

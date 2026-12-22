@@ -306,3 +306,5 @@ if __name__ == "__main__":
         for record in (False, True):
             streams(stream_app, record)
     print("HTTP pool, idle eviction, cancellation, drain, authenticated routing and streams verified")
+    import services14
+    services14.main()

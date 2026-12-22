@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.4.0 · Unreleased
+
+- Compile ordered maps, generic functions and data, enums, floating-point arithmetic and the Vértice command rules directly. Reclaim eligible temporary allocations, grow Wasm memory on demand and explain target selection.
+- Reuse typed functions across compiler sessions with an explicit trusted cache. Generate large sets of independent fragments concurrently and size C11 list builders from loop bounds.
+- Add pure parallel HTTP handlers, queue deadlines, listener metrics, per-method client grants and cancellation of nested tasks.
+- Inspect replay positions, breakpoints, locals, stack frames and the first difference between recordings from the CLI or the VS Code debugger.
+- Add doctor, watch, lint, LCOV output and seven modules for seeded data, UUIDs, regex, CSV, URLs, tests and task coordination.
+
+See the [1.4 guide](docs/1.4.md) for examples, limits and upgrade instructions.
+
 ## 1.3.0 · December 22, 2026
 
 - Keep typed functions in a compiler session, check affected callers, parse independent modules concurrently and compact the check cache.

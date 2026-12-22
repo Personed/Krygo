@@ -22,6 +22,8 @@ const UNUSED_HEADER: &str = "\0";
 struct RequestBuffers {
     method: String,
     path: String,
+    query: String,
+    body: String,
     key: String,
     headers: BTreeMap<String, String>,
 }
@@ -32,6 +34,14 @@ impl RequestBuffers {
             self.method.clear();
             self.path = request.field_path;
             self.path.clear();
+        }
+        if request.field_query.capacity() <= 512 {
+            self.query = request.field_query;
+            self.query.clear();
+        }
+        if request.field_body.capacity() <= 4096 {
+            self.body = request.field_body;
+            self.body.clear();
         }
         let mut headers = request.field_headers;
         if headers.len() > 16 {
@@ -145,11 +155,12 @@ fn request_head(
     let (path, query) = target.split_once('?').unwrap_or((target, ""));
     buffers.method.push_str(method);
     buffers.path.push_str(path);
+    buffers.query.push_str(query);
     Ok((
         Data_HttpRequest {
             field_method: std::mem::take(&mut buffers.method),
             field_path: std::mem::take(&mut buffers.path),
-            field_query: query.into(),
+            field_query: std::mem::take(&mut buffers.query),
             field_headers: headers,
             field_body: String::new(),
         },
@@ -296,7 +307,8 @@ fn receive_frame<const EXTENDED: bool, const BUFFERED: bool>(
                 }
                 let frame = String::from_utf8(buf).map_err(|_| 400u16)?;
                 if !chunked {
-                    req.field_body = frame[start..].to_owned()
+                    req.field_body = std::mem::take(&mut buffers.body);
+                    req.field_body.push_str(&frame[start..]);
                 }
                 return Ok(Some((frame, req)));
             }
@@ -346,6 +358,7 @@ type Route = fn(&Runtime, &Data_HttpRequest) -> Data_HttpReply;
 enum Handler {
     Once(Route),
     Persistent(Route),
+    Parallel(Route),
     Stream(fn(&Runtime, &Data_HttpRequest, i64) -> String),
 }
 // Take ownership on construction and return only cleared, bounded storage
@@ -578,6 +591,7 @@ impl Runtime {
         let mut socket = None;
         let mut pool = None;
         let mut handler_time = Duration::from_secs(10);
+        let mut stats = None;
         let live = matches!(*self.trace.borrow(), Trace::Live);
         self.exchange("server.bind", &[&addr, &limit.to_string()], || {
             let address = addr.parse::<SocketAddr>().map_err(|_| "expected IP:PORT")?;
@@ -587,23 +601,47 @@ impl Runtime {
             let workers = http_setting("KRYGO_HTTP_WORKERS", 32)?;
             let queue = http_setting("KRYGO_HTTP_QUEUE", 1024)?;
             let idle = http_setting("KRYGO_HTTP_IDLE_TIMEOUT_MS", 300_000)?;
+            let queue_ms = http_setting("KRYGO_HTTP_QUEUE_TIMEOUT_MS", 300_000)?;
+            if live {
+                match std::env::var_os("KRYGO_HTTP_METRICS") {
+                    Some(flag) if flag == "1" => stats = Some(ServerMeasurements::start()),
+                    Some(flag) if flag != "0" => {
+                        return Err("KRYGO_HTTP_METRICS must be 0 or 1".into());
+                    }
+                    _ => {}
+                }
+            }
             if let Some(ms) = http_setting("KRYGO_HTTP_HANDLER_TIMEOUT_MS", 300_000)? {
                 handler_time = Duration::from_millis(ms as u64);
             }
             let listener = TcpListener::bind(address).map_err(|e| e.to_string())?;
             let local = listener.local_addr().map_err(|e| e.to_string())?;
-            if workers.is_some() || queue.is_some() || idle.is_some() {
-                pool = Some(
-                    HttpPool::new(
-                        listener,
-                        workers.unwrap_or(1),
-                        queue.unwrap_or(64),
-                        Duration::from_millis(idle.unwrap_or(10_000) as u64),
-                        &handler,
-                        live,
-                    )
-                    .map_err(|e| format!("HTTP pool: {e}"))?,
-                );
+            let parallel = matches!(handler, Handler::Parallel(_));
+            if parallel
+                || workers.is_some()
+                || queue.is_some()
+                || idle.is_some()
+                || queue_ms.is_some()
+            {
+                let default_width = if parallel {
+                    std::thread::available_parallelism()
+                        .map_or(2, usize::from)
+                        .clamp(2, 32)
+                } else {
+                    1
+                };
+                let mut sockets = HttpPool::new(
+                    listener,
+                    workers.unwrap_or(default_width),
+                    queue.unwrap_or(64),
+                    Duration::from_millis(idle.unwrap_or(10_000) as u64),
+                    &handler,
+                    live,
+                )
+                .map_err(|e| format!("HTTP pool: {e}"))?;
+                sockets.queue_time = queue_ms.map(|ms| Duration::from_millis(ms as u64));
+                sockets.stats = stats.clone();
+                pool = Some(sockets);
             } else {
                 socket = Some(listener);
             }
@@ -619,12 +657,19 @@ impl Runtime {
         // Ordinary serve never needs a pipeline, idle reads or chunk parsing.
         let result = match handler {
             Handler::Once(_) => {
-                self.serve_loop::<false>(socket, pool, limit, handler, handler_time)
+                self.serve_loop::<false>(socket, pool, limit, handler, handler_time, stats.as_ref())
             }
-            _ => self.serve_loop::<true>(socket, pool, limit, handler, handler_time),
+            _ => {
+                self.serve_loop::<true>(socket, pool, limit, handler, handler_time, stats.as_ref())
+            }
         };
         self.reply_buffers.deadline.set(None);
         self.reply_buffers.stopping.set(false);
+        if let Some(stats) = stats {
+            // Leaving serve_loop joined every worker, including the last
+            // finite batch, before snapshotting the final counters.
+            stats.lock().unwrap().report(true);
+        }
         result
     }
     fn serve_loop<const EXTENDED: bool>(
@@ -634,6 +679,7 @@ impl Runtime {
         limit: i64,
         handler: Handler,
         handler_time: Option<Duration>,
+        stats: Option<&HttpStats>,
     ) -> Result<i64, String> {
         let server_site = self.effect_site.get();
         let live = matches!(*self.trace.borrow(), Trace::Live);
@@ -655,10 +701,12 @@ impl Runtime {
         let mut probe_interval = 4;
         while limit == 0 || served < limit {
             let mut parsed = None;
+            let mut reused = false;
             self.effect_site.set(server_site);
             let frame = self.exchange("server.request", &[], || loop {
                 if let Some(pool) = &mut pool {
                     let (session, frame) = pool.next(&self.transport, &mut buffers, &mut bytes)?;
+                    reused = session.reused;
                     connection = Some(session.stream);
                     carry = session.carry;
                     let (data, request) = frame.map_err(|code| code.to_string())?;
@@ -702,6 +750,7 @@ impl Runtime {
                 }
                 match result {
                     Ok(Some((data, req))) => {
+                        reused = idle;
                         parsed = Some(req);
                         return Ok(data);
                     }
@@ -713,6 +762,14 @@ impl Runtime {
                 }
             });
             let rejected = frame.is_err();
+            let sample = stats.map(|stats| {
+                HttpSample::begin(
+                    stats,
+                    reused,
+                    rejected,
+                    !rejected && matches!(handler, Handler::Parallel(_)),
+                )
+            });
             let mut keep = false;
             let mut producer = None;
             let mut completed = None;
@@ -737,7 +794,25 @@ impl Runtime {
                         self.reply_buffers.deadline.set(Some(Instant::now() + time));
                     }
                     match handler {
-                        Handler::Once(route) | Handler::Persistent(route) => {
+                        // Workers execute only a statically pure callback.
+                        // Recording and replay must serialize each reply
+                        // together with its request and delivery outcome.
+                        Handler::Parallel(route) if live => {
+                            let mut session = HttpSession {
+                                stream: connection.take().unwrap(),
+                                carry: std::mem::take(&mut carry),
+                                reused: true,
+                            };
+                            session.recycle(&mut wire);
+                            pool.as_mut()
+                                .unwrap()
+                                .submit(HttpJob::Route(session, route, request, keep, sample))?;
+                            served += 1;
+                            continue;
+                        }
+                        Handler::Once(route)
+                        | Handler::Persistent(route)
+                        | Handler::Parallel(route) => {
                             let reply = route(self, &request);
                             keep &= !self.reply_buffers.stopping.get();
                             completed = Some(request);

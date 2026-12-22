@@ -243,13 +243,15 @@ impl Plan {
     }
 }
 
-// All parameters are live at entry. Flatten branches conservatively, and
-// keep a whole loop at one position so no register is reused across a back
-// edge. A call's argument reads precede the clobber and its result follows.
+// Parameters start live. Intervals crossing the entry of a loop span its
+// entire back edge. Slots first defined inside a loop belong to one
+// iteration, so disjoint temporaries can still share physical registers.
+// A call's argument reads precede the clobber and its result follows.
 struct Liveness {
     range: Vec<(usize, usize)>,
     calls: Vec<usize>,
     pos: usize,
+    touches: Vec<Slot>,
 }
 impl Liveness {
     fn new(f: &Func) -> Self {
@@ -257,19 +259,21 @@ impl Liveness {
             range: vec![(usize::MAX, 0); f.slots],
             calls: vec![],
             pos: 0,
+            touches: vec![],
         };
         live.range[..f.params].fill((0, 0));
-        live.block(&f.body, false);
+        live.block(&f.body);
         live
     }
     fn touch(&mut self, s: Slot) {
         let (start, end) = &mut self.range[s];
         *start = (*start).min(self.pos);
         *end = self.pos;
+        self.touches.push(s);
     }
-    fn block(&mut self, b: &Block, repeat: bool) {
+    fn block(&mut self, b: &Block) {
         for step in b {
-            self.pos += usize::from(!repeat);
+            self.pos += 1;
             match step {
                 Step::Address(s, _)
                 | Step::Const(s, _)
@@ -293,15 +297,23 @@ impl Liveness {
                 }
                 Step::If(test, yes, no) => {
                     self.touch(*test);
-                    self.block(yes, repeat);
-                    self.block(no, repeat);
+                    self.block(yes);
+                    self.block(no);
                 }
                 Step::Loop(tests, body) => {
+                    let begin = self.pos;
+                    let first = self.touches.len();
                     for (part, s) in tests {
-                        self.block(part, true);
+                        self.block(part);
                         self.touch(*s);
                     }
-                    self.block(body, true);
+                    self.block(body);
+                    for &slot in &self.touches[first..] {
+                        let (start, end) = &mut self.range[slot];
+                        if *start < begin {
+                            *end = self.pos;
+                        }
+                    }
                 }
                 Step::Call(..) | Step::Number(_) | Step::Text(..) | Step::Span(..) => {
                     match step {
@@ -317,9 +329,9 @@ impl Liveness {
                         }
                         _ => (),
                     }
-                    self.pos += usize::from(!repeat);
+                    self.pos += 1;
                     self.calls.push(self.pos);
-                    self.pos += usize::from(!repeat);
+                    self.pos += 1;
                     if let Step::Call(Some(s), ..) = step {
                         self.touch(*s);
                     }
@@ -400,7 +412,7 @@ mod tests {
     }
 
     #[test]
-    fn loop_back_edges_protect_values_across_calls() {
+    fn loop_back_edges_protect_only_loop_carried_values_across_calls() {
         let f = Func {
             params: 1,
             slots: 2,
@@ -416,8 +428,7 @@ mod tests {
         };
         let plan = Plan::new(&f, false);
         let (regs, _) = plan.assign(&f, &[10u8], &[12u8, 13u8]);
-        assert_ne!(regs[0], regs[1]);
-        assert!(!regs.contains(&Some(10)));
+        assert_eq!(regs, vec![Some(12), Some(10)]);
     }
 
     #[test]

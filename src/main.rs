@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 mod check_server;
+mod devtools;
 mod direct;
 mod embedded;
 mod format_cli;
@@ -9,7 +10,7 @@ mod manifest;
 mod packages;
 mod tools;
 mod trace;
-use krygo::{compile_package, CodeCache, Target};
+use krygo::{compile_with_probes, CodeCache, Probes, Target};
 use std::env::{self, consts::EXE_SUFFIX};
 use std::ffi::OsString;
 use std::fs::{self, DirBuilder, File, OpenOptions};
@@ -21,6 +22,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 const HELP: &str = "\
 Krygo — a native programming language with checked effects
 
+  krygo doctor [--json]             Report platform and available tools
+  krygo lint [PATH] [--json]        Check types and flag redundant code
+  krygo watch [PATH] [--once] [--interval MS]  Recheck changed sources
   krygo new [--lib] DIR             Create an application or library
   krygo init [DIR]                  Add a manifest to an existing directory
   krygo info [DIR]                  Inspect a local package
@@ -40,20 +44,22 @@ Krygo — a native programming language with checked effects
   krygo bench [PATH] [--samples N] [--target BACKEND] [--json] [--report FILE]
   krygo lsp                         Start the language server over stdio
   krygo check [PATH] [--json] [--stdin|--buffers] [--incremental DIR]
-  krygo check-server [PATH]         Check or emit Wasm repeatedly over stdio
+  krygo check-server [PATH] [--incremental DIR]  Check or emit Wasm over stdio
   krygo symbols [PATH] [--json] [--stdin|--buffers]  Index project declarations
   krygo definition FILE LINE COLUMN [--stdin|--buffers]  Find a declaration as JSON
   krygo fmt [--check] [PATH]        Format a source or project, or use --stdin
   krygo run [PATH] [OPTIONS]        Compile and run a program
   krygo replay PATH LOG [--target host|rust|native] [--until N] [--step]
+  krygo replay PATH LOG --debug [--break N] [--break-at LINE] [--resume FILE] [--diff LOG]
+  krygo trace checkpoint LOG --at N -o FILE   Save a validated replay position
   krygo trace inspect LOG [--show-values]   List recorded events
   krygo trace diff LEFT RIGHT       Locate the first differing event
   krygo trace verify LOG            Check trace structure without execution
   krygo trace stats LOG [--json]    Count events, bytes and recorded errors
   krygo trace timeline LOG [--from N] [--limit N] [--json]
   krygo trace export LOG --redacted [-o FILE]   Share a value-free JSON report
-  krygo test [PATH]                 Run pure tests across all imports
-  krygo build [PATH] [--tls] [--with-replay] [-o FILE]  Build an optimized native program
+  krygo test [PATH] [--coverage FILE]   Run pure tests across all imports
+  krygo build [PATH] [--explain-target] [--tls] [--with-replay] [-o FILE]  Build an optimized native program
   krygo build --target object FILE [--header FILE] [-o FILE]
   krygo --version                   Show the compiler version
 
@@ -62,6 +68,7 @@ and --incremental DIR. Use --link FILE.o with native on Linux x86-64.
 PATH is a file or project directory, defaulting to the current directory.
 Run options are --record LOG, --allow-read DIR and --allow-write DIR.
 Repeat --allow-env KEY, --allow-net ORIGIN or --allow-listen IP:PORT as needed.
+Use --allow-net-get ORIGIN or --allow-net-post ORIGIN to restrict the method.
 Pass --tls-cert CHAIN.pem --tls-key KEY.pem to run a TLS server.
 File, environment and network access are disabled by default.
 Native tries ELF (Linux x64), PE (Windows x64) or Mach-O (macOS ARM64), then host.
@@ -111,6 +118,7 @@ impl Scratch {
         release: bool,
         tls: bool,
         incremental: Option<PathBuf>,
+        debug: bool,
     ) -> Result<PathBuf> {
         let source = self.0.join("app.rs");
         let bin = self.0.join(format!("app{EXE_SUFFIX}"));
@@ -120,6 +128,9 @@ impl Scratch {
         }
         let rustc = env::var_os("RUSTC").unwrap_or_else(|| "rustc".into());
         let mut cmd = Command::new(rustc);
+        if debug {
+            cmd.args(["--cfg", "krygo_debug"]);
+        }
         cmd.arg("--edition=2021")
             .arg("-C")
             .arg("overflow-checks=yes");
@@ -256,6 +267,9 @@ fn run(args: Vec<OsString>) -> Result<u8> {
             println!("{HELP}");
             return Ok(0);
         }
+        ("doctor", args) => return devtools::doctor(args),
+        ("watch", args) => return devtools::watch(args),
+        ("lint", args) => return devtools::lint(args),
         ("check-server", args) => return check_server::run(args),
         ("trace", args) => return trace::run(args),
         ("fmt", args) => return format_cli::run(args),
@@ -363,7 +377,13 @@ fn run(args: Vec<OsString>) -> Result<u8> {
         _ => {}
     }
     let mut opts = direct::Options::default();
+    let mut coverage = None;
+    let mut debug = false;
+    let mut protocol = false;
+    let mut stops = Vec::new();
     let mut cursor = None;
+    let mut explain = false;
+    let mut restriction = None;
     let mut runtime_args: Vec<&std::ffi::OsStr> = Vec::new();
     let mut output = None;
     let mut input = None;
@@ -419,8 +439,46 @@ fn run(args: Vec<OsString>) -> Result<u8> {
                     until = true;
                 }
                 Some("--step") if !step => step = true,
+                Some("--debug") if !debug => debug = true,
+                Some("--protocol") if !protocol => protocol = true,
+                Some("--break") => stops.push(
+                    trace::positive(options.next().ok_or_else(bad_args)?, "--break")?.to_string(),
+                ),
+                Some("--break-at") => {
+                    let loc = options
+                        .next()
+                        .and_then(|v| v.to_str())
+                        .ok_or_else(bad_args)?;
+                    let parts: Vec<_> = loc.split(':').collect();
+                    let (file, line, col) = match parts.as_slice() {
+                        [n] => ("0", *n, None),
+                        [file, n] => (*file, *n, None),
+                        [file, n, col] => (*file, *n, Some(*col)),
+                        _ => return Err(bad_args()),
+                    };
+                    let file = file.parse::<usize>().map_err(|_| bad_args())?;
+                    let line = trace::positive(line.as_ref(), "--break-at")?;
+                    let mut key = format!("@{file}:{line}");
+                    if let Some(col) = col {
+                        key.push_str(&format!(
+                            ":{}",
+                            trace::positive(col.as_ref(), "--break-at")?
+                        ))
+                    }
+                    stops.push(key);
+                }
+                Some("--resume") => stops
+                    .push(trace::resume(trace, options.next().ok_or_else(bad_args)?)?.to_string()),
+                Some("--diff") => stops.push(
+                    trace::first_difference(trace, options.next().ok_or_else(bad_args)?)?
+                        .to_string(),
+                ),
                 _ => return Err(bad_args()),
             }
+        }
+        debug |= !stops.is_empty() || protocol;
+        if debug && step {
+            return Err("use --debug or --step separately".into());
         }
         if step {
             runtime_args.push(std::ffi::OsStr::new("--step"));
@@ -431,8 +489,8 @@ fn run(args: Vec<OsString>) -> Result<u8> {
             match (cmd, arg.to_str().unwrap_or_default()) {
                 (
                     "run",
-                    "--allow-read" | "--allow-write" | "--allow-net" | "--allow-listen"
-                    | "--allow-env" | "--record",
+                    "--allow-read" | "--allow-write" | "--allow-net" | "--allow-net-get"
+                    | "--allow-net-post" | "--allow-listen" | "--allow-env" | "--record",
                 ) => {
                     let value = iter.next().ok_or_else(bad_args)?;
                     runtime_args.extend([arg.as_os_str(), value.as_os_str()]);
@@ -456,6 +514,10 @@ fn run(args: Vec<OsString>) -> Result<u8> {
                 ("build", "--header") if opts.header.is_none() => {
                     opts.header = Some(PathBuf::from(iter.next().ok_or_else(bad_args)?))
                 }
+                ("test", "--coverage") if coverage.is_none() => {
+                    coverage = Some(iter.next().ok_or_else(bad_args)?)
+                }
+                ("build", "--explain-target") if !explain => explain = true,
                 ("build", "--tls") if !tls => tls = true,
                 ("build", "--with-replay") if !opts.with_replay => opts.with_replay = true,
                 ("run", flag @ ("--tls-cert" | "--tls-key")) => {
@@ -491,6 +553,14 @@ fn run(args: Vec<OsString>) -> Result<u8> {
         return Err("provide both --tls-cert and --tls-key".into());
     }
     let backend = opts.backend(cmd, tls || cert, &runtime_args)?;
+    let probes = if debug {
+        Some(Probes::Replay)
+    } else {
+        coverage.map(|_| Probes::Coverage)
+    };
+    if probes.is_some() && !matches!(backend, direct::Plan::Rust) {
+        return Err("debugging and coverage require --target rust".into());
+    }
     let project = manifest::Project::open(input.unwrap_or(Path::new("")))?;
     let file = &project.entry;
     let target = match cmd {
@@ -681,13 +751,15 @@ fn run(args: Vec<OsString>) -> Result<u8> {
                     .map(krygo::NativeOutput::Machine)
                     .map(direct::Output::Native)
             }
-            direct::Plan::Native(direct) => {
-                krygo::compile_native(root, &src, target, direct, &packages, load, &mut cache)
-                    .map(direct::Output::Native)
-            }
-            direct::Plan::Rust => {
-                compile_package(root, &src, target, &packages, load).map(direct::Output::Rust)
-            }
+            direct::Plan::Native(direct) => krygo::compile_native_report(
+                root, &src, target, direct, &packages, load, &mut cache,
+            )
+            .map(|(output, reason)| {
+                restriction = reason;
+                direct::Output::Native(output)
+            }),
+            direct::Plan::Rust => compile_with_probes(root, &src, target, &packages, load, probes)
+                .map(direct::Output::Rust),
         }
     };
     let code = match code {
@@ -712,6 +784,51 @@ fn run(args: Vec<OsString>) -> Result<u8> {
             return Err(d.render(&path.to_string_lossy(), text));
         }
     };
+    if explain {
+        let reason = match &code {
+            direct::Output::Rust(_) if tls => "Rust with Cargo for TLS".to_owned(),
+            direct::Output::Rust(_) => "Rust (default compiler toolchain)".to_owned(),
+            direct::Output::Native(krygo::NativeOutput::Machine(_)) if !opts.link.is_empty() => {
+                "ELF object plus C linker (--link)".to_owned()
+            }
+            direct::Output::Native(krygo::NativeOutput::Machine(_)) => {
+                let kind = match opts.target.as_deref() {
+                    Some("native") => match krygo::Backend::local() {
+                        Some(krygo::Backend::Pe) => "pe",
+                        Some(krygo::Backend::MachO) => "macho",
+                        _ => "elf",
+                    },
+                    Some(name) => name,
+                    None => unreachable!(),
+                };
+                format!("direct {kind}, no external compiler")
+            }
+            direct::Output::Native(krygo::NativeOutput::C(_)) => {
+                if let Some(d) = restriction {
+                    let path = if d.at.file == 0 {
+                        file
+                    } else {
+                        &imports[d.at.file - 1].0
+                    };
+                    format!(
+                        "C11 fallback at {}:{}:{} [{}] {}",
+                        path.display(),
+                        d.at.line,
+                        d.at.column,
+                        d.code,
+                        d.message
+                    )
+                } else if opts.with_replay {
+                    "C11 for replay".to_string()
+                } else if opts.target.as_deref() == Some("host") {
+                    "C11 requested by --target host".to_string()
+                } else {
+                    "C11 for this host architecture".to_string()
+                }
+            }
+        };
+        eprintln!("target: {reason}");
+    }
     let code = match code {
         direct::Output::Rust(code) => code,
         direct::Output::Native(binary) => {
@@ -722,7 +839,7 @@ fn run(args: Vec<OsString>) -> Result<u8> {
         return checked(file, json);
     }
     let temp = Scratch::create()?;
-    let binary = temp.build(&code, cmd == "build", tls || cert, cache.rust_dir())?;
+    let binary = temp.build(&code, cmd == "build", tls || cert, cache.rust_dir(), debug)?;
     if cmd == "build" {
         let dest = match output {
             Some(p) => p,
@@ -736,7 +853,27 @@ fn run(args: Vec<OsString>) -> Result<u8> {
         println!("built {}", dest.display());
         return Ok(0);
     }
-    let status = Command::new(&binary)
+    let mut app = Command::new(&binary);
+    if probes.is_some() {
+        for (id, path) in std::iter::once(file)
+            .chain(imports.iter().map(|(p, _)| p))
+            .enumerate()
+        {
+            let path = path.canonicalize().map_err(|e| path_error(path, e))?;
+            app.env(format!("KRYGO_FILE_{id}"), path);
+        }
+        if let Some(dest) = coverage {
+            app.env("KRYGO_COVERAGE_PATH", dest);
+        }
+        if debug {
+            app.env("KRYGO_STOPS", stops.join(" "))
+                .env_remove("KRYGO_PROTOCOL");
+            if protocol {
+                app.env("KRYGO_PROTOCOL", "1");
+            }
+        }
+    }
+    let status = app
         .args(runtime_args)
         .status()
         .map_err(|e| path_error(&binary, e))?;

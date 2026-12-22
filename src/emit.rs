@@ -3,7 +3,9 @@ use crate::{ir::*, Target};
 use std::fmt::Write;
 mod fusion;
 mod lists;
+pub(crate) mod probes;
 mod ranges;
+use probes::Probes;
 
 fn ty(t: &Ty) -> String {
     match t {
@@ -396,6 +398,16 @@ fn value(e: &Expr, moves: &[&str]) -> String {
                         _ => block(b),
                     },
                 };
+                let mut rhs = rhs;
+                if probes::mode() == Some(Probes::Replay) {
+                    if let Pattern::Variant(_, names) = &arm.pattern {
+                        let mut init = String::new();
+                        for n in names.iter().filter(|n| n.as_str() != "_") {
+                            write!(init, "dbg_var({n:?},&v_{n},true);").unwrap()
+                        }
+                        rhs = format!("{{let _arm=dbg_scope();{init}{rhs}}}");
+                    }
+                }
                 writeln!(s, "{pat} => {rhs},").unwrap();
             }
             s.push_str("})");
@@ -454,6 +466,10 @@ fn builtin(op: Op, args: &[Expr], loc: &str, moves: &[&str]) -> String {
             if symbol.starts_with("text_")
                 || symbol.starts_with("json_")
                 || symbol.starts_with("path_")
+                || symbol.starts_with("regex_")
+                || symbol.starts_with("url_")
+                || symbol.starts_with("csv_")
+                || symbol == "uuid_parse"
                 || symbol.starts_with("encoding_")
                 || matches!(symbol, "bytes_length" | "http_route" | "http_bearer") =>
         {
@@ -644,6 +660,9 @@ fn block(stmts: &[Stmt]) -> String {
 }
 
 fn scoped_block(stmts: &[Stmt], functions: &[Function], owned: &[String]) -> String {
+    if let Some(mode) = probes::mode() {
+        return probes::block_with_probes(stmts, mode);
+    }
     let mut out = String::from("{\n");
     let mut iter = stmts.iter().enumerate();
     while let Some((index, stmt)) = iter.next() {
@@ -790,7 +809,22 @@ pub(crate) fn runtime_sources(access: &crate::project::Access) -> String {
         out.push_str(&source!("stdlib.rs"));
     }
     out.push_str(&source!("tls.rs"));
-    if access.imports_standard("task") {
+    if access.imports_standard("random") || access.imports_standard("uuid") {
+        out.push_str(&source!("random.rs"));
+    }
+    if access.imports_standard("regex") {
+        out.push_str(&source!("regex.rs"));
+    }
+    if access.imports_standard("csv") {
+        out.push_str(&source!("csv.rs"));
+    }
+    if access.imports_standard("url") || access.imports_standard("http") {
+        out.push_str(&source!("url.rs"));
+    }
+    if access.imports_standard("task")
+        || access.imports_standard("sync")
+        || access.imports_standard("testing")
+    {
         out.push_str("const TASK_TRACES: bool = true;\n");
         out.push_str(&source!("tasks.rs"));
     } else {
@@ -832,6 +866,7 @@ pub(crate) fn runtime_sources(access: &crate::project::Access) -> String {
         out.push_str(&source!("http_helpers.rs"));
         out.push_str(&source!("server.rs"));
         out.push_str(&source!("pool.rs"));
+        out.push_str(&source!("http_metrics.rs"));
     } else {
         out.push_str("const NETWORK_GRANTS: bool = false;\ntype ReplyBuffers = ();\n");
     }
@@ -924,7 +959,9 @@ fn declaration(out: &mut String, data: &Data) {
 }
 
 pub(crate) fn rust(mut program: Program, target: Target, mut out: String) -> String {
-    lists::optimize(&mut program);
+    if probes::mode().is_none() {
+        lists::optimize(&mut program);
+    }
     out.push('\n');
     let built_in = |d: &Data| {
         matches!(
@@ -954,10 +991,11 @@ pub(crate) fn rust(mut program: Program, target: Target, mut out: String) -> Str
         if !s.generics.is_empty() {
             owned.extend(s.params.iter().map(|(name, _)| name.clone()));
         }
-        let body = scoped_block(&f.body, &program.functions, &owned);
+        let mut body = scoped_block(&f.body, &program.functions, &owned);
+        probes::enter(f, &mut body);
         let name = &s.name;
         let mut entry = format!("function_{name}");
-        if expand_recursion(f) {
+        if probes::mode().is_none() && expand_recursion(f) {
             let mut first = None;
             if base_case(&f.body) {
                 let mut args = String::from("rt");
@@ -1001,6 +1039,9 @@ pub(crate) fn rust(mut program: Program, target: Target, mut out: String) -> Str
         writeln!(runner, "println!(\"{} passed\");", program.tests.len()).unwrap();
     } else {
         runner.push_str("function_main(&rt);");
+    }
+    if probes::mode() == Some(Probes::Coverage) {
+        runner.push_str("cov_finish();");
     }
     writeln!(
         out,

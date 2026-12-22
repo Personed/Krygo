@@ -133,7 +133,8 @@ fn digit(c: u8) -> Option<u8> {
 
 impl Events {
     fn open(path: &OsString) -> Result<Self> {
-        let mut input = BufReader::new(File::open(path).map_err(|e| e.to_string())?);
+        let mut input =
+            BufReader::with_capacity(65536, File::open(path).map_err(|e| e.to_string())?);
         let mut line = String::new();
         input.read_line(&mut line).map_err(|e| e.to_string())?;
         if strip_eol(&line) != "krygo-trace 1" {
@@ -146,6 +147,26 @@ impl Events {
             count: 0,
             ended: false,
         })
+    }
+
+    // Exactly equal, newline-terminated frames obey the same validation rules
+    // at every event index. Coalesce runs already present in the read buffer.
+    // An incomplete line or a nonmatching byte goes through the full decoder.
+    fn verify(&mut self) -> Result<()> {
+        while self.read()?.is_some() {
+            let frame = self.line.as_bytes();
+            if !frame.ends_with(b"\n") {
+                continue;
+            }
+            let buf = self.input.buffer();
+            let mut n = 0;
+            while buf[n..].starts_with(frame) {
+                n += frame.len();
+            }
+            self.count += n / frame.len();
+            self.input.consume(n);
+        }
+        Ok(())
     }
 
     // A verification pass can visit millions of short events. Borrow each
@@ -200,6 +221,9 @@ pub(super) fn run(args: &[OsString]) -> Result<u8> {
         return Err(bad_args());
     };
     let (inspect, reveal, mut second) = match (op.to_str(), rest) {
+        (Some("checkpoint"), [at, event, out, file]) if at == "--at" && out == "-o" => {
+            return checkpoint(path, positive(event, "--at")?, file)
+        }
         (Some("inspect"), []) => (true, false, None),
         (Some("inspect"), [flag]) if flag == "--show-values" => (true, true, None),
         (Some("export"), [log, options @ ..]) if path == "--redacted" => {
@@ -211,6 +235,11 @@ pub(super) fn run(args: &[OsString]) -> Result<u8> {
         _ => return Err(bad_args()),
     };
     let mut a = Events::open(path)?;
+    if !inspect && second.is_none() {
+        a.verify()?;
+        println!("valid trace ({} events)", a.count);
+        return Ok(0);
+    }
     loop {
         let id = a.count + 1;
         let next = a.read()?;
@@ -387,4 +416,68 @@ fn report(op: &str, path: &OsString, options: &[OsString], mut json: bool) -> Re
     }
     .map_err(|e| e.to_string())?;
     Ok(0)
+}
+
+// A portable replay checkpoint is a validated position, not a serialized
+// native stack. Replaying the prefix reconstructs state and detects changes
+// in the program before returning control to the debugger.
+fn digest(path: &OsString) -> Result<String> {
+    use sha2::{Digest, Sha256};
+    let mut reader = File::open(path).map_err(|e| e.to_string())?;
+    let mut hash = Sha256::new();
+    io::copy(&mut reader, &mut hash).map_err(|e| e.to_string())?;
+    Ok(format!("{:x}", hash.finalize()))
+}
+
+pub(super) fn checkpoint(path: &OsString, event: usize, dest: &OsString) -> Result<u8> {
+    let mut log = Events::open(path)?;
+    while log.read()?.is_some() {}
+    if event > log.count {
+        return Err(format!("event {event} exceeds {} events", log.count));
+    }
+    let record = format!("krygo-checkpoint 1\n{}\n{event}\n", digest(path)?);
+    super::create_output(std::path::Path::new(dest), |f| {
+        f.write_all(record.as_bytes())
+    })
+    .map_err(|e| e.to_string())?;
+    println!("checkpoint before event {event}");
+    Ok(0)
+}
+
+pub(super) fn resume(path: &OsString, checkpoint: &OsString) -> Result<usize> {
+    let text = std::fs::read_to_string(checkpoint).map_err(|e| e.to_string())?;
+    let mut fields = text.lines();
+    if fields.next() != Some("krygo-checkpoint 1") || fields.next() != Some(&digest(path)?) {
+        return Err("checkpoint does not match this trace".to_string());
+    }
+    let id = positive(OsStr::new(fields.next().unwrap_or_default()), "--resume")?;
+    if fields.next().is_some() {
+        return Err("invalid checkpoint".into());
+    }
+    let mut events = Events::open(path)?;
+    events.verify()?;
+    if id > events.count {
+        return Err("checkpoint past end of trace".into());
+    }
+    Ok(id)
+}
+pub(super) fn first_difference(path: &OsString, other: &OsString) -> Result<usize> {
+    let mut a = Events::open(path)?;
+    let mut b = Events::open(other)?;
+    let mut first = None;
+    loop {
+        let n = a.count + 1;
+        let left = a.read()?;
+        let right = b.read()?;
+        if left != right && first.is_none() {
+            if left.is_none() {
+                return Err("first trace ends before divergence. Replay the longer trace".into());
+            }
+            first = Some(n);
+        }
+        if left.is_none() && right.is_none() {
+            break;
+        }
+    }
+    first.ok_or_else(|| "traces match".into())
 }

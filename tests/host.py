@@ -266,7 +266,11 @@ def exercise(root):
         return path, stats
 
     for name, expected in [("data.kg", 4), ("collections.kg", 3), ("vertice", 10)]:
-        out, stats = run(CLI, "test", EXAMPLES / name, "--target", "native")
+        # 1.4 can emit collections directly. Exercise both dispatch paths
+        # and read collector counters only from the explicit C11 backend.
+        native, _ = run(CLI, "test", EXAMPLES / name, "--target", "native")
+        out, stats = run(CLI, "test", EXAMPLES / name, "--target", "host")
+        assert native == out, (native, out)
         assert out.endswith(f"{expected} passed\n") and "live=0 " in stats, (out, stats)
 
     out, stats = run(CLI, "test", ROOT / "tests/host_collections.kg", "--target", "host")

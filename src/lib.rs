@@ -22,10 +22,13 @@ mod check;
 mod definition;
 pub use definition::{declaration_headers, definition_at, project_symbols, Symbol};
 mod emit;
+pub use emit::probes::Probes;
 mod format;
 pub use format::format_source;
 mod ir;
 mod lex;
+mod lint;
+pub use lint::lint_package;
 mod parse;
 mod project;
 mod recheck;
@@ -123,6 +126,18 @@ pub fn compile_package(
     packages: &[String],
     mut load: impl FnMut(&str) -> std::result::Result<String, String>,
 ) -> Result<String> {
+    compile_with_probes(root, source, target, packages, &mut load, None)
+}
+
+/// Generate a Rust application or test harness with optional debugging probes.
+pub fn compile_with_probes(
+    root: &str,
+    source: &str,
+    target: Target,
+    packages: &[String],
+    mut load: impl FnMut(&str) -> std::result::Result<String, String>,
+    probes: Option<Probes>,
+) -> Result<String> {
     let (module, access) = project::collect(root, source, packages, &mut load)?;
     if target == Target::Check {
         check::check_only(&module, access)?;
@@ -136,7 +151,10 @@ pub fn compile_package(
             "C functions require --target object or --target native with --link",
         ));
     }
-    Ok(emit::rust(program, target, sources))
+    Ok(match probes {
+        Some(mode) => emit::probes::generate(program, target, sources, mode),
+        None => emit::rust(program, target, sources),
+    })
 }
 
 /// Check a complete project and emit a binary directly from the typed IR.
@@ -170,9 +188,24 @@ pub fn compile_native(
     target: Target,
     prefer_direct: bool,
     packages: &[String],
-    mut load: impl FnMut(&str) -> std::result::Result<String, String>,
+    load: impl FnMut(&str) -> std::result::Result<String, String>,
     cache: &mut dyn CodeCache,
 ) -> Result<NativeOutput> {
+    compile_native_report(root, source, target, prefer_direct, packages, load, cache)
+        .map(|(output, _)| output)
+}
+
+/// Return the first backend restriction if the compiler selected C11.
+pub fn compile_native_report(
+    root: &str,
+    source: &str,
+    target: Target,
+    prefer_direct: bool,
+    packages: &[String],
+    mut load: impl FnMut(&str) -> std::result::Result<String, String>,
+    cache: &mut dyn CodeCache,
+) -> Result<(NativeOutput, Option<Diagnostic>)> {
+    let mut reason = None;
     let (module, access) = project::collect(root, source, packages, &mut load)?;
     let target = if target == Target::Tests {
         target
@@ -182,10 +215,10 @@ pub fn compile_native(
     let program = check::validate(&module, access, target)?;
     if let Some(backend) = Backend::local().filter(|_| prefer_direct) {
         match backend::compile(&program, target, backend, cache) {
-            Ok(bin) => return Ok(NativeOutput::Machine(bin)),
-            Err(d) if d.code == "E101" => (),
+            Ok(bin) => return Ok((NativeOutput::Machine(bin), None)),
+            Err(d) if d.code == "E101" => reason = Some(d),
             Err(d) => return Err(d),
         }
     }
-    backend::host::emit(&program, target).map(NativeOutput::C)
+    backend::host::emit(&program, target).map(|s| (NativeOutput::C(s), reason))
 }

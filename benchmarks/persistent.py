@@ -33,7 +33,7 @@ def measure(compilers, rounds):
             for index in range(-len(ORDERS), rounds):
                 order = ORDERS[index % len(ORDERS)]
                 for position, label in enumerate(order):
-                    mode = "before" if label == "stable" else "after"
+                    mode = "serial" if label == "stable" else "after"
                     with server(binaries[label], mode, []) as (port, _):
                         result = runner.run(asyncio.wait_for(burst(port, None, False, clients, TURNS), 30))
                     if index >= 0:

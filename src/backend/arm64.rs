@@ -155,6 +155,39 @@ impl Code {
         let (l, r) = self.plan.operands(l, r);
         let a = self.operand(0, l);
         let rd = self.registers[d].unwrap_or(0);
+        if op.starts_with('f') {
+            self.emit(0x9e670000 | (a << 5)); // fmov d0,xa
+            if op == "fneg" {
+                self.emit(0x1e614000); // fneg d0,d0
+            } else {
+                let b = self.operand(1, r);
+                self.emit(0x9e670001 | (b << 5)); // fmov d1,xb
+                match op {
+                    "f+" => self.emit(0x1e612800),
+                    "f-" => self.emit(0x1e613800),
+                    "f*" => self.emit(0x1e610800),
+                    "f/" => self.emit(0x1e611800),
+                    _ => {
+                        self.emit(0x1e612000); // fcmp d0,d1
+                        let cond = match op {
+                            "f==" => 0,
+                            "f!=" => 1,
+                            "f<" => 4,
+                            "f<=" => 9,
+                            "f>=" => 10,
+                            "f>" => 12,
+                            _ => unreachable!(),
+                        };
+                        self.emit(0x9a9f07e0 | ((cond ^ 1) << 12) | rd);
+                        self.save(d, rd);
+                        return;
+                    }
+                }
+            }
+            self.emit(0x9e660000 | rd); // fmov xd,d0
+            self.save(d, rd);
+            return;
+        }
         let literal = self.plan.literal(r);
         let imm = literal.filter(|n| (0..4096).contains(n));
         let (b, pair) = if let Some(n) = imm.filter(|_| !matches!(op, "*" | "/" | "%")) {
@@ -508,13 +541,10 @@ pub(super) fn encode(unit: &Unit, cache: &mut dyn CodeCache) -> Result<Vec<u8>> 
     c.constant(0, 0);
     c.call(EXIT);
     let mut offsets = vec![];
-    for f in &unit.functions {
-        if f.slots > 1 << 21 {
-            return Err(too_large());
-        }
-        let part = fragment("arm64v5", f, unit.functions.len(), cache, || {
-            Code::function(f)
-        });
+    if unit.functions.iter().any(|f| f.slots > 1 << 21) {
+        return Err(too_large());
+    }
+    for part in fragments("arm64v6", &unit.functions, cache, Code::function) {
         let base = c.pos();
         offsets.push(base);
         c.part
@@ -568,5 +598,9 @@ pub(super) fn encode(unit: &Unit, cache: &mut dyn CodeCache) -> Result<Vec<u8>> 
         };
         c.branch(at, dst, c.part.bytes[at + 3] == 0x94);
     }
-    Ok(macho::executable(&c.part.bytes, &literals, unit.arena))
+    Ok(macho::executable(
+        &c.part.bytes,
+        &literals,
+        unit.reservation(),
+    ))
 }

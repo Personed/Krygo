@@ -12,6 +12,7 @@ const binary = doc => cfg(doc).get('compilerPath', 'krygo');
 const isKrygo = doc => doc && doc.languageId === 'krygo' && doc.uri.scheme === 'file';
 
 function activate(context) {
+    require('./debug').register(vscode, context);
     const diagnostics = vscode.languages.createDiagnosticCollection('krygo');
     const output = vscode.window.createOutputChannel('Krygo');
     const pending = new Map();

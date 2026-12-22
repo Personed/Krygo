@@ -43,7 +43,7 @@ def generate(commit):
             links.append(dict(spdxElementId=ref,relationshipType='DEPENDS_ON',relatedSpdxElement=target))
     data = dict(spdxVersion='SPDX-2.3', dataLicense='CC0-1.0', SPDXID='SPDXRef-DOCUMENT',
                 documentNamespace=f'{base}/sbom/{commit}', name='Krygo compiler '+commit,
-                creationInfo=dict(created=created,creators=['Tool: krygo-sbom-1.3.0']),
+                creationInfo=dict(created=created,creators=['Tool: krygo-sbom-1.4.0']),
                 packages=packages,relationships=links)
     return json.dumps(data,sort_keys=True,indent=2)+'\n'
 

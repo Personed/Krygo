@@ -300,3 +300,6 @@ assert.equal(api.width(1000n), 5n);
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as temp:
         exercise(Path(temp))
+    import native14
+    with tempfile.TemporaryDirectory() as temp:
+        native14.exercise(Path(temp))

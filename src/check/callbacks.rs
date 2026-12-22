@@ -71,18 +71,47 @@ impl Context<'_> {
                     Kind::Op(Op::Standard("task_join"), vec![work]),
                 ))
             }
-            "task::map" => {
+            "sync::join_all" | "sync::cancel_all" | "sync::cancel_and_join" => {
+                arity(n, 1, args.len())?;
+                let tasks = self.expr(&args[0].1, None)?;
+                let Ty::List(element) = &tasks.ty else {
+                    return Err(n.at.error("E090", "expected a List<Task<T>>"));
+                };
+                let ty = element
+                    .as_named("Task")
+                    .ok_or_else(|| n.at.error("E090", "expected a List<Task<T>>"))?;
+                let list = Ty::List(Box::new(ty[0].clone()));
+                let (output, op) = match path {
+                    "sync::cancel_all" => (Ty::Unit, "sync_cancel_all"),
+                    "sync::cancel_and_join" => (list, "sync_cancel_and_join"),
+                    _ => (list, "sync_join_all"),
+                };
+                Ok((output, Kind::Op(Op::Standard(op), vec![tasks])))
+            }
+            "task::map" | "testing::cases" => {
                 arity(n, 2, args.len())?;
                 let f = self.callback(&args[1].1, 1)?;
+                if path == "testing::cases" && (!f.effects.is_empty() || f.result != Ty::Bool) {
+                    return Err(n
+                        .at
+                        .error("E090", "cases requires a pure predicate returning Bool"));
+                }
                 if !f.effects.is_empty() {
                     return Err(n.at.error("E090", "map requires a pure worker"));
                 }
                 let input =
                     self.expr(&args[0].1, Some(&Ty::List(Box::new(f.params[0].1.clone()))))?;
-                Ok((
-                    Ty::List(Box::new(f.result)),
-                    Kind::ParallelMap(Box::new(input), f.name),
-                ))
+                let ty = Ty::List(Box::new(f.result));
+                let kind = Kind::ParallelMap(Box::new(input), f.name);
+                if path == "testing::cases" {
+                    let results = Expr { at: n.at, ty, kind };
+                    Ok((
+                        Ty::result(Ty::Int, Ty::Text),
+                        Kind::Op(Op::Standard("testing_cases"), vec![results]),
+                    ))
+                } else {
+                    Ok((ty, kind))
+                }
             }
             "task::batch" | "task::try_map" | "task::batch_until" | "task::batch_timeout" => {
                 let timed = path == "task::batch_timeout";
@@ -137,13 +166,22 @@ impl Context<'_> {
                     Kind::Batch(Box::new(input), Box::new(limit), f.name, mode),
                 ))
             }
-            "http::serve" | "http::serve_keep_alive" | "http::serve_stream" => {
+            "http::serve"
+            | "http::serve_parallel"
+            | "http::serve_keep_alive"
+            | "http::serve_stream" => {
                 arity(n, 3, args.len())?;
                 self.effect(n, Effect::Listen)?;
                 let address = self.expr(&args[0].1, Some(&Ty::Text))?;
                 let count = self.expr(&args[1].1, Some(&Ty::Int))?;
                 let stream = path == "http::serve_stream";
                 let f = self.callback(&args[2].1, if stream { 2 } else { 1 })?;
+                if path == "http::serve_parallel" && !f.effects.is_empty() {
+                    return Err(args[2]
+                        .1
+                        .at
+                        .error("E091", "serve_parallel requires a pure handler"));
+                }
                 if stream && (f.params[1].1 != Ty::Int || f.result != Ty::Text) {
                     return Err(n.at.error(
                         "E091",
@@ -173,6 +211,7 @@ impl Context<'_> {
                         match path {
                             "http::serve_stream" => "Stream",
                             "http::serve_keep_alive" => "Persistent",
+                            "http::serve_parallel" => "Parallel",
                             _ => "Once",
                         },
                         control,

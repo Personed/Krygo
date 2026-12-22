@@ -1,6 +1,7 @@
 //! Structured scalar instructions shared by the direct encoders. A slot
 //! holds a signed 64-bit value. Checked booleans are represented by 0 and 1.
 use crate::{ir, Pos, Result, Target};
+mod arithmetic;
 mod arm64;
 mod elf;
 mod flat;
@@ -9,6 +10,7 @@ mod lower;
 mod macho;
 mod native;
 mod opt;
+mod specialize;
 mod wasm;
 mod x86;
 
@@ -73,7 +75,6 @@ enum Width {
     Byte,
     Word,
 }
-const ARENA_SIZE: usize = 64 << 20;
 const LIMIT_MESSAGE: &[u8] = b"krygo: direct memory limit exceeded\n";
 #[derive(Debug, Clone)]
 enum Step {
@@ -114,6 +115,25 @@ struct Unit {
     numbers: bool,
     console: bool,
     arena: bool,
+    arena_size: usize,
+    stats: bool,
+    wasm: bool,
+}
+impl Unit {
+    fn reservation(&self) -> usize {
+        if self.arena {
+            self.arena_size
+        } else {
+            0
+        }
+    }
+    fn header(&self) -> i64 {
+        if self.stats {
+            24
+        } else {
+            8
+        }
+    }
 }
 
 pub(crate) fn compile(
@@ -122,11 +142,16 @@ pub(crate) fn compile(
     backend: Backend,
     cache: &mut dyn CodeCache,
 ) -> Result<Binary> {
+    let specializations = specialize::instantiate(program, target, backend)?;
+    let program = specializations.as_ref().unwrap_or(program);
     let mut unit = lower::lower(program, target, backend)?;
+    arithmetic::expand_remainder(&mut unit.functions);
+    let reachable = opt::reachable(&unit.functions);
     opt::optimize_calls(&mut unit.functions);
     if unit.arena {
         lower::reclaim(program, &mut unit);
     }
+    opt::discard_unused(&mut unit, &reachable);
     let header = if backend == Backend::Object {
         elf::header(&unit)
     } else {
@@ -186,24 +211,77 @@ impl Fragment {
         })
     }
 }
-fn fragment(
+// Marshal cache requests on the caller thread. Workers only see immutable
+// functions, and the linker consumes the fragments in source order.
+fn fragments(
     arch: &str,
-    f: &Func,
-    count: usize,
+    functions: &[Func],
     cache: &mut dyn CodeCache,
-    generate: impl FnOnce() -> Fragment,
-) -> Fragment {
-    if !cache.enabled() {
-        return generate();
+    generate: fn(&Func) -> Fragment,
+) -> Vec<Fragment> {
+    let mut output = Vec::with_capacity(functions.len());
+    let mut misses = Vec::new();
+    for (i, f) in functions.iter().enumerate() {
+        if f.foreign {
+            output.push(Fragment::default());
+            continue;
+        }
+        let key = cache.enabled().then(|| format!("{arch}:{f:?}"));
+        let hit = key
+            .as_ref()
+            .and_then(|k| cache.read(k.as_bytes()))
+            .and_then(|bytes| Fragment::unpack(&bytes, functions.len()));
+        output.push(hit.unwrap_or_else(|| {
+            misses.push((i, key));
+            Fragment::default()
+        }));
     }
-    let key = format!("{arch}:{f:?}");
-    if let Some(part) = cache
-        .read(key.as_bytes())
-        .and_then(|bytes| Fragment::unpack(&bytes, count))
-    {
-        return part;
+    let large = misses.len() >= 32
+        && misses
+            .iter()
+            .map(|(i, _)| functions[*i].slots)
+            .sum::<usize>()
+            >= 2048;
+    let workers = if large {
+        std::thread::available_parallelism().map_or(1, |n| n.get().min(4))
+    } else {
+        1
+    };
+    let mut store = |i: usize, key: &Option<String>, part: Fragment| {
+        if let Some(k) = key {
+            cache.write(k.as_bytes(), &part.pack());
+        }
+        output[i] = part;
+    };
+    if workers == 1 {
+        for (i, key) in misses {
+            store(i, &key, generate(&functions[i]));
+        }
+    } else {
+        std::thread::scope(|s| {
+            let mut pending = Vec::new();
+            for chunk in misses.chunks(misses.len().div_ceil(workers)) {
+                let work = move || {
+                    chunk
+                        .iter()
+                        .map(|(i, _)| generate(&functions[*i]))
+                        .collect::<Vec<_>>()
+                };
+                match std::thread::Builder::new().spawn_scoped(s, work) {
+                    Ok(handle) => pending.push((chunk, handle)),
+                    Err(_) => {
+                        for (i, key) in chunk {
+                            store(*i, key, generate(&functions[*i]));
+                        }
+                    }
+                }
+            }
+            for (chunk, handle) in pending {
+                for ((i, key), part) in chunk.iter().zip(handle.join().expect("encoder failed")) {
+                    store(*i, key, part);
+                }
+            }
+        });
     }
-    let part = generate();
-    cache.write(key.as_bytes(), &part.pack());
-    part
+    output
 }

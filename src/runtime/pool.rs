@@ -1,4 +1,4 @@
-// Keep handlers, authority and replay on the caller thread. Each socket has
+// Keep effects, authority and replay on the caller thread. Each socket has
 // one owner and each worker can publish at most one unconsumed result.
 use std::collections::VecDeque;
 use std::sync::mpsc::{self, Receiver, SyncSender};
@@ -20,9 +20,40 @@ struct HttpSession {
     carry: Vec<u8>,
     reused: bool,
 }
+impl HttpSession {
+    fn recycle(&mut self, wire: &mut String) {
+        // Preserve all pipelined bytes. On an empty connection reuse the
+        // more generous small buffer for the next nonblocking read.
+        if self.carry.is_empty()
+            && wire.capacity() <= HEADER_LIMIT
+            && self.carry.capacity() < wire.capacity()
+        {
+            wire.clear();
+            self.carry = std::mem::take(wire).into_bytes();
+        }
+    }
+
+    fn expired(&self, queue_time: Option<Duration>) -> bool {
+        queue_time.is_some_and(|budget| {
+            let start = match &self.stream {
+                Connection::Plain(io) => io.start,
+                #[cfg(feature = "krygo_tls")]
+                Connection::Secure(io) => io.sock.start,
+            };
+            start.elapsed() >= budget
+        })
+    }
+}
 type HttpFrame = Result<(String, Data_HttpRequest), u16>;
 enum HttpJob {
-    Read(HttpSession),
+    Read(HttpSession, bool),
+    Route(
+        HttpSession,
+        Route,
+        Data_HttpRequest,
+        bool,
+        Option<HttpSample>,
+    ),
     Finish(HttpSession, Vec<u8>, bool, bool),
 }
 enum HttpEvent {
@@ -55,9 +86,14 @@ impl HttpWorker {
                 };
                 let mut bytes = [0; 4096];
                 let mut buffers = RequestBuffers::default();
+                // A route only needs scratch buffers. Never send a runtime
+                // with ambient grants or an open trace to another thread.
+                let mut local = None;
+                let mut wire = String::new();
                 while let Ok(job) = input.recv() {
                     let event = match job {
-                        HttpJob::Read(mut session) => {
+                        HttpJob::Read(session, true) => HttpEvent::Frame(session, Err(503)),
+                        HttpJob::Read(mut session, false) => {
                             match receive(
                                 &mut session.stream,
                                 String::new(),
@@ -71,6 +107,38 @@ impl HttpWorker {
                                 Ok(Some(frame)) => HttpEvent::Frame(session, Ok(frame)),
                                 Err(code) => HttpEvent::Frame(session, Err(code)),
                             }
+                        }
+                        HttpJob::Route(mut session, route, request, mut keep, _sample) => {
+                            let rt = local.get_or_insert_with(Runtime::live);
+                            let head = request.field_method == "HEAD";
+                            let reply = route(rt, &request);
+                            if wire_reply(&mut wire, &reply, head, keep).is_none() {
+                                keep = false;
+                                wire_reply(
+                                    &mut wire,
+                                    &rt.http_text(500, reason(500).into()),
+                                    head,
+                                    false,
+                                )
+                                .unwrap();
+                            }
+                            rt.reply_buffers.recycle(reply);
+                            buffers.recycle(request);
+                            session.stream.restart();
+                            let next = if keep {
+                                session
+                                    .stream
+                                    .part(wire.as_bytes())
+                                    .is_ok()
+                                    .then_some(session)
+                            } else {
+                                let _ = session.stream.send(wire.as_bytes(), false);
+                                None
+                            };
+                            if wire.capacity() > HEADER_LIMIT {
+                                wire = String::new();
+                            }
+                            HttpEvent::Finished(next)
                         }
                         HttpJob::Finish(mut session, wire, keep, rejected) => {
                             if keep {
@@ -107,6 +175,8 @@ struct HttpPool {
     idle: VecDeque<(Instant, HttpSession)>,
     capacity: usize,
     idle_time: Duration,
+    queue_time: Option<Duration>,
+    stats: Option<HttpStats>,
     extended: bool,
     live: bool,
     streaming: bool,
@@ -162,6 +232,8 @@ impl HttpPool {
             idle: VecDeque::new(),
             capacity,
             idle_time,
+            queue_time: None,
+            stats: None,
             last_accept: Instant::now(),
             streaming: matches!(handler, Handler::Stream(_)),
             #[cfg(windows)]
@@ -199,9 +271,14 @@ impl HttpPool {
             self.start_worker()
                 .map_err(|e| format!("HTTP worker: {e}"))?;
         }
+        if let Some(stats) = &self.stats {
+            let mut report = stats.lock().unwrap();
+            report.worker_jobs += 1;
+            report.workers_peak = report.workers_peak.max(self.worker_limit - self.free.len());
+        }
         let worker = &mut self.workers[id];
         #[cfg(not(windows))]
-        if let HttpJob::Read(session) = &job {
+        if let HttpJob::Read(session, false) = &job {
             worker.reader = Some(
                 session
                     .stream
@@ -261,6 +338,7 @@ impl HttpPool {
                                     && io.start.elapsed() < Duration::from_millis(2) =>
                             {
                                 self.waiting.push_back(session);
+                                self.track_queue();
                                 return Ok(None);
                             }
                             Err(_) => break,
@@ -284,7 +362,7 @@ impl HttpPool {
                 }
             }
         }
-        self.submit(HttpJob::Read(session))?;
+        self.submit(HttpJob::Read(session, false))?;
         Ok(None)
     }
 
@@ -307,6 +385,7 @@ impl HttpPool {
                 };
                 if sent == wire.len() {
                     if keep {
+                        session.recycle(wire);
                         return self.park(session);
                     }
                     #[cfg(windows)]
@@ -320,13 +399,23 @@ impl HttpPool {
         self.submit(HttpJob::Finish(session, pending, keep, rejected))
     }
 
+    // Only observe arrivals. Polling and moving an idle peer into the
+    // ready queue leave the total unchanged and should never take a lock.
+    fn track_queue(&self) {
+        if let Some(stats) = &self.stats {
+            let mut report = stats.lock().unwrap();
+            report.queue_peak = report.queue_peak.max(self.waiting.len() + self.idle.len());
+        }
+    }
+
     fn park(&mut self, mut session: HttpSession) -> Result<(), String> {
         // A returning worker is free. If the FIFO is full dispatch the
         // oldest request before parking this peer. Only idle peers can
         // be evicted, never a request buffered in the pipeline.
         if self.waiting.len() == self.capacity {
             let oldest = self.waiting.pop_front().unwrap();
-            self.submit(HttpJob::Read(oldest))?;
+            let expired = oldest.expired(self.queue_time);
+            self.submit(HttpJob::Read(oldest, expired))?;
         } else if self.waiting.len() + self.idle.len() == self.capacity {
             self.idle.pop_front();
         }
@@ -338,6 +427,7 @@ impl HttpPool {
         {
             self.idle.push_back((Instant::now(), session));
         }
+        self.track_queue();
         Ok(())
     }
 
@@ -481,6 +571,11 @@ impl HttpPool {
             while !self.free.is_empty() {
                 let session = match self.waiting.pop_front() {
                     Some(session) => {
+                        // Count waiting time from accept or the first bytes
+                        // of the next request, never the idle interval.
+                        if session.expired(self.queue_time) {
+                            return Ok((session, Err(503)));
+                        }
                         let alone =
                             session.reused && self.waiting.is_empty() && self.idle.is_empty();
                         // Prioritize the next ready frame over speculative
@@ -491,6 +586,7 @@ impl HttpPool {
                         if prefetch || self.last_accept.elapsed() >= Duration::from_millis(1) {
                             if let Some(peer) = self.accept(transport, false)? {
                                 self.waiting.push_back(peer);
+                                self.track_queue();
                             }
                         }
                         session
@@ -499,9 +595,13 @@ impl HttpPool {
                         // Give a lone recent writer a short chance to
                         // follow up. Use the original parking time so an
                         // idle socket cannot keep delaying the backlog.
-                        let follow_up = fair_accept
-                            && self.idle.len() == 1
-                            && self.idle[0].0.elapsed() < Duration::from_micros(100);
+                        let follow_up = self.idle.len() == 1
+                            && (fair_accept
+                                || (!self.streaming
+                                    && self.free.len() == self.worker_limit
+                                    && matches!(transport, Transport::Off)))
+                            && self.idle[0].0.elapsed()
+                                < Duration::from_micros(if fair_accept { 100 } else { 35 });
                         if follow_up || (self.idle.len() >= burst && Instant::now() < fast_until) {
                             break;
                         }
@@ -531,6 +631,7 @@ impl HttpPool {
                     break;
                 };
                 self.waiting.push_back(session);
+                self.track_queue();
             }
             // Incoming connections and idle sockets do not signal the
             // worker channel. On Windows, avoid a coarse timed channel

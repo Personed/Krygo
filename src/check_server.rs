@@ -1,5 +1,6 @@
 //! Requests and responses are sequential so an editor can apply backpressure
 //! on stdio. There is no listening socket or execution command.
+use super::incremental::Cache;
 use super::{
     bad_args, diagnostic_json, fs, json_string, manifest, path_error, OsString, Path, Result,
 };
@@ -10,12 +11,18 @@ use std::io::{self, BufRead, Read, Write};
 const MAX_SOURCE: usize = 64 * 1024 * 1024;
 
 pub(super) fn run(args: &[OsString]) -> Result<u8> {
+    let (args, dir) = match args {
+        [args @ .., flag, dir] if flag == "--incremental" => (args, Some(Path::new(dir))),
+        _ => (args, None),
+    };
     let path = match args {
         [] => Path::new(""),
         [path] if !path.to_string_lossy().starts_with('-') => Path::new(path),
         _ => return Err(bad_args()),
     };
-    serve(path, io::stdin().lock(), io::stdout().lock()).map_err(|e| e.to_string())?;
+    let mut cache = Cache::open(dir, true)?;
+    serve(path, &mut cache, io::stdin().lock(), io::stdout().lock()).map_err(|e| e.to_string())?;
+    cache.finish()?;
     Ok(0)
 }
 
@@ -26,11 +33,17 @@ fn invalid() -> io::Error {
     )
 }
 
-fn serve(path: &Path, mut reader: impl BufRead, mut writer: impl Write) -> io::Result<()> {
+fn serve(
+    path: &Path,
+    cache: &mut Cache,
+    mut reader: impl BufRead,
+    mut writer: impl Write,
+) -> io::Result<()> {
     let mut session = CompilerSession::default();
     loop {
         let mut header = String::new();
         if reader.by_ref().take(64).read_line(&mut header)? == 0 {
+            session.persist(cache);
             return Ok(());
         }
         let line = header.strip_suffix('\n').ok_or_else(invalid)?;
@@ -56,7 +69,7 @@ fn serve(path: &Path, mut reader: impl BufRead, mut writer: impl Write) -> io::R
         } else {
             None
         };
-        let response = request(&mut session, path, source, op == "wasm")
+        let response = request(&mut session, cache, path, source, op == "wasm")
             .unwrap_or_else(|e| format!(r#"{{"ok":false,"message":{}}}"#, json_string(&e)));
         writeln!(writer, "{response}")?;
         writer.flush()?;
@@ -65,6 +78,7 @@ fn serve(path: &Path, mut reader: impl BufRead, mut writer: impl Write) -> io::R
 
 fn request(
     session: &mut CompilerSession,
+    cache: &mut Cache,
     path: &Path,
     source: Option<String>,
     wasm: bool,
@@ -79,12 +93,24 @@ fn request(
         None => fs::read_to_string(file).map_err(|e| path_error(file, e))?,
     };
     let mut paths = vec![file.to_owned()];
-    let checked = session.check(root, &source, &project.packages(), |name| {
-        let path = project.module(name)?;
-        let text = fs::read_to_string(&path).map_err(|e| path_error(&path, e))?;
-        paths.push(path);
-        Ok(text)
-    });
+    let checked = session.check_cached(
+        root,
+        &source,
+        &project.packages(),
+        |name, buf| {
+            let path = project.module(name)?;
+            let mut file = fs::File::open(&path).map_err(|e| path_error(&path, e))?;
+            if buf.capacity() == 0 {
+                if let Ok(metadata) = file.metadata() {
+                    buf.reserve((metadata.len().min(MAX_SOURCE as u64) as usize) + 1)
+                }
+            }
+            file.read_to_end(buf).map_err(|e| path_error(&path, e))?;
+            paths.push(path);
+            Ok(())
+        },
+        cache,
+    );
     let program = match checked {
         Ok(p) => p,
         Err(d) => return Ok(diagnostic_json(&paths[d.at.file], &d)),
@@ -94,7 +120,7 @@ fn request(
         program.reused, program.bodies
     );
     if wasm {
-        let binary = match program.binary(Backend::Wasm, &mut ()) {
+        let binary = match program.binary(Backend::Wasm, cache) {
             Ok(b) => b,
             Err(d) => return Ok(diagnostic_json(&paths[d.at.file], &d)),
         };

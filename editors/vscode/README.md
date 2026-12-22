@@ -23,3 +23,20 @@ Use the `krygo-vscode` artifact from the matching [CI run](https://github.com/Pe
 ## Develop
 
 Open `editors/vscode` in VS Code and press F5. Build the compiler with `cargo build --locked` from the repository root and run `node --test editors/vscode/test/core.test.js`. With Node 22 or newer, run `npx --yes @vscode/vsce@3.6.2 package --no-dependencies --skip-license` from this directory to generate a VSIX. The extension has no npm runtime dependencies.
+
+## Debug a recording
+
+Use the matching Krygo 1.4 compiler in a trusted workspace. From the repository root, run `krygo run examples/session.kg --record session.ktr`, then open the source and choose **Krygo Replay** in Run and Debug. The generated launch configuration uses the active file and a recording in the workspace root.
+
+```json
+{
+  "type": "krygo",
+  "request": "launch",
+  "name": "Krygo Replay",
+  "program": "${workspaceFolder}/examples/session.kg",
+  "trace": "${workspaceFolder}/session.ktr",
+  "stopOnEntry": true
+}
+```
+
+Set breakpoints on lines that perform recorded effects. Step to advance one event and use Call Stack and Variables to inspect frames. Optional launch fields include `event` (one-based), `checkpoint` (position file) and `compare` (second recording). Locals and console output can reveal private data. The adapter launches an offline Rust replay without application grants. [Learn how checkpoints work](../../docs/1.4.md#inspect-a-replay).

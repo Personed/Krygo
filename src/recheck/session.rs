@@ -1,5 +1,4 @@
-//! A process-local typed snapshot. No code or IR is deserialized from a
-//! directory supplied by a client. Each request reopens all logical imports.
+//! Typed snapshot with optional persistence. Each request resolves imports anew.
 use super::*;
 use crate::{backend, ir, Backend, Binary, CodeCache, Target};
 
@@ -26,7 +25,17 @@ impl Snapshot {
     // and keep the fast path only if every following source position is stable.
     fn patch(&self, file: usize, text: &str) -> Option<Patch> {
         let old = &self.texts[file];
-        let first = old.bytes().zip(text.bytes()).position(|(a, b)| a != b)?;
+        let chunk = old
+            .as_bytes()
+            .chunks(64)
+            .zip(text.as_bytes().chunks(64))
+            .position(|(a, b)| a != b)?
+            * 64;
+        let first = chunk
+            + old.as_bytes()[chunk..]
+                .iter()
+                .zip(&text.as_bytes()[chunk..])
+                .position(|(a, b)| a != b)?;
         let spans = &self.record.files[file].index.spans;
         let i = spans.partition_point(|s| s.end <= first);
         let span = spans.get(i)?;
@@ -126,35 +135,42 @@ impl Snapshot {
     fn quick(
         &mut self,
         source: &str,
-        mut load: impl FnMut(&str) -> std::result::Result<String, String>,
-        prefix: &mut Vec<std::result::Result<String, String>>,
+        mut load: impl FnMut(&str, &mut Vec<u8>) -> std::result::Result<(), String>,
+        scratch: &mut Vec<u8>,
+        prefix: &mut Vec<std::result::Result<Option<String>, String>>,
     ) -> Option<usize> {
-        let mut patch = if self.texts[0] == source {
-            None
-        } else {
-            Some(self.patch(0, source)?)
-        };
+        let mut patches = Vec::new();
+        if self.texts[0] != source {
+            patches.push(self.patch(0, source)?)
+        }
         for (id, file) in self.record.files.iter().enumerate().skip(1) {
-            prefix.push(load(&file.name));
-            let text = prefix.last()?.as_ref().ok()?;
-            if *text != self.texts[id] {
-                if patch.is_some() {
-                    return None;
+            // Compare bytes first. Matching a checked UTF-8 string proves
+            // validity and lets us reuse the same read buffer for the next file.
+            scratch.clear();
+            prefix.push(load(&file.name, scratch).and_then(|()| {
+                if scratch.as_slice() == self.texts[id].as_bytes() {
+                    Ok(None)
+                } else {
+                    String::from_utf8(std::mem::take(scratch))
+                        .map(Some)
+                        .map_err(|e| e.to_string())
                 }
-                patch = Some(self.patch(id, text)?);
+            }));
+            if let Some(text) = prefix.last()?.as_ref().ok()? {
+                patches.push(self.patch(id, text)?);
             }
         }
-        if let Some(patch) = patch {
+        // Apply only once every edited module has passed validation.
+        let count = patches.len();
+        for patch in patches {
             let text = if patch.file == 0 {
                 source
             } else {
-                prefix[patch.file - 1].as_ref().ok()?
+                prefix[patch.file - 1].as_ref().ok()?.as_deref()?
             };
             self.apply(patch, text);
-            Some(1)
-        } else {
-            Some(0)
         }
+        Some(count)
     }
 }
 
@@ -163,6 +179,7 @@ impl Snapshot {
 #[derive(Default)]
 pub struct CompilerSession {
     last: Option<Snapshot>,
+    scratch: Vec<u8>,
 }
 
 /// A successful check borrows the session until the caller finishes emitting.
@@ -192,6 +209,44 @@ impl CompilerSession {
         packages: &[String],
         mut load: impl FnMut(&str) -> std::result::Result<String, String>,
     ) -> Result<CheckedProgram<'_>> {
+        self.check_cached(
+            root,
+            source,
+            packages,
+            |name, buf| {
+                *buf = load(name)?.into_bytes();
+                Ok(())
+            },
+            &mut (),
+        )
+    }
+
+    /// Save only the last successful graph, typically when closing stdin.
+    pub fn persist(&mut self, cache: &mut dyn CodeCache) {
+        if !cache.enabled() {
+            return;
+        }
+        if let Some(snapshot) = &mut self.last {
+            snapshot.refresh();
+            let key = typed::key(&snapshot.record.files[0].name, &snapshot.packages);
+            if let Some(bytes) =
+                typed::save(&snapshot.record, &snapshot.packages, &snapshot.program)
+            {
+                cache.write(&key, &bytes)
+            }
+        }
+    }
+
+    /// Use a trusted compiler-specific cache on first request only.
+    /// The loader appends the file bytes to the empty supplied buffer.
+    pub fn check_cached(
+        &mut self,
+        root: &str,
+        source: &str,
+        packages: &[String],
+        mut load: impl FnMut(&str, &mut Vec<u8>) -> std::result::Result<(), String>,
+        cache: &mut dyn CodeCache,
+    ) -> Result<CheckedProgram<'_>> {
         let mut old = self.last.as_mut().filter(|snapshot| {
             snapshot.packages == packages && snapshot.record.files[0].name == root
         });
@@ -200,15 +255,33 @@ impl CompilerSession {
         let mut prefix = Vec::new();
         let fast = old
             .as_mut()
-            .and_then(|s| s.quick(source, &mut load, &mut prefix));
+            .and_then(|s| s.quick(source, &mut load, &mut self.scratch, &mut prefix));
         let bodies = if let Some(count) = fast {
             count
         } else {
-            let prior = old.map(|snapshot| {
-                snapshot.refresh();
-                &snapshot.record
-            });
-            let mut prefix = prefix.into_iter();
+            let bytes = if old.is_none() && cache.enabled() {
+                cache.read(&typed::key(root, packages))
+            } else {
+                None
+            };
+            let mut restored = bytes
+                .as_deref()
+                .and_then(|b| typed::load(root, packages, b));
+            let texts = old.as_ref().map(|s| &s.texts);
+            let mut seen = prefix
+                .into_iter()
+                .enumerate()
+                .map(|(i, entry)| {
+                    entry.map(|s| s.unwrap_or_else(|| texts.unwrap()[i + 1].to_string()))
+                })
+                .collect::<Vec<_>>()
+                .into_iter();
+            let prior = old
+                .map(|snapshot| {
+                    snapshot.refresh();
+                    &snapshot.record
+                })
+                .or_else(|| restored.as_ref().map(|p| &p.0));
             let Prepared {
                 module,
                 access,
@@ -219,14 +292,23 @@ impl CompilerSession {
                 root,
                 source,
                 packages,
-                &mut |_, name| prefix.next().unwrap_or_else(|| load(name)),
+                &mut |_, name| {
+                    seen.next().unwrap_or_else(|| {
+                        let mut buf = Vec::new();
+                        load(name, &mut buf)?;
+                        String::from_utf8(buf).map_err(|e| e.to_string())
+                    })
+                },
                 prior,
             )?;
             let mut table = check::Symbols::collect(&module, access, Target::Check)?;
             let (program, count) = check::validate_cached(
                 &module,
                 &mut table,
-                self.last.as_mut().map(|s| &mut s.program),
+                restored
+                    .as_mut()
+                    .map(|p| &mut p.1)
+                    .or_else(|| self.last.as_mut().map(|s| &mut s.program)),
                 &skip,
                 true,
             )?;

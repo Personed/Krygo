@@ -34,6 +34,16 @@ Workers receive snapshots of their arguments, including lists and maps. A generi
 
 `task::cancel(job)` sets a shared flag and returns immediately. A spawned worker polls `task::cancelled()` and decides when and what to return. Inside a timed batch the same operation reports deadline expiry. Outside these workers the flag is false. Copies of the same handle share the flag and result. Cancellation does not preempt a running operation. Keep a normal completion path for inline execution. This flag depends on scheduling, so use deterministic inputs for replay. See the [bounded example](1.2.md#cancel-a-worker-cooperatively).
 
+Cancellation propagates from a spawned task to its descendants, including children started after the request and nested map workers. It leaves parents and siblings alone. The worker decides how to finish. Dropping the last handle still waits for the worker.
+
+Use [`std::sync`](services14.md#grouped-tasks) for a group of handles with the same result type.
+
+| Operation | Meaning |
+| --- | --- |
+| `sync::join_all(jobs)` | Join every handle and return a `List<T>` in input order. Cached results can be joined again. |
+| `sync::cancel_all(jobs)` | Signal all handles before releasing any of them. Returns `Unit`. |
+| `sync::cancel_and_join(jobs)` | Signal the entire group, then join it in input order. The list contains each worker's actual return value. |
+
 ## Scheduling and replay
 
 The runtime limits concurrent background workers to the available CPU count clamped to 2 through 32. `map` groups the input into at most that many chunks. A nested spawn with no slot runs on the submitting thread. Small jobs can cost more to schedule than to run directly.
@@ -44,7 +54,7 @@ Run `krygo test examples/tasks.kg` for repeated joins and argument isolation. Th
 
 ## Batches with effects
 
-`task::batch(items, limit, worker)` returns a list in input order. A worker accepts one element and returns one value. It must be a named function without type parameters. It may declare `Clock`, `FileRead` and `Network` if its caller also declares them. The runtime passes through the caller's read directory and exact outbound origins. Workers cannot declare `Console`, `Env`, `FileWrite`, `Foreign` or `Listen`.
+`task::batch(items, limit, worker)` returns a list in input order. A worker accepts one element and returns one value. It must be a named function without type parameters. It may declare `Clock`, `FileRead` and `Network` if its caller also declares them. The runtime passes through the caller's read directory, exact outbound origins and [method restrictions](stdlib.md#outbound-requests). Workers cannot declare `Console`, `Env`, `FileWrite`, `Foreign` or `Listen`.
 
 `task::try_map(items, limit, worker)` takes a worker returning `Result<T, E>` and produces `Result<List<T>, E>`. The runtime clamps the limit to 1 through 32, starts one group at a time and joins every operation in that group. If several operations fail, the first error in input order wins. No later group starts. Use `batch` with a fallible worker to collect all results instead.
 

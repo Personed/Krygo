@@ -56,7 +56,7 @@ def certificate(work):
 def server(binary, label, args):
     import psutil
     env = {k: v for k, v in os.environ.items() if not k.startswith("KRYGO_HTTP_")}
-    if label == "after":
+    if label in ("before", "after"):
         env.update(CONFIG)
     with subprocess.Popen([binary, "--allow-listen", HOST + ":0", *args],
                           env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as proc:
@@ -171,7 +171,7 @@ def http(work, compilers, data, build, paired):
         if soft < 1024:
             resource.setrlimit(resource.RLIMIT_NOFILE, (1024, hard))
     ctx, flags = certificate(work)
-    data["http"] = dict(after_env=CONFIG, idle_ms=250, memory={}, turns={})
+    data["http"] = dict(before_env=CONFIG, after_env=CONFIG, idle_ms=250, memory={}, turns={})
     with asyncio.Runner() as loop:
         def run(job):
             return loop.run(asyncio.wait_for(job, timeout=90))
@@ -199,6 +199,12 @@ def http(work, compilers, data, build, paired):
                         return run(idle_peer(port))
                     return run(burst(port, tls, stream, count, turns))
 
+            if kind == "persistent":
+                def serial(label, _):
+                    with server(apps[label], "serial", args) as (port, _proc):
+                        return run(burst(port, tls, stream, count, turns))
+                for count in (1, 32):
+                    paired(data, f"serial-{count}", serial, 4)
             for count in clients:
                 paired(data, f"{kind}-{count}", sample, 4)
             if kind == "persistent":

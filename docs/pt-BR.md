@@ -4,6 +4,10 @@ A Krygo compila arquivos `.kg` para executáveis nativos e WebAssembly. O compil
 
 Baixe a [versão estável mais recente](https://github.com/Personed/Krygo/releases/latest) para **Linux x86-64**, **Windows x86-64** ou **macOS ARM64**. Confira o ZIP com o `SHA256SUMS` da release, extraia o pacote e siga o `INSTALL.txt`. O `SHA256SUMS` dentro do ZIP permite conferir o executável. O destino padrão usa `rustc` e o linker para compilar programas.
 
+## Candidata 1.4.0
+
+Compile esta revisão com `cargo build --release --locked`. Rode `krygo doctor` e `krygo test examples/vertice/commands.kg --target native`. O [guia da 1.4](1.4.md) mostra como depurar uma gravação pelo terminal ou VS Code, salvar a análise de tipos entre sessões e gerar cobertura LCOV. Confira também as [regras de memória e os formatos nativos](native14.md) e os [sete módulos novos](services14.md). Os downloads estáveis abaixo continuam na 1.3.0.
+
 ## Krygo 1.3.0
 
 Para compilar a partir dos fontes, use `cargo build --release --locked`. O executável fica em `target/release`. Use um diretório de cache novo e recompile seus programas. Os arquivos de projeto e as gravações da versão 1 continuam válidos.
