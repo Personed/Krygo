@@ -75,7 +75,7 @@ The first three settings below each enable the pool. The last two also apply to 
 
 | Setting | Range | Default | What it controls |
 | --- | --- | --- | --- |
-| `KRYGO_HTTP_WORKERS` | 1–32 | 1 when enabled | Concurrent socket workers |
+| `KRYGO_HTTP_WORKERS` | 1–32 | 1 when enabled | Maximum concurrent socket workers |
 | `KRYGO_HTTP_QUEUE` | 1–1024 | 64 | Total waiting and parked connections |
 | `KRYGO_HTTP_IDLE_TIMEOUT_MS` | 1–300000 | 10000 | Time between persistent requests |
 | `KRYGO_HTTP_TIMEOUT_MS` | 1–300000 | 10000 | Request I/O including TLS negotiation, and a separate write budget |
@@ -83,7 +83,9 @@ The first three settings below each enable the pool. The last two also apply to 
 
 Each idle keep-alive connection releases its worker. An incomplete request can occupy a worker until its I/O deadline. The server admits connections in small batches so ready requests get a turn during bursts. The queue limit includes waiting and parked sockets together. With four workers and `KRYGO_HTTP_QUEUE=1`, the server can hold four active connections plus one waiting or parked connection. It can close a parked connection to free the slot. At capacity, new clients wait in the operating system backlog. Per-connection pipelining stays ordered. Across connections a complete request may run before an earlier, fragmented request.
 
-Handlers and stream generators run serially, including their file effects. A long handler or slow stream can delay other handlers. Workers handle incomplete reads, TLS and pending final writes. Recording waits for each write outcome and captures the actual dispatch order. Replay runs offline without a listener or workers and ignores the live pool settings.
+The pool starts socket workers on demand and reuses them until shutdown. An idle listener starts no worker threads. A complete plaintext keep-alive request can run entirely on the dispatcher. Incomplete reads, TLS and pending final writes use workers.
+
+Handlers and stream generators run serially, including their file effects. A long handler or slow stream can delay other handlers. Recording waits for each write outcome and captures the actual dispatch order. Replay runs offline without a listener or workers and ignores the live pool settings.
 
 ## Routes, cancellation and shutdown
 

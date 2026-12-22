@@ -99,13 +99,16 @@ impl HttpWorker {
 struct HttpPool {
     listener: RequestListener,
     workers: Vec<HttpWorker>,
+    worker_limit: usize,
     free: Vec<usize>,
+    starter: Option<SyncSender<(usize, HttpEvent)>>,
     events: Receiver<(usize, HttpEvent)>,
     waiting: VecDeque<HttpSession>,
     idle: VecDeque<(Instant, HttpSession)>,
     capacity: usize,
     idle_time: Duration,
     extended: bool,
+    live: bool,
     streaming: bool,
     last_accept: Instant,
     #[cfg(windows)]
@@ -146,10 +149,14 @@ impl HttpPool {
         socket.set_nonblocking(true)?;
         let extended = !matches!(handler, Handler::Once(_));
         let (tx, events) = mpsc::sync_channel(workers);
-        let mut pool = Self {
+        Ok(Self {
             listener: RequestListener::new(socket, false),
-            workers: Vec::new(),
-            free: (0..workers).collect(),
+            workers: Vec::with_capacity(workers),
+            worker_limit: workers,
+            // Pop unused slots in order. A returning worker always goes
+            // on top, so we reuse it before starting another thread.
+            free: (0..workers).rev().collect(),
+            starter: Some(tx),
             events,
             waiting: VecDeque::new(),
             idle: VecDeque::new(),
@@ -160,16 +167,25 @@ impl HttpPool {
             #[cfg(windows)]
             stop_reading: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
             extended,
-        };
-        for id in 0..workers {
-            pool.workers
-                .push(HttpWorker::start(id, tx.clone(), extended, live)?);
-        }
-        Ok(pool)
+            live,
+        })
     }
 
     fn submit(&mut self, job: HttpJob) -> Result<(), String> {
-        let worker = &mut self.workers[self.free.pop().unwrap()];
+        let id = self.free.pop().unwrap();
+        if id == self.workers.len() {
+            // Complete plaintext frames can stay on the dispatcher for
+            // the entire connection. Start a worker only for pending I/O.
+            let tx = self.starter.as_ref().unwrap().clone();
+            let worker = HttpWorker::start(id, tx, self.extended, self.live)
+                .map_err(|e| format!("HTTP worker: {e}"))?;
+            self.workers.push(worker);
+            if self.workers.len() == self.worker_limit {
+                // Let the receiver observe disconnection if all workers exit.
+                self.starter = None;
+            }
+        }
+        let worker = &mut self.workers[id];
         #[cfg(not(windows))]
         if let HttpJob::Read(session) = &job {
             worker.reader = Some(
@@ -203,7 +219,7 @@ impl HttpPool {
                     // A new client often sends its first bytes just after
                     // accept. Only retry inline if no other peer needs us.
                     let alone = !self.streaming
-                        && self.free.len() == self.workers.len()
+                        && self.free.len() == self.worker_limit
                         && self.waiting.is_empty()
                         && self.idle.is_empty();
                     while io.remaining().is_ok() {
@@ -399,7 +415,7 @@ impl HttpPool {
         // Avoid opening the whole backlog before serving ready clients.
         // Prefetch up to four waves of work, then give waiting requests
         // priority. New clients still get turns during long pipelines.
-        let burst = self.capacity.min(self.workers.len() * 4);
+        let burst = self.capacity.min(self.worker_limit * 4);
         loop {
             if let Some((id, event)) = completed.take() {
                 #[cfg(not(windows))]
@@ -437,7 +453,7 @@ impl HttpPool {
                         if self.idle.len() >= burst && Instant::now() < fast_until {
                             break;
                         }
-                        let block = self.free.len() == self.workers.len() && self.idle.is_empty();
+                        let block = self.free.len() == self.worker_limit && self.idle.is_empty();
                         let Some(session) = self.accept(transport, block)? else {
                             break;
                         };

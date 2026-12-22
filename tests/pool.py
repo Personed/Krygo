@@ -108,6 +108,41 @@ def drain(peer, server, count):
     assert server.returncode == 0 and out.strip() == str(count).encode(), (out, err)
 
 
+def worker_lifetime(app):
+    # Linux exposes actual thread IDs, so no latency threshold is needed.
+    if not Path("/proc/self/task").is_dir():
+        return
+    with serve(app, workers=4) as (server, address):
+        tasks = Path(f"/proc/{server.pid}/task")
+
+        def workers():
+            return {p.name for p in tasks.iterdir() if p.name != str(server.pid)}
+
+        assert not workers(), "an idle listener started socket workers"
+        endpoint = ("127.0.0.1", address)
+        head = b"POST /body HTTP/1.1\r\nHost: test\r\nContent-Length: 1\r\nConnection: close\r\n\r\n"
+        previous = None
+        for _ in range(2):
+            with (socket.create_connection(endpoint, timeout=4) as a,
+                  socket.create_connection(endpoint, timeout=4) as b):
+                for peer in (a, b):
+                    peer.sendall(head)
+                deadline = time.monotonic() + 3
+                while len(workers()) < 2 and time.monotonic() < deadline:
+                    time.sleep(0.01)
+                active = workers()
+                assert len(active) == 2, active
+                assert previous is None or previous == active, "workers were not reused"
+                previous = active
+                for peer in (a, b):
+                    peer.sendall(b"X")
+                    with peer.makefile("rb") as stream:
+                        assert stream.read().endswith(b"/body|X")
+                assert workers() == active, "workers changed during the batch"
+        with closing(client(address)) as last:
+            drain(last, server, 5)
+
+
 def persistent(app, record):
     with serve(app, record=record) as (server, address):
         with socket.create_connection(("127.0.0.1", address), timeout=4) as partial:
@@ -234,6 +269,7 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as tmp:
         app = build(Path(tmp), APP)
         invalid_settings(app)
+        worker_lifetime(app)
         idle_limits(app)
         fragmented_reuse(app)
         saturation(app)
