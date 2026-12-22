@@ -55,6 +55,40 @@ fn three()->Int uses Clock{return one()}";
 }
 
 #[test]
+fn repeated_signatures_keep_edits_and_caller_diagnostics() {
+    let root = "import rules fn call()->Int{return rules::score47(1)}";
+    let rules: String = (0..48)
+        .map(|i| format!("pub fn score{i}(n:Int)->Int{{return n}}\n"))
+        .collect();
+    let check =
+        |text: &str, prior| check_incremental("main", root, &[], |_, _| Ok(text.into()), prior);
+    let record = checked(check(&rules, None).unwrap(), 49);
+    let signature = "score47(n:Int)->Int";
+    for new in [
+        "score47(x:Int)->Int",
+        "score47(n:String)->String",
+        "score47(n:Int)->Int uses Clock",
+    ] {
+        let changed = rules.replace(signature, new);
+        let expected = compile_project("main", root, Target::Check, |_| Ok(changed.clone()))
+            .err()
+            .unwrap();
+        assert_eq!(check(&changed, Some(&record)).err().unwrap(), expected);
+    }
+    let changed = rules.replace(
+        "score47(n:Int)->Int{return n}",
+        "score47(n:Int)->Int{return 2}",
+    );
+    let next = checked(check(&changed, Some(&record)).unwrap(), 1);
+    checked(check(&rules, Some(&next)).unwrap(), 1);
+
+    // K8 stored every header in full, so its group digests cannot be reused.
+    let mut old = record.clone();
+    old[..2].copy_from_slice(b"K8");
+    checked(check(&rules, Some(&old)).unwrap(), 49);
+}
+
+#[test]
 fn callback_effect_edits_reach_nested_uses() {
     let root = "import std::task import work as w
 fn mapped()->List<Int>{if true {return task::map([1,2],w::step)} return [0]}";

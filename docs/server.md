@@ -83,7 +83,7 @@ The first three settings below each enable the pool. The last two also apply to 
 
 Each idle keep-alive connection releases its worker. An incomplete request can occupy a worker until its I/O deadline. The server admits connections in small batches so ready requests get a turn during bursts. The queue limit includes waiting and parked sockets together. With four workers and `KRYGO_HTTP_QUEUE=1`, the server can hold four active connections plus one waiting or parked connection. It can close a parked connection to free the slot. At capacity, new clients wait in the operating system backlog. Per-connection pipelining stays ordered. Across connections a complete request may run before an earlier, fragmented request.
 
-The pool starts socket workers on demand and reuses them until shutdown. An idle listener starts no worker threads. A complete plaintext keep-alive request can run entirely on the dispatcher. Incomplete reads, TLS and pending final writes use workers.
+On Linux and macOS, the pool starts socket workers on demand. On Windows, it starts them before announcing the listener to avoid thread creation during the first burst. All platforms reuse workers until shutdown. A complete plaintext keep-alive request can run entirely on the dispatcher. Incomplete reads, TLS and pending final writes use workers.
 
 Handlers and stream generators run serially, including their file effects. A long handler or slow stream can delay other handlers. Recording waits for each write outcome and captures the actual dispatch order. Replay runs offline without a listener or workers and ignores the live pool settings.
 

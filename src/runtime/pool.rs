@@ -149,7 +149,7 @@ impl HttpPool {
         socket.set_nonblocking(true)?;
         let extended = !matches!(handler, Handler::Once(_));
         let (tx, events) = mpsc::sync_channel(workers);
-        Ok(Self {
+        let mut pool = Self {
             listener: RequestListener::new(socket, false),
             workers: Vec::with_capacity(workers),
             worker_limit: workers,
@@ -168,7 +168,27 @@ impl HttpPool {
             stop_reading: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
             extended,
             live,
-        })
+        };
+        // On Windows, creating threads during the first burst delays
+        // connections already waiting for a worker. Provision them before
+        // announcing readiness, as in the original pool.
+        if cfg!(windows) {
+            for _ in 0..workers {
+                pool.start_worker()?;
+            }
+        }
+        Ok(pool)
+    }
+
+    fn start_worker(&mut self) -> io::Result<()> {
+        let tx = self.starter.as_ref().unwrap().clone();
+        let worker = HttpWorker::start(self.workers.len(), tx, self.extended, self.live)?;
+        self.workers.push(worker);
+        if self.workers.len() == self.worker_limit {
+            // Let the receiver observe disconnection if all workers exit.
+            self.starter = None;
+        }
+        Ok(())
     }
 
     fn submit(&mut self, job: HttpJob) -> Result<(), String> {
@@ -176,14 +196,8 @@ impl HttpPool {
         if id == self.workers.len() {
             // Complete plaintext frames can stay on the dispatcher for
             // the entire connection. Start a worker only for pending I/O.
-            let tx = self.starter.as_ref().unwrap().clone();
-            let worker = HttpWorker::start(id, tx, self.extended, self.live)
+            self.start_worker()
                 .map_err(|e| format!("HTTP worker: {e}"))?;
-            self.workers.push(worker);
-            if self.workers.len() == self.worker_limit {
-                // Let the receiver observe disconnection if all workers exit.
-                self.starter = None;
-            }
         }
         let worker = &mut self.workers[id];
         #[cfg(not(windows))]

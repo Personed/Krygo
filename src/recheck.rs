@@ -15,7 +15,7 @@ mod session;
 use parallel::prepare;
 pub use session::{CheckedProgram, CompilerSession};
 
-const FORMAT: &[u8] = b"K8";
+const FORMAT: &[u8] = b"K9";
 
 pub enum CheckUpdate {
     Reused,
@@ -209,6 +209,7 @@ impl Grid {
 
     fn fingerprints(&self, files: &[File<'_>], texts: &[Cow<'_, str>]) -> Option<Vec<Hash>> {
         let mut groups = vec![Fields::new(); self.groups.len()];
+        let mut signatures = vec![None; self.groups.len()];
         for id in self.files.clone() {
             let spans = &files[id].index.spans;
             if spans.len() <= 1 {
@@ -216,15 +217,34 @@ impl Grid {
             }
             let mut next = Self::next_triple();
             for (i, span) in spans.iter().enumerate() {
-                // Include the header to isolate signature changes as well
-                // as body edits. File-level namespace equality guards names.
-                let body = texts[id].get(span.declaration..span.end)?.as_bytes();
+                let declaration = texts[id].get(span.declaration..span.end)?.as_bytes();
                 if self.direct {
-                    groups[i].field(body);
+                    groups[i].field(declaration);
+                    continue;
+                }
+                // For scalar leaves the parser confirmed the name before
+                // '(' and the namespace already covers names and visibility.
+                // Remember the remaining signature separately in each group
+                // so one edit cannot invalidate unrelated groups.
+                let signature = if files[id].index.kind == SCALAR_LEAF {
+                    Some(
+                        texts[id]
+                            .get(span.declaration..span.start)?
+                            .split_once('(')?
+                            .1,
+                    )
                 } else {
-                    for group in next() {
-                        groups[group].field(body);
-                    }
+                    None
+                };
+                for group in next() {
+                    let repeat = signature.is_some() && signature == signatures[group];
+                    signatures[group] = signature;
+                    groups[group].byte(u8::from(repeat));
+                    groups[group].field(if repeat {
+                        &declaration[span.start - span.declaration..]
+                    } else {
+                        declaration
+                    });
                 }
             }
         }
