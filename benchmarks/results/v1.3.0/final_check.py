@@ -87,6 +87,8 @@ def render(snapshot):
         ("C11 rolling telemetry (ms)", "host", "gc", "process"),
         ("Vértice /health 1 client, wall, 12 pairs (ms)", "confirmation", "/health x1", "wall"),
         ("Vértice /health 1 client, p95, 12 pairs (ms)", "confirmation", "/health x1", "p95"),
+        ("Vértice /health 8 clients, p95, 12 pairs (ms)", "confirmation", "/health x8", "p95"),
+        ("Vértice /profile 1 client, wall, 12 pairs (ms)", "confirmation", "/profile x1", "wall"),
         ("Persistent 1 client p95 (ms)", "scale", "persistent-1", "p95_session"),
         ("Persistent 8 clients p95 (ms)", "scale", "persistent-8", "p95_session"),
         ("Persistent 32 clients p95 (ms)", "scale", "persistent-32", "p95_session"),
@@ -94,9 +96,10 @@ def render(snapshot):
     ]:
         lines.append("| " + title + " | " + " | ".join(cell(index[s, suite, case, metric]) for s in v.SYSTEMS) + " |")
     lines.extend(["", "Clean compiler builds use four pairs with alternating order and fresh target directories. "
-                  "The candidate uses 16 codegen units for Krygo and keeps the existing dependency settings. "
-                  "Compare each result with the baseline on its own runner. The [previous run](../follow-up/README.md#compiler) "
-                  "used six units for Krygo and ran on separate machines.",
+                  "Krygo uses 16 codegen units on Linux and Windows. The Apple Silicon target uses six after "
+                  "[three macOS warnings](../clean-build/README.md). On macOS the clean reference build runs "
+                  "in a separate worktree outside the PR checkout. Compare each timing with its own baseline. "
+                  "Runner capacity and load can differ between runs.",
                   "", "## Compiler size and C11 memory", "",
                   "| Bytes | Linux x86-64 | Windows x86-64 | macOS ARM64 |", "| --- | ---: | ---: | ---: |"])
     for title, suite, case, metric in [
@@ -119,6 +122,8 @@ def render(snapshot):
         ("Windows /health, balanced 12 pairs", ("windows", "balanced", "/health x1", "wall")),
         ("Windows /health, socket phases, candidate", ("windows", "socket-after", "/health x1", "wall")),
         ("Windows /health, identical baseline control", ("windows", "socket-control", "/health x1", "wall")),
+        ("Windows /profile, confirmation 12 pairs", ("windows", "confirmation", "/profile x1", "wall")),
+        ("Windows /profile, balanced 12 pairs", ("windows", "balanced", "/profile x1", "wall")),
         ("Windows /health, 8 clients, initial p95", ("windows", "api", "/health x8", "p95")),
         ("Windows /health, 8 clients, confirmation p95", ("windows", "confirmation", "/health x8", "p95")),
         ("Windows /health, 8 clients, balanced p95", ("windows", "balanced", "/health x8", "p95")),
@@ -159,8 +164,11 @@ def render(snapshot):
                   "Run `python -X utf8 benchmarks/results/v1.3.0/final_check.py` to verify and regenerate in memory. "
                   "Pass `--write` to refresh these generated tables. The source manifest maps each archived file "
                   "to its original Actions artifact and digest.", "",
-                  "Earlier comparisons cover the [initial candidate](../README.md) and "
-                  "[revised Windows scheduler](../follow-up/README.md). Separate local diagnostics isolate "
+                  "Earlier comparisons cover the [initial candidate](../README.md), "
+                  "[revised Windows scheduler](../follow-up/README.md) and "
+                  "[16-unit build on all platforms](https://github.com/Personed/Krygo/blob/"
+                  "1fe4e561346eb5004a2aa892dbc5865004e28925/benchmarks/results/v1.3.0/final-check/README.md). "
+                  "Separate local diagnostics isolate "
                   "the [build profile](../profile-linux/README.md), [C11 collector](../collector-linux/README.md) "
                   "and [HTTP handlers](../http-linux/README.md).", ""])
     return {"comparison.csv": v.csv_text(rows), "README.md": "\n".join(lines)}
