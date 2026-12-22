@@ -2,6 +2,8 @@
 
 [PR #18](https://github.com/Personed/Krygo/pull/18) · [Measured revision d75d364](https://github.com/Personed/Krygo/commit/d75d3646a44b14d2272ba6a78ea28245de582a81) · [Actions run 50944983171](https://github.com/Personed/Krygo/actions/runs/50944983171) · [All 1,070 comparisons](comparison.csv)
 
+[Full comparison after the Windows changes](follow-up/README.md) · [Windows HTTP retests](http.md)
+
 GitHub built the PR test merge `41d0d817c4e4f029c617a6ac1c350e3550328956` against [v1.2.0](https://github.com/Personed/Krygo/commit/323b0931ae3471d63bd474a03d38ae7375350856). Independent compiler builds matched on each platform. The Windows HTTP client ran out of socket resources during the first run (WinError 10055). The Windows replica and its dependent checks ran again. The report uses the complete replacement series, without combining partial samples.
 
 Each cell shows the 1.2 and 1.3 medians in milliseconds unless another unit is specified. Lower times and byte counts are better. Higher throughput is better. The [warnings and retests](#warnings-and-retests) section lists repeated slowdowns.
@@ -150,6 +152,6 @@ The table covers initial warnings with a matching retest. Other warnings, indivi
 
 [Linux](linux.zip) · [Windows](windows.zip) · [macOS](macos.zip) · [Source manifest](sources.json) · [Scale methodology](../../scale.md)
 
-Run `python -X utf8 benchmarks/results/v1.3.0/verify.py` from the checkout with Python 3.12. The verifier checks 102 original member digests, paired workload coverage, expected program answers, compiler identities, response hashes and collector bounds. It rebuilds the CSV and this report in memory. Use `--write` to regenerate them. Each ZIP preserves the selected reports and their original line endings. The first component in a CSV source path names the corresponding ZIP.
+Run `python -X utf8 benchmarks/results/v1.3.0/verify.py` from the checkout with Python 3.12. The verifier checks 102 original member digests, paired workload coverage, expected program answers, compiler identities, response hashes and collector bounds. It rebuilds the CSV and the report in memory for both runs, then verifies the Windows retests. Use `--write` to regenerate the tables. Each ZIP preserves the selected reports and their original line endings. The first component in a CSV source path names the corresponding ZIP.
 
 To repack the GitHub artifacts before they expire, save each artifact and its API metadata as `ID.zip` and `ID.json` in a separate directory and run `python benchmarks/results/v1.3.0/collect.py DIRECTORY`. The collector checks each download against GitHub's SHA-256 and checks the compiler bytes against the build record.

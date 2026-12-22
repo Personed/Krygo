@@ -1,16 +1,27 @@
-"""Package original, allowlisted reports from the PR 18 Actions run."""
+"""Package original, allowlisted reports from either PR 18 Actions run."""
 import argparse
 from hashlib import sha256
 import json
 from pathlib import Path
+from typing import NamedTuple
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 HERE = Path(__file__).resolve().parent
 PLATFORMS = {"linux": "Linux-X64", "macos": "macOS-ARM64", "windows": "Windows-X64"}
 BASE = "323b0931ae3471d63bd474a03d38ae7375350856"
-HEAD = "d75d3646a44b14d2272ba6a78ea28245de582a81"
-MERGE = "41d0d817c4e4f029c617a6ac1c350e3550328956"
-RUN = 50944983171
+
+
+class Snapshot(NamedTuple):
+    folder: Path
+    head: str
+    merge: str
+    run: int
+
+
+INITIAL = Snapshot(HERE, "d75d3646a44b14d2272ba6a78ea28245de582a81",
+                   "41d0d817c4e4f029c617a6ac1c350e3550328956", 50944983171)
+FOLLOW_UP = Snapshot(HERE / "follow-up", "cc324ff7339da9ff68bcf05892dc0a22b013e819",
+                     "ab258e1fde1593926dbbf2201690abf99b9d6fd8", 50963642673)
 
 
 def entries(system):
@@ -44,19 +55,20 @@ def entries(system):
             yield f"{suite}/{report}", archive, source
 
 
-def package(folder, output=HERE):
+def package(folder, snapshot=INITIAL):
+    output = snapshot.folder
     artifacts = {}
     for file in folder.glob("*.json"):
         info = json.loads(file.read_bytes())
         ref = info["workflow_run"]
-        if (ref["id"] != RUN or ref["head_sha"] != HEAD or ref["head_branch"] != "feat/1.3.0"
+        if (ref["id"] != snapshot.run or ref["head_sha"] != snapshot.head or ref["head_branch"] != "feat/1.3.0"
                 or ref["repository_id"] != 1502947778 or file.stem != str(info["id"])):
             raise ValueError(f"Unexpected source {file}")
         current = artifacts.get(info["name"])
         if not current or info["created_at"] > current["created_at"]:
             artifacts[info["name"]] = info
 
-    manifest = dict(run=RUN, head=HEAD, baseline=BASE, merge=MERGE, archives={}, files={})
+    manifest = dict(run=snapshot.run, head=snapshot.head, baseline=BASE, merge=snapshot.merge, archives={}, files={})
     bundles = {}
     for system in PLATFORMS:
         for name, archive, entry in entries(system):
@@ -73,7 +85,7 @@ def package(folder, output=HERE):
                     binary = z.read("krygo.exe" if system == "windows" else "krygo")
                     if sha256(binary).hexdigest() != json.loads(raw)["sha256"]:
                         raise ValueError(f"Compiler hash mismatch for {system}")
-            if name in ("build.json", "replica.json") and json.loads(raw)["commit"] != MERGE:
+            if name in ("build.json", "replica.json") and json.loads(raw)["commit"] != snapshot.merge:
                 raise ValueError("Cannot combine different test revisions")
             bundles.setdefault(system, {})[name] = raw
             manifest["files"][f"{system}/{name}"] = dict(archive=archive, entry=entry,
@@ -93,4 +105,6 @@ def package(folder, output=HERE):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("folder", type=Path, help="API metadata and downloads named ID.json and ID.zip")
-    package(parser.parse_args().folder)
+    parser.add_argument("--follow-up", action="store_true", help="Package the revised HTTP scheduler")
+    args = parser.parse_args()
+    package(args.folder, FOLLOW_UP if args.follow_up else INITIAL)

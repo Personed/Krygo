@@ -19,7 +19,8 @@ import vertice
 import regressions
 from api import phases
 
-from collect import BASE, HEAD, MERGE, RUN, entries
+from collect import BASE, INITIAL, FOLLOW_UP, entries
+import retest
 
 LEVELS = {"api": (1, 8, 32, 128), "confirmation": (1, 8, 32, 128), "balanced": (1, 8)}
 SYSTEMS = {
@@ -34,7 +35,7 @@ def check_series(series, count):
     assert len(series) == count and all(type(n) is int and n > 0 for n in series)
 
 
-def load(directory):
+def load(directory, snapshot):
     # suite: (expected workload results, launches and builds per compiler)
     large = host.list_answers(2**21)
     suites = {
@@ -58,12 +59,12 @@ def load(directory):
         assert (cli["system"], cli["machine"]) == (os_name, machine)
         build = json.loads((root / "build.json").read_bytes())
         assert build == json.loads((root / "replica.json").read_bytes())
-        assert build["commit"] == MERGE and build["version"] == "krygo 1.3.0"
+        assert build["commit"] == snapshot.merge and build["version"] == "krygo 1.3.0"
         assert build["platform"] == {"linux": "Linux-X64", "macos": "macOS-ARM64",
                                      "windows": "Windows-X64"}[system]
         assert len(bytes.fromhex(build["sha256"])) == 32
         assert build["rustc"].splitlines()[0] == cli["rustc"]
-        for side, revision in zip(SIDES, (BASE, MERGE)):
+        for side, revision in zip(SIDES, (BASE, snapshot.merge)):
             assert cli[side]["revision"] == revision
             for key in ("build_ns", "sizes"):
                 check_series(cli[side][key], 4)
@@ -74,7 +75,7 @@ def load(directory):
             path = root / suite
             data = json.loads((path / "samples.json").read_bytes())
             env = data["environment"]
-            assert (data["baseline"], env["revision"]) == (BASE, MERGE), path
+            assert (data["baseline"], env["revision"]) == (BASE, snapshot.merge), path
             assert data["rustc"] == cli["rustc"], path
             assert env["system"] == os_name and env["laps_sha256"] == laps, path
             assert (data["samples"], data["build_samples"]) == (launches, builds), path
@@ -279,13 +280,13 @@ def geometric_change(series):
     return 100 * math.expm1(sum(math.log(float(r[7]) / float(r[6])) for r in series) / len(series))
 
 
-def unpack(root):
-    manifest = json.loads((HERE / "sources.json").read_bytes())
+def unpack(root, snapshot):
+    manifest = json.loads((snapshot.folder / "sources.json").read_bytes())
     assert (manifest["run"], manifest["head"], manifest["merge"], manifest["baseline"]) == (
-        RUN, HEAD, MERGE, BASE)
+        snapshot.run, snapshot.head, snapshot.merge, BASE)
     expected = {}
     for system in SYSTEMS:
-        with ZipFile(HERE / (system + ".zip")) as z:
+        with ZipFile(snapshot.folder / (system + ".zip")) as z:
             members = list(entries(system))
             assert sorted(z.namelist()) == sorted(name for name, _, _ in members)
             for name, archive, entry in members:
@@ -379,7 +380,31 @@ def scale(system, root):
         for key in ("peak", "reserved_peak", "collections"):
             unit = "bytes" if key != "collections" else "count"
             yield measure(system, "scale-heap", case, key, unit, list(values(row, key)), src)
-def summary(rows, detail, file_count):
+def collector_control():
+    raw = (HERE / "gc-linux.json").read_bytes()
+    assert hashlib.sha256(raw).hexdigest() == "a70b625e1731fbc63e09999965f57794fc5058cd5e673ea87c96cad745faa2da"
+    data = json.loads(raw)
+    assert (data["system"], data["machine"], data["target"]) == ("Linux", "x86_64", "host")
+    row = data["row"]
+    assert row["workload"] == "gc" and row["expected"] == host.HOST_CASES["gc"]
+    assert data["compilers"]["before"]["revision"] == BASE
+    for side in SIDES:
+        sample = row[side]
+        check_series(sample["run_ns"], 60)
+        check_series(sample["build_ns"], 2)
+        assert sample["live_bytes"] == sample["cached"] == 0
+        assert sample["peak_bytes"] <= sample["reserved_peak"] <= sample["peak_bytes"] + 131072
+    before, after = (row[side]["run_ns"] for side in SIDES)
+    a, b = median(before), median(after)
+    return ("A separate [local Linux run](../gc-linux.json) measured the same GC workload at "
+            f"`{data['compilers']['after']['revision'][:7]}` with GCC 14.2 and Rust 1.100.0. "
+            f"The median changed from {a/1e6:.3f} to {b/1e6:.3f} ms ({b/a-1:+.1%}, "
+            f"{sum(y>x for x, y in zip(before, after))}/60 pairs slower). "
+            "It used `benchmarks/compare_host.py` with two measured builds and 60 alternating pairs. "
+            "These extra samples are separate from the Actions measurements and CSV.")
+
+
+def summary(rows, detail, file_count, snapshot):
     """Build the public report from a fixed selection of the paired measurements."""
     index = {(r[0], r[1], r[2], r[3]): r for r in rows}
     assert len(index) == len(rows)
@@ -407,14 +432,29 @@ def summary(rows, detail, file_count):
 
     table = ["", "| Workload | Linux x86-64 | Windows x86-64 | macOS ARM64 |", "| --- | ---: | ---: | ---: |"]
     link = "https://github.com/Personed/Krygo"
+    if snapshot == INITIAL:
+        links = ("[Full comparison after the Windows changes](follow-up/README.md) · "
+                 "[Windows HTTP retests](http.md)")
+        note = ("The Windows HTTP client ran out of socket resources during the first run (WinError 10055). "
+                "The Windows replica and its dependent checks ran again. The report uses the complete "
+                "replacement series, without combining partial samples.")
+        highlights = ("The Windows eight-client HTTP test and the unchanged 10,000-function macOS check "
+                      "each crossed the slowdown threshold twice.")
+        prefix, flag = "", ""
+    else:
+        links = "[Original comparison](../README.md) · [Windows HTTP retests](../http.md)"
+        note = ("All rows in the CSV come from the revised scheduler run. "
+                "The separate Windows retests also include the earlier revisions.")
+        highlights = ("The [Windows HTTP retests](../http.md) compare the original and revised "
+                      "schedulers against the release on the same runners.")
+        prefix, flag = "../", " --follow-up"
     lines = [
         "# Krygo 1.3.0 vs 1.2.0", "",
-        f"[PR #18]({link}/pull/18) · [Measured revision {HEAD[:7]}]({link}/commit/{HEAD}) · "
-        f"[Actions run {RUN}]({link}/actions/runs/{RUN}) · [All {len(rows):,} comparisons](comparison.csv)", "",
-        f"GitHub built the PR test merge `{MERGE}` against [v1.2.0]({link}/commit/{BASE}). "
-        "Independent compiler builds matched on each platform. The Windows HTTP client ran out of socket "
-        "resources during the first run (WinError 10055). The Windows replica and its dependent checks ran "
-        "again. The report uses the complete replacement series, without combining partial samples.", "",
+        f"[PR #18]({link}/pull/18) · [Measured revision {snapshot.head[:7]}]({link}/commit/{snapshot.head}) · "
+        f"[Actions run {snapshot.run}]({link}/actions/runs/{snapshot.run}) · [All {len(rows):,} comparisons](comparison.csv)", "",
+        links, "",
+        f"GitHub built the PR test merge `{snapshot.merge}` against [v1.2.0]({link}/commit/{BASE}). "
+        f"Independent compiler builds matched on each platform. {note}", "",
         "Each cell shows the 1.2 and 1.3 medians in milliseconds unless another unit is specified. "
         "Lower times and byte counts are better. Higher throughput is better. "
         "The [warnings and retests](#warnings-and-retests) section lists repeated slowdowns.", "",
@@ -426,9 +466,10 @@ def summary(rows, detail, file_count):
     changes("Verify one million events", "events-1000000", "verify")
     changes("Persistent HTTP session p95, 32 clients", "persistent-32", "p95_session")
     aggregate("C11 managed peak, six programs", "scale-heap", "peak")
+    build_comment = ("Building Krygo itself took longer on all three platforms. "
+                     if all(float(index[s, "rebuild", "compiler", "build"][8]) > 0 for s in SYSTEMS) else "")
     lines += ["", "All three platforms used less cache space on large projects and verified recordings faster. "
-              "Building Krygo itself took longer on all three platforms. The Windows eight-client HTTP test "
-              "and the unchanged 10,000-function macOS check each crossed the slowdown threshold twice. "
+              f"{build_comment}{highlights} "
               "See [the goals](#performance-goals) for the smaller edit workload and the remaining targets.",
               "", "## Compiler", *table]
     for n in (10000, 50000):
@@ -450,6 +491,8 @@ def summary(rows, detail, file_count):
                          ("host", "C11"), ("native", "Native scalar programs")]:
         aggregate(label + ", build", suite, "build")
         aggregate(label + ", execution", suite, "process")
+    if snapshot == FOLLOW_UP:
+        timed("Rolling telemetry window, C11 GC", "gc", "process", "host")
     timed("Vértice championship", "vertice", "process", "vertice")
     timed("UTF-8, 10 MB", "utf8-10MB")
     timed("30,000 names and scores, native target", "native-lists")
@@ -475,8 +518,17 @@ def summary(rows, detail, file_count):
               f"for strings ({delta(profile)}). The wrapper measures calls in the generated program. "
               "C11 diagnostics reported zero live and cached bytes at exit. "
               + ("RSS growth warnings on " + ", ".join(warnings) + "." if warnings else
-                 "No sustained RSS growth warning was triggered.") + " These samples cannot exclude slower leaks.",
-              "", "## HTTP", "",
+                 "No sustained RSS growth warning was triggered.") + " These samples cannot exclude slower leaks.", ""]
+    if snapshot == FOLLOW_UP:
+        counts = []
+        for metric in ("peak_bytes", "collections", "calls"):
+            row = index["linux", "heap", "gc", metric]
+            counts.append(f"{int(row[6]):,} → {int(row[7]):,}")
+        lines += ["The Linux GC workload kept a rolling window and a snapshot of older records. "
+                  f"Managed peak was {counts[0]} bytes, collections {counts[1]}, "
+                  f"and allocator calls {counts[2]}. The execution table shows the timing cost.", "",
+                  collector_control(), ""]
+    lines += ["## HTTP", "",
               "The scale suite compares the serial 1.2 listener with four opt-in 1.3 workers. Each persistent "
               "client completes three requests on its connection. The session p95 includes setup and all three responses. "
               "The Vértice API uses fresh connections with default settings in both versions.", *table]
@@ -490,6 +542,24 @@ def summary(rows, detail, file_count):
         timed(f"Vértice `{route}`, 32 clients, p95 (12 pairs)", route + " x32", "p95", "confirmation")
         changes(f"Vértice `{route}`, 128 clients, requests/s (12 pairs)",
                 route + " x128", "requests_per_second", "confirmation")
+    if snapshot == FOLLOW_UP:
+        lines += ["", "### Windows Vértice controls", "",
+                  "Each round requests `/health` 200 times over new connections with default settings. "
+                  "Compare the regular 12-pair retest with the order-balanced run and the independent "
+                  "18-round socket measurements. Each cell gives the median change against 1.2.0 and the "
+                  "number of slower pairs.", "",
+                  "| Clients | Metric | 12-pair retest | Balanced order | Socket phases |",
+                  "| ---: | --- | ---: | ---: | ---: |"]
+        for n in (1, 8):
+            control = detail["windows"]["phases"][n]
+            for metric, label in (("wall", "Wall time"), ("p95", "p95")):
+                cells = []
+                for suite in ("confirmation", "balanced"):
+                    row = index["windows", suite, f"/health x{n}", metric]
+                    cells.append(f"{delta(row)} ({row[-1]}/{row[5]})")
+                a, b = (control[side][metric + "_ns"] for side in SIDES)
+                cells.append(f"{median(b)/median(a)-1:+.1%} ({sum(y>x for x,y in zip(a,b))}/{len(a)})")
+                lines.append(f"| {n} | {label} | " + " | ".join(cells) + " |")
     lines += ["", "## Performance goals", "",
               "The scorecard uses the first paired series even when the retest is faster. Check and cache targets "
               "use the 2,304-function fixture with 1,936 functions in the edited file. Build and memory figures use "
@@ -540,18 +610,43 @@ def summary(rows, detail, file_count):
               "Shared-runner load can affect short measurements. The Windows and macOS archives include "
               "18-round socket phase controls.", "", "## Reproduce", "",
               "[Linux](linux.zip) · [Windows](windows.zip) · [macOS](macos.zip) · [Source manifest](sources.json) · "
-              "[Scale methodology](../../scale.md)", "",
+              f"[Scale methodology]({prefix}../../scale.md)", "",
               "Run `python -X utf8 benchmarks/results/v1.3.0/verify.py` from the checkout with Python 3.12. "
               f"The verifier checks {file_count} original member digests, paired workload coverage, expected "
               "program answers, compiler identities, response hashes and collector bounds. It rebuilds the CSV "
-              "and this report in memory. Use `--write` to regenerate them. Each ZIP preserves the selected "
+              "and the report in memory for both runs, then verifies the Windows retests. "
+              "Use `--write` to regenerate the tables. Each ZIP preserves the selected "
               "reports and their original line endings. The first component in a CSV source path names the "
               "corresponding ZIP.", "",
               "To repack the GitHub artifacts before they expire, save each artifact and its API metadata as "
               "`ID.zip` and `ID.json` in a separate directory and run "
-              "`python benchmarks/results/v1.3.0/collect.py DIRECTORY`. The collector checks each download "
+              f"`python benchmarks/results/v1.3.0/collect.py DIRECTORY{flag}`. The collector checks each download "
               "against GitHub's SHA-256 and checks the compiler bytes against the build record."]
     return "\n".join(lines) + "\n"
+
+
+def verify(snapshot, write=False):
+    with TemporaryDirectory() as temp:
+        root = Path(temp)
+        manifest = unpack(root, snapshot)
+        rows = list(measurements(load(root, snapshot)))
+        detail = {}
+        for system in SYSTEMS:
+            rows.extend(scale(system, root))
+            detail[system] = json.loads((root / system / "scale.json").read_bytes())
+        if snapshot == FOLLOW_UP:
+            detail["windows"]["phases"] = {
+                n: phases.summarize(root / "windows" / name)
+                for n, name in ((1, "phases"), (8, "phases-8"))
+            }
+        files = {"comparison.csv": csv_text(rows),
+                 "README.md": summary(rows, detail, len(manifest["files"]), snapshot)}
+        for name, content in files.items():
+            path = snapshot.folder / name
+            if write:
+                path.write_bytes(content.encode("utf-8"))
+            assert path.read_bytes() == content.encode("utf-8"), name
+        print(f"Verified {len(manifest['files'])} reports and {len(rows)} comparisons from run {snapshot.run}")
 
 
 def main():
@@ -560,21 +655,9 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--write", action="store_true")
     args = parser.parse_args()
-    with TemporaryDirectory() as temp:
-        root = Path(temp)
-        manifest = unpack(root)
-        rows = list(measurements(load(root)))
-        detail = {}
-        for system in SYSTEMS:
-            rows.extend(scale(system, root))
-            detail[system] = json.loads((root / system / "scale.json").read_bytes())
-        files = {"comparison.csv": csv_text(rows), "README.md": summary(rows, detail, len(manifest["files"]))}
-        for name, content in files.items():
-            path = HERE / name
-            if args.write:
-                path.write_bytes(content.encode("utf-8"))
-            assert path.read_bytes() == content.encode("utf-8"), name
-        print(f"Verified {len(manifest['files'])} reports and {len(rows)} comparisons from run {RUN}")
+    for snapshot in (INITIAL, FOLLOW_UP):
+        verify(snapshot, args.write)
+    retest.verify(args.write)
 
 
 if __name__ == "__main__":
