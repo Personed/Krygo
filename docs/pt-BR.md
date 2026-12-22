@@ -4,9 +4,9 @@ A Krygo compila arquivos `.kg` para executáveis nativos e WebAssembly. O compil
 
 Baixe a [versão estável mais recente](https://github.com/Personed/Krygo/releases/latest) para **Linux x86-64**, **Windows x86-64** ou **macOS ARM64**. Confira o ZIP com o `SHA256SUMS` da release, extraia o pacote e siga o `INSTALL.txt`. O `SHA256SUMS` dentro do ZIP permite conferir o executável. O destino padrão usa `rustc` e o linker para compilar programas.
 
-## Candidata 1.3.0
+## Krygo 1.3.0
 
-Compile a candidata com `cargo build --release --locked`. O executável fica em `target/release`. Use um diretório de cache novo e recompile seus programas. Os arquivos de projeto e as gravações da versão 1 continuam válidos.
+Para compilar a partir dos fontes, use `cargo build --release --locked`. O executável fica em `target/release`. Use um diretório de cache novo e recompile seus programas. Os arquivos de projeto e as gravações da versão 1 continuam válidos.
 
 - Inicie `krygo check-server examples/session.kg` e digite `check` a cada edição. A resposta em JSON indica quantas funções foram verificadas. O comando `wasm` reutiliza o código intermediário quando o programa é compatível.
 - Inspecione uma gravação com `krygo trace stats sessao.ktr` e `krygo trace timeline sessao.ktr`. Para avançar por evento, use `krygo replay examples/session.kg sessao.ktr --step`. Só o replay completo valida a gravação inteira.
@@ -16,19 +16,21 @@ Compile a candidata com `cargo build --release --locked`. O executável fica em 
 
 Veja o [guia da 1.3](1.3.md), os [resultados em Linux, Windows e macOS](../benchmarks/results/v1.3.0/final-check/README.md) e a [metodologia de medição](../benchmarks/scale.md).
 
+### Downloads
+
+[Linux x86-64](https://github.com/Personed/Krygo/releases/download/v1.3.0/krygo-1.3.0-linux-x86_64.zip) · [Windows x86-64](https://github.com/Personed/Krygo/releases/download/v1.3.0/krygo-1.3.0-windows-x86_64.zip) · [macOS ARM64](https://github.com/Personed/Krygo/releases/download/v1.3.0/krygo-1.3.0-macos-arm64.zip) · [VS Code](https://github.com/Personed/Krygo/releases/download/v1.3.0/krygo-1.3.0.vsix) · [Benchmarks](https://github.com/Personed/Krygo/releases/download/v1.3.0/krygo-1.3.0-benchmarks-linux-x86_64.zip) · [SHA256SUMS](https://github.com/Personed/Krygo/releases/download/v1.3.0/SHA256SUMS) · [Sigstore](https://github.com/Personed/Krygo/releases/download/v1.3.0/SHA256SUMS.sigstore.json) · [SBOM](https://github.com/Personed/Krygo/releases/download/v1.3.0/krygo-1.3.0.spdx.json)
+
+[Veja as notas da versão](https://github.com/Personed/Krygo/releases/tag/v1.3.0), [confira a assinatura](1.1.md#reproduce-and-verify) e [recompile seus programas](compatibility.md). A versão 1.3 mantém os formatos de arquivos, pacotes e gravações da série 1.2.
+
 ## Krygo 1.2.0
 
-Grave uma sessão com `krygo run examples/session.kg --target host --record volta.ktr`. Verifique a estrutura com `krygo trace verify volta.ktr` e reproduza com `krygo replay examples/session.kg volta.ktr --target rust`. A inspeção com `krygo trace inspect volta.ktr` oculta os valores, mas o arquivo original contém os dados da sessão.
+[Baixar a versão 1.2.0](https://github.com/Personed/Krygo/releases/tag/v1.2.0). Grave uma sessão com `krygo run examples/session.kg --target host --record volta.ktr`. Verifique a estrutura com `krygo trace verify volta.ktr` e reproduza com `krygo replay examples/session.kg volta.ktr --target rust`. A inspeção com `krygo trace inspect volta.ktr` oculta os valores, mas o arquivo original contém os dados da sessão.
 
 Para gerar um executável C11 que grave e reproduza sessões, use `krygo build examples/session.kg --target host --with-replay -o session`.
 
 O [guia da 1.2](1.2.md) mostra como usar os novos recursos de UTF-8, registros e arrays nos destinos diretos, conexões HTTP persistentes, respostas em blocos, cancelamento de tarefas e edição de vários arquivos sem salvar. Veja a [comparação com a 1.1.0](../benchmarks/results/v1.2.0/README.md) nos três sistemas.
 
-### Downloads
-
-[Linux x86-64](https://github.com/Personed/Krygo/releases/download/v1.2.0/krygo-1.2.0-linux-x86_64.zip) · [Windows x86-64](https://github.com/Personed/Krygo/releases/download/v1.2.0/krygo-1.2.0-windows-x86_64.zip) · [macOS ARM64](https://github.com/Personed/Krygo/releases/download/v1.2.0/krygo-1.2.0-macos-arm64.zip) · [VS Code](https://github.com/Personed/Krygo/releases/download/v1.2.0/krygo-1.2.0.vsix) · [SHA256SUMS](https://github.com/Personed/Krygo/releases/download/v1.2.0/SHA256SUMS) · [Sigstore](https://github.com/Personed/Krygo/releases/download/v1.2.0/SHA256SUMS.sigstore.json) · [SBOM](https://github.com/Personed/Krygo/releases/download/v1.2.0/krygo-1.2.0.spdx.json)
-
-[Veja as notas da versão](https://github.com/Personed/Krygo/releases/tag/v1.2.0), [confira a assinatura](1.1.md#reproduce-and-verify) e [recompile seus programas](compatibility.md). A versão 1.2 mantém os formatos de arquivos, pacotes e gravações da série 1.1.
+## Krygo 1.1.0
 
 O [guia da versão 1.1](1.1.md) cobre a checagem por função, os diagnósticos incrementais e os comandos para pacotes e monorepos. Use `krygo lsp` com Node.js 20 ou superior. A extensão do VS Code já inclui o serviço de linguagem.
 
@@ -68,7 +70,7 @@ Em um projeto com 49 módulos, a verificação após editar uma função em uma 
 
 ## Pacotes e ferramentas da 0.9.0
 
-O [catálogo Git](projects.md#package-registry) permite buscar bibliotecas pelo nome ou pela descrição. Em um projeto novo, experimente os comandos abaixo. Para consultar o catálogo da versão 1.2.0, acrescente `--rev v1.2.0` a `search` e `add`.
+O [catálogo Git](projects.md#package-registry) permite buscar bibliotecas pelo nome ou pela descrição. Em um projeto novo, experimente os comandos abaixo. Para consultar o catálogo da versão 1.3.0, acrescente `--rev v1.3.0` a `search` e `add`.
 
 ```sh
 krygo search championship

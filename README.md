@@ -26,19 +26,21 @@ test "names keep their accents" {
 
 This is [a complete program](examples/session.kg). The greeting has no external effects. The compiler checks that every caller of an effectful function declares the effects it uses, including indirect calls.
 
-## Krygo 1.3.0 candidate
+## Krygo 1.3.0
 
-[Try the 1.3 changes](docs/1.3.md) from source. Keep the checker running between edits, step through a recording, export a redacted timeline or serve multiple HTTP connections with a bounded worker pool. The direct backends can build more programs with UTF-8 strings, lists and nested records. [Compare the candidate with 1.2.0](benchmarks/results/v1.3.0/final-check/README.md) or [run the scale tests](benchmarks/scale.md).
-
-## Krygo 1.2.0
-
-[Try the new features](docs/1.2.md) and [compare performance with 1.1.0](benchmarks/results/v1.2.0/README.md). Record a session with C11, replay it with Rust, inspect the first difference, or run the [direct driver](examples/native/driver.kg) and [streaming HTTP server](examples/stream.kg).
+[Explore the 1.3 guide](docs/1.3.md). Keep the checker running between edits, step through a recording, export a redacted timeline or serve multiple HTTP connections with a bounded worker pool. The direct backends can build more programs with UTF-8 strings, lists and nested records. [Compare 1.3.0 with 1.2.0](benchmarks/results/v1.3.0/final-check/README.md) or [run the scale tests](benchmarks/scale.md).
 
 ### Downloads
 
-[Linux x86-64](https://github.com/Personed/Krygo/releases/download/v1.2.0/krygo-1.2.0-linux-x86_64.zip) · [Windows x86-64](https://github.com/Personed/Krygo/releases/download/v1.2.0/krygo-1.2.0-windows-x86_64.zip) · [macOS ARM64](https://github.com/Personed/Krygo/releases/download/v1.2.0/krygo-1.2.0-macos-arm64.zip) · [VS Code](https://github.com/Personed/Krygo/releases/download/v1.2.0/krygo-1.2.0.vsix) · [SHA256SUMS](https://github.com/Personed/Krygo/releases/download/v1.2.0/SHA256SUMS) · [Sigstore](https://github.com/Personed/Krygo/releases/download/v1.2.0/SHA256SUMS.sigstore.json) · [SBOM](https://github.com/Personed/Krygo/releases/download/v1.2.0/krygo-1.2.0.spdx.json)
+[Linux x86-64](https://github.com/Personed/Krygo/releases/download/v1.3.0/krygo-1.3.0-linux-x86_64.zip) · [Windows x86-64](https://github.com/Personed/Krygo/releases/download/v1.3.0/krygo-1.3.0-windows-x86_64.zip) · [macOS ARM64](https://github.com/Personed/Krygo/releases/download/v1.3.0/krygo-1.3.0-macos-arm64.zip) · [VS Code](https://github.com/Personed/Krygo/releases/download/v1.3.0/krygo-1.3.0.vsix) · [Benchmarks](https://github.com/Personed/Krygo/releases/download/v1.3.0/krygo-1.3.0-benchmarks-linux-x86_64.zip) · [SHA256SUMS](https://github.com/Personed/Krygo/releases/download/v1.3.0/SHA256SUMS) · [Sigstore](https://github.com/Personed/Krygo/releases/download/v1.3.0/SHA256SUMS.sigstore.json) · [SBOM](https://github.com/Personed/Krygo/releases/download/v1.3.0/krygo-1.3.0.spdx.json)
 
-[Read the release notes](https://github.com/Personed/Krygo/releases/tag/v1.2.0), [verify the signature](docs/1.1.md#reproduce-and-verify) and [rebuild your programs](docs/compatibility.md). Krygo 1.2 preserves 1.1 source, package and recording formats.
+[Read the release notes](https://github.com/Personed/Krygo/releases/tag/v1.3.0), [verify the signature](docs/1.1.md#reproduce-and-verify) and [rebuild your programs](docs/compatibility.md). Krygo 1.3 preserves 1.2 source, package and recording formats.
+
+## Krygo 1.2.0
+
+[Download 1.2.0](https://github.com/Personed/Krygo/releases/tag/v1.2.0). [Read the 1.2 guide](docs/1.2.md) and [compare performance with 1.1.0](benchmarks/results/v1.2.0/README.md). Record a session with C11, replay it with Rust, inspect the first difference, or run the [direct driver](examples/native/driver.kg) and [streaming HTTP server](examples/stream.kg).
+
+## Krygo 1.1.0
 
 The [1.1 guide](docs/1.1.md) covers function-level checks, the language server, workspace commands and reproducible builds. Start `krygo lsp` with Node.js 20 or later, or install the VS Code extension with the built-in service.
 

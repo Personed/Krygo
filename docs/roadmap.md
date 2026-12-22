@@ -2,7 +2,7 @@
 
 Krygo's goal is to keep effects visible as programs grow. For a proposed feature, consider how it reads, how failures are diagnosed and what a recording must contain to replay it. Future milestones are proposals without release dates.
 
-## 1.3.0 candidate
+## Implemented in 1.3.0
 
 - [Try the compiler server, replay controls, bounded HTTP workers and standard modules](1.3.md).
 - Build dynamic text and typed lists with direct encoders. Dynamic maps and more general memory reclamation remain future work.

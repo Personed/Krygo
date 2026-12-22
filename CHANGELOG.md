@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.3.0 · Unreleased
+## 1.3.0 · December 22, 2026
 
 - Keep typed functions in a compiler session, check affected callers, parse independent modules concurrently and compact the check cache.
 - Build more native and Wasm programs with dynamic UTF-8, typed lists, nested records and optional or fallible values.
@@ -8,6 +8,8 @@
 - Step through recorded events, stop at a prefix, inspect statistics and timelines and export redacted reports. Browse recordings from VS Code.
 - Add time, environment, path, byte, encoding and structured logging modules. Grant environment variables by name.
 - Reuse C11 allocation classes and temporary buffers, skip nonescaping aggregates and report collection pauses.
+
+Rebuild existing programs and start with a fresh check cache. Existing project files and version 1 recordings remain compatible. The HTTP worker pool is opt-in.
 
 See the [1.3 guide](docs/1.3.md) for examples, limits and compatibility. The [benchmark report](benchmarks/results/v1.3.0/final-check/README.md) compares Linux, Windows and macOS with 1.2.0.
 
