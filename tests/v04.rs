@@ -71,6 +71,25 @@ fn server_propagates_handler_effects_and_requires_listen() {
 }
 
 #[test]
+fn server_control_is_selected_by_callback_effects_not_main_effects() {
+    let source = r#"import std::http
+        fn plain(req:HttpRequest)->HttpReply{return http::text(200,req.path)}
+        fn stop()->Bool uses Clock{return http::shutdown()}
+        fn controlled(req:HttpRequest)->HttpReply uses Clock {
+            assert(stop())
+            return http::text(200,req.path)
+        }
+        fn main() uses Listen,Clock {
+            let a=http::serve("127.0.0.1:0",1,plain)
+            let b=http::serve_keep_alive("127.0.0.1:0",0,controlled)
+        }"#;
+    let generated = compile(source, Target::Application).unwrap();
+    assert!(generated.contains("Handler::Once(|ctx,req|function_plain(ctx,req).into()),false)"));
+    assert!(generated
+        .contains("Handler::Persistent(|ctx,req|function_controlled(ctx,req).into()),true)"));
+}
+
+#[test]
 fn formatter_preserves_escapes_comments_and_type_boundaries() {
     let source = r#"// header
 import std::task as t

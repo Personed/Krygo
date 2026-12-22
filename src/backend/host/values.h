@@ -18,6 +18,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <errno.h>
+#include <time.h>
 #ifdef KG_MATH
 #include <math.h>
 #endif
@@ -41,23 +42,26 @@ typedef struct Frame {
     size_t count;
 } Frame;
 static Frame *roots;
-static Object *heap, *pending;
-static size_t live, peak, cycles, threshold = 49152;
-/* Keep exact-size free lists for one collection interval. Count headers
- * against the 128 KiB limit so even a stream of empty objects is bounded. */
-enum { SMALL_PAYLOAD = 512, CACHE_LIMIT = 128 * 1024 };
-static Object *spare[SMALL_PAYLOAD+1];
-static size_t cached, reused, reserved_peak;
-/* Only visit bins populated during the last sweep. No new sizes are
- * cached between sweeps. A bin can be completely drained by mutators. */
-static uint16_t bins[SMALL_PAYLOAD+1];
-static size_t bin_count;
+static Object *heap;
+static size_t live, peak, cycles, threshold = 32768;
+/* Keep recently used size classes and one detached text buffer. Object
+ * headers track physical size separately from logical element counts. */
+enum { QUANTUM = 16, SMALL_PAYLOAD = 512, CLASSES = SMALL_PAYLOAD/QUANTUM+1,
+       CACHE_LIMIT = 128 * 1024, SCRATCH_LIMIT = 16 * 1024 };
+typedef struct { Object *head; bool touched; } Bin;
+static Bin spare[CLASSES];
+static size_t cached, reused, reserved_peak, allocations;
+static char *scratch;
+static size_t scratch_cap, scratch_hits;
+static bool profile_gc;
+static uint64_t pause_ticks, max_pause_ticks;
 
-static _Noreturn void die(const char *message) {
+static __attribute__((cold)) _Noreturn void die(const char *message) {
     fprintf(stderr, "krygo: %s\n", message);
     exit(1);
 }
 static void init_io(void) {
+    profile_gc=getenv("KRYGO_GC_STATS")!=NULL;
 #ifdef _WIN32
     _setmode(_fileno(stdin), _O_BINARY);
     _setmode(_fileno(stdout), _O_BINARY);
@@ -73,15 +77,23 @@ static void *reserve(void *p, size_t bytes) {
     return q;
 }
 static __attribute__((noinline)) V object(int kind, size_t len, size_t payload) {
+    Bin *slot=NULL;
+    if (payload<=SMALL_PAYLOAD) {
+        size_t bin=(payload+QUANTUM-1)/QUANTUM;
+        slot=&spare[bin];
+        payload=bin*QUANTUM;
+    }
     size_t bytes = plus(sizeof(Object),payload);
     Object *p;
-    if (payload<=SMALL_PAYLOAD && spare[payload]) {
-        p=spare[payload];
-        spare[payload]=p->next;
+    if (slot && slot->head) {
+        p=slot->head;
+        slot->head=p->next;
         cached-=bytes;
+        slot->touched=true;
         reused++;
     } else {
         p=reserve(NULL,bytes);
+        allocations++;
     }
     /* Reset the whole header, including string lengths and ownership flags.
      * Callers initialize the payload before the next safe point. */
@@ -89,64 +101,101 @@ static __attribute__((noinline)) V object(int kind, size_t len, size_t payload) 
     heap=p;
     live=plus(live,bytes);
     if (live>peak) peak=live;
-    size_t reserved=plus(live,cached);
+    size_t reserved=plus(live,cached+scratch_cap);
     if (reserved>reserved_peak) reserved_peak=reserved;
     return (V){.kind=kind, .obj=p};
 }
-static void mark(V v) {
-    if (v.kind < KG_STRING || v.obj->marked) return;
-    v.obj->marked = true;
-    if (v.kind==KG_STRING) return; /* Leaves have no children. */
-    v.obj->gray = pending;
-    pending = v.obj;
+static Object *mark(const V *v, Object *pending) {
+    if (v->kind < KG_STRING || v->obj->marked) return pending;
+    Object *p=v->obj;
+    p->marked = true;
+    if (v->kind==KG_STRING) return pending; /* Leaves have no children. */
+    p->gray = pending;
+    return p;
 }
-static __attribute__((cold)) void collect(void) {
+/* Keep the tracing and sweep loops optimized for speed even though polls
+ * rarely enter them. GCC's cold attribute otherwise favors code size. */
+static __attribute__((noinline)) void collect(void) {
+    clock_t start=profile_gc ? clock() : 0;
+    size_t before=live;
+    Object *pending=NULL;
     for (Frame *f = roots; f; f = f->parent)
-        for (size_t i=0; i<f->count; i++) mark(f->slots[i]);
+        for (size_t i=0; i<f->count; i++) pending=mark(&f->slots[i],pending);
     while (pending) {
         Object *p = pending;
         pending = p->gray;
-        for (size_t i=0; i<p->len; i++) mark(p->data[i]);
+        for (size_t i=0; i<p->len; i++) pending=mark(&p->data[i],pending);
     }
-    /* Expire unused blocks before admitting this sweep's dead objects. */
-    while (bin_count) {
-        size_t i=bins[--bin_count];
-        while (spare[i]) {
-            Object *p=spare[i];
-            spare[i]=p->next;
+    /* There are only 33 size classes. Expire the cold lists directly
+     * instead of maintaining another index of nonempty classes. */
+    for (size_t i=0; i<CLASSES; i++) {
+        if (roots && spare[i].touched) {
+            spare[i].touched=false;
+            continue;
+        }
+        while (spare[i].head) {
+            Object *p=spare[i].head;
+            spare[i].head=p->next;
             cached-=p->bytes;
             free(p);
         }
     }
+    /* Walk the original chain once, relinking only survivors. In particular,
+     * a long run of dead objects no longer updates the preceding link on
+     * every iteration. Keep survivors in order and terminate the chain
+     * before the next allocation or safe point. */
     Object **link = &heap;
-    while (*link) {
-        Object *p = *link;
+    Object *p=heap;
+    while (p) {
+        Object *next=p->next;
         if (p->marked) {
             p->marked = false;
+            *link=p;
             link = &p->next;
         } else {
-            *link = p->next;
             live -= p->bytes;
             size_t payload=p->bytes-sizeof(Object);
-            if (roots && payload<=SMALL_PAYLOAD && cached+p->bytes<=CACHE_LIMIT) {
-                if (!spare[payload]) bins[bin_count++]=(uint16_t)payload;
-                p->next=spare[payload];
-                spare[payload]=p;
+            if (roots && payload<=SMALL_PAYLOAD && cached+p->bytes<=CACHE_LIMIT-SCRATCH_LIMIT) {
+                size_t bin=payload/QUANTUM;
+                p->next=spare[bin].head;
+                spare[bin].head=p;
                 cached+=p->bytes;
             } else free(p);
         }
+        p=next;
     }
+    *link=NULL;
     cycles++;
-    threshold = plus(49152, plus(live, live/2));
+    /* Give a mostly live heap extra room to avoid scanning it too often. */
+    size_t room=live>before/2 ? live/2 : live/4;
+    threshold=plus(live,plus(32768,room));
+    if (profile_gc) {
+        clock_t end=clock();
+        if (start!=(clock_t)-1 && end!=(clock_t)-1 && end>=start) {
+            uint64_t ticks=(uint64_t)end-(uint64_t)start;
+            pause_ticks+=ticks;
+            if (ticks>max_pause_ticks) max_pause_ticks=ticks;
+        }
+    }
 }
-static void poll_heap(void) { if (live >= threshold) collect(); }
+static void poll_heap(void) { if (__builtin_expect(live >= threshold, 0)) collect(); }
 static V leave(Frame *frame, V result) {
     if (frame) roots = frame->parent;
     return result;
 }
-static void report_heap(void) {
-    if (getenv("KRYGO_GC_STATS"))
+static uint64_t pause_us(uint64_t ticks) {
+    if (CLOCKS_PER_SEC==1000000) return ticks;
+    return (uint64_t)(ticks*(1000000.0/CLOCKS_PER_SEC)+0.5);
+}
+static __attribute__((cold)) void report_heap(void) {
+    free(scratch);
+    scratch=NULL;
+    scratch_cap=0;
+    if (profile_gc) {
+        fprintf(stderr, "krygo pauses: total_us=%" PRIu64 " max_us=%" PRIu64 " allocations=%zu scratch_hits=%zu\n",
+                pause_us(pause_ticks),pause_us(max_pause_ticks),allocations,scratch_hits);
         fprintf(stderr, "krygo gc: reused=%zu reserved_peak=%zu cached=%zu\n", reused,reserved_peak,cached);
+    }
     if (getenv("KRYGO_MEMORY_STATS"))
         fprintf(stderr, "krygo memory: live=%zu peak=%zu collections=%zu\n", live,peak,cycles);
     if (live || roots || cached) die("unreleased roots");
@@ -232,10 +281,12 @@ static V k_math_sqrt(V x) {
 
 #ifdef KG_TRACE
 static void check_output(const char *,size_t);
+static void completed_event(void);
 static FILE *trace_file;
 #else
 static FILE *const trace_file=NULL;
 #define check_output(s,n) ((void)0)
+#define completed_event() ((void)0)
 #endif
 static V k_print_int(V v) {
     if (trace_file) {
@@ -244,11 +295,13 @@ static V k_print_int(V v) {
         check_output(buf,(size_t)len);
     }
     if (printf("%" PRId64 "\n",v.i)<0 || fflush(stdout)) die("console write failed");
+    completed_event();
     return unit();
 }
 static V k_print_bool(V v) {
     check_output(v.i?"true":"false",v.i?4:5);
     if (puts(v.i ? "true" : "false")==EOF || fflush(stdout)) die("console write failed");
+    completed_event();
     return unit();
 }
 static V k_count(V v) { return integer((int64_t)count(v)); }

@@ -11,35 +11,6 @@ fn linked(meta: &std::fs::Metadata) -> bool {
     }
 }
 
-fn valid_segment(s: &str) -> bool {
-    if s.is_empty()
-        || s.ends_with(['.', ' '])
-        || s.contains(['\\', ':'])
-        || s.chars().any(char::is_control)
-    {
-        return false;
-    }
-    #[cfg(windows)]
-    {
-        let base = s.split('.').next().unwrap().trim_end().to_uppercase();
-        let port = base
-            .strip_prefix("COM")
-            .or_else(|| base.strip_prefix("LPT"));
-        if matches!(
-            base.as_str(),
-            "CON" | "AUX" | "NUL" | "PRN" | "CONIN$" | "CONOUT$"
-        ) || port.is_some_and(|n| {
-            matches!(
-                n,
-                "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"
-            )
-        }) {
-            return false;
-        }
-    }
-    true
-}
-
 impl Runtime {
     fn file_path(&self, name: &str, write: bool) -> Result<(PathBuf, Option<u64>), String> {
         let root = if write {
@@ -55,7 +26,7 @@ impl Runtime {
         let mut size = None;
         let mut components = name.split('/').peekable();
         while let Some(piece) = components.next() {
-            if !valid_segment(piece) {
+            if !valid_segment(piece, cfg!(windows)) {
                 return Err("expected a relative file path without traversal".into());
             }
             path.push(piece);
@@ -76,20 +47,23 @@ impl Runtime {
         }
         Ok((path, size))
     }
+    fn read_file(&self, name: &str) -> Result<Vec<u8>, String> {
+        let (path, size) = self.file_path(name, false)?;
+        // Reuse the size from the grant check as a bounded capacity hint.
+        // A file can change after that check. Always enforce the read limit.
+        let hint = size.unwrap_or(0).min(MAX_BYTES as u64) as usize;
+        let mut bytes = Vec::with_capacity(hint + 1);
+        File::open(path)
+            .and_then(|f| f.take(MAX_BYTES as u64 + 1).read_to_end(&mut bytes))
+            .map_err(|e| e.to_string())?;
+        if bytes.len() > MAX_BYTES {
+            return Err("file exceeds 1 MiB".into());
+        }
+        Ok(bytes)
+    }
     fn fs_read(&self, name: String) -> Result<String, String> {
         self.exchange("fs.read", &[&name], || {
-            let (path, size) = self.file_path(&name, false)?;
-            // Reuse the size from the grant check as a bounded capacity hint.
-            // A file can change after that check. Always enforce the read limit.
-            let hint = size.unwrap_or(0).min(MAX_BYTES as u64) as usize;
-            let mut bytes = Vec::with_capacity(hint + 1);
-            File::open(path)
-                .and_then(|f| f.take(MAX_BYTES as u64 + 1).read_to_end(&mut bytes))
-                .map_err(|e| e.to_string())?;
-            if bytes.len() > MAX_BYTES {
-                return Err("file exceeds 1 MiB".into());
-            }
-            String::from_utf8(bytes).map_err(|_| "expected UTF-8 file".into())
+            String::from_utf8(self.read_file(&name)?).map_err(|_| "expected UTF-8 file".into())
         })
     }
     fn fs_exists(&self, name: String) -> Result<bool, String> {
@@ -102,17 +76,23 @@ impl Runtime {
             .map_err(|_| fail("invalid fs.exists trace result"))
     }
     fn fs_create(&self, name: String, data: String) -> Result<i64, String> {
-        self.store_file(&name, &data, true)
+        self.store_file("fs.create", &name, data.as_bytes(), &data)
     }
     fn fs_write(&self, name: String, data: String) -> Result<i64, String> {
-        self.store_file(&name, &data, false)
+        self.store_file("fs.write", &name, data.as_bytes(), &data)
     }
-    fn store_file(&self, name: &str, data: &str, exclusive: bool) -> Result<i64, String> {
+    fn store_file(
+        &self,
+        kind: &str,
+        name: &str,
+        data: &[u8],
+        payload: &str,
+    ) -> Result<i64, String> {
         if data.len() > MAX_BYTES {
             return Err("file exceeds 1 MiB".into());
         }
-        let kind = if exclusive { "fs.create" } else { "fs.write" };
-        let acknowledgment = self.exchange(kind, &[name, data], || {
+        let exclusive = kind == "fs.create";
+        let acknowledgment = self.exchange(kind, &[name, payload], || {
             let (path, size) = self.file_path(name, true)?;
             if exclusive && size.is_some() {
                 return Err("file already exists".into());
@@ -129,7 +109,7 @@ impl Runtime {
 
 // Stage replacements next to the destination. A failed write never truncates
 // the previous version. create_new also prevents following an existing link.
-fn save_file(path: &Path, data: &str, exclusive: bool) -> io::Result<()> {
+fn save_file(path: &Path, data: &[u8], exclusive: bool) -> io::Result<()> {
     let stamp = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
@@ -147,9 +127,7 @@ fn save_file(path: &Path, data: &str, exclusive: bool) -> io::Result<()> {
         options.mode(0o600);
     }
     let mut file = options.open(&temp)?;
-    let result = file
-        .write_all(data.as_bytes())
-        .and_then(|_| file.sync_all());
+    let result = file.write_all(data).and_then(|_| file.sync_all());
     drop(file);
     let result = result.and_then(|_| {
         if exclusive {

@@ -111,6 +111,7 @@ pub struct Signature {
 pub enum Effect {
     Console,
     Clock,
+    Env,
     FileRead,
     FileWrite,
     Network,
@@ -122,6 +123,7 @@ impl Effect {
         match self {
             Self::Console => "Console",
             Self::Clock => "Clock",
+            Self::Env => "Env",
             Self::FileRead => "FileRead",
             Self::FileWrite => "FileWrite",
             Self::Network => "Network",
@@ -152,6 +154,12 @@ pub struct Expr {
     pub ty: Ty,
     pub kind: Kind,
 }
+pub enum BatchMode {
+    All,
+    TryMap,
+    Until,
+    Timeout(Box<Expr>),
+}
 pub enum Kind {
     Int(i64),
     Float(f64),
@@ -163,8 +171,8 @@ pub enum Kind {
     Call(String, Vec<Ty>, Vec<Expr>),
     Spawn(String, Vec<Ty>, Vec<Expr>),
     ParallelMap(Box<Expr>, String),
-    Batch(Box<Expr>, Box<Expr>, String, bool),
-    Serve(Box<Expr>, Box<Expr>, String, &'static str),
+    Batch(Box<Expr>, Box<Expr>, String, BatchMode),
+    Serve(Box<Expr>, Box<Expr>, String, &'static str, bool),
     Record(Vec<(String, Expr)>),
     Variant(String, Vec<Expr>),
     Op(Op, Vec<Expr>),

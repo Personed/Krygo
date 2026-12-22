@@ -2,7 +2,7 @@
   "name": "krygo",
   "displayName": "Krygo",
   "description": "Navigate, format, check, test and run native Krygo programs.",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "publisher": "personed",
   "license": "UNLICENSED",
   "engines": {
@@ -101,6 +101,11 @@
       {
         "command": "krygo.trace",
         "title": "Krygo: Inspect Recording (Redacted)"
+      },
+      {
+        "command": "krygo.timeline",
+        "title": "Krygo: View Recording Timeline (Redacted)",
+        "enablement": "isWorkspaceTrusted"
       }
     ],
     "menus": {
@@ -115,6 +120,10 @@
         {
           "command": "krygo.trace",
           "when": "resourceExtname == .ktr"
+        },
+        {
+          "command": "krygo.timeline",
+          "when": "resourceExtname == .ktr && isWorkspaceTrusted"
         }
       ]
     },

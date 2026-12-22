@@ -80,6 +80,8 @@ impl RequestListener {
         Ok(Deadline {
             start: Instant::now(),
             #[cfg(windows)]
+            stop_reading: None,
+            #[cfg(windows)]
             inherited: *self.inherited.get_or_insert_with(|| {
                 let budget = Some(request_time());
                 socket.read_timeout().ok() == Some(budget)
@@ -99,6 +101,8 @@ struct Deadline {
     immediate: bool,
     #[cfg(windows)]
     inherited: bool,
+    #[cfg(windows)]
+    stop_reading: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
 }
 impl Deadline {
     fn remaining(&self) -> io::Result<Duration> {
@@ -141,6 +145,37 @@ impl Deadline {
 }
 impl io::Read for Deadline {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        // On Winsock a shutdown on a duplicated handle does not reliably
+        // interrupt an outstanding synchronous recv. A timed park can cost
+        // a full scheduler tick even when data arrives almost immediately.
+        // Keep the same absolute deadline across fragments. During a burst
+        // sleep uses a high-resolution timer on supported Windows versions.
+        #[cfg(windows)]
+        if let Some(stop) = &self.stop_reading {
+            self.socket.set_nonblocking(true)?;
+            self.immediate = true;
+            let mut waiting = None;
+            loop {
+                if stop.load(std::sync::atomic::Ordering::Acquire) {
+                    return Err(io::ErrorKind::ConnectionAborted.into());
+                }
+                let left = self.remaining()?;
+                match self.socket.read(buf) {
+                    Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                        let stalled = waiting.get_or_insert_with(Instant::now).elapsed();
+                        if request_time() - left < Duration::from_micros(250) {
+                            std::thread::yield_now();
+                        } else if stalled < Duration::from_millis(10) {
+                            std::thread::sleep(left.min(Duration::from_micros(100)));
+                        } else {
+                            // Long stalls still allow an immediate unpark on drain.
+                            std::thread::park_timeout(left.min(Duration::from_millis(1)));
+                        }
+                    }
+                    result => return result,
+                }
+            }
+        }
         self.transfer(TcpStream::set_read_timeout, |socket| socket.read(buf))
     }
 }
@@ -223,5 +258,37 @@ impl Connection {
                 stream.sock.socket.shutdown(std::net::Shutdown::Write)
             }
         }
+    }
+
+    fn socket(&self) -> &TcpStream {
+        match self {
+            Self::Plain(io) => &io.socket,
+            #[cfg(feature = "krygo_tls")]
+            Self::Secure(io) => &io.sock.socket,
+        }
+    }
+
+    fn immediate_plain(&mut self) -> Option<&mut Deadline> {
+        match self {
+            Self::Plain(io) if io.immediate || io.socket.set_nonblocking(true).is_ok() => {
+                io.immediate = true;
+                Some(io)
+            }
+            _ => None,
+        }
+    }
+
+    // A TLS record can carry more plaintext than receive_frame requested.
+    // Read from rustls' buffer only. TCP cannot see these decrypted bytes.
+    fn buffered(&mut self, _carry: &mut Vec<u8>) -> bool {
+        #[cfg(feature = "krygo_tls")]
+        if let Self::Secure(io) = self {
+            let mut bytes = [0; 4096];
+            if let Ok(n) = io.conn.reader().read(&mut bytes) {
+                _carry.extend_from_slice(&bytes[..n]);
+                return n > 0;
+            }
+        }
+        false
     }
 }

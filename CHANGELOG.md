@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.3.0 · Unreleased
+
+- Keep typed functions in a compiler session, check affected callers, parse independent modules concurrently and compact the check cache.
+- Build more native and Wasm programs with dynamic UTF-8, typed lists, nested records and optional or fallible values.
+- Bound concurrent HTTP I/O, control idle and handler deadlines, drain requests and use route and Bearer checks. Add deadlines and cooperative cancellation to task batches.
+- Step through recorded events, stop at a prefix, inspect statistics and timelines and export redacted reports. Browse recordings from VS Code.
+- Add time, environment, path, byte, encoding and structured logging modules. Grant environment variables by name.
+- Reuse C11 allocation classes and temporary buffers, skip nonescaping aggregates and report collection pauses.
+
+See the [1.3 guide](docs/1.3.md) for examples, limits and compatibility. The [benchmark report](benchmarks/results/v1.3.0/final-check/README.md) compares Linux, Windows and macOS with 1.2.0.
+
 ## 1.2.0 · December 21, 2026
 
 - Record and replay console, clock and file events on the C11 runtime. Inspect, verify and compare version 1 logs from the CLI. Replay mismatches include source locations.

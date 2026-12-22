@@ -1,6 +1,7 @@
 //! Decide which scalar slots actually need a register or a frame location.
 //! Shared by the PE, ELF and Mach-O encoders.
 use super::*;
+use std::collections::BTreeMap;
 
 #[derive(Default, Clone, Copy, PartialEq)]
 enum Value {
@@ -16,7 +17,8 @@ enum Value {
 #[derive(Default)]
 pub(super) struct Plan {
     values: Vec<Value>,
-    pub hot: Vec<Slot>,
+    hot: Vec<Slot>,
+    preserve: usize,
 }
 
 impl Plan {
@@ -24,6 +26,7 @@ impl Plan {
         let mut plan = Self {
             values: vec![Value::Unwritten; f.slots],
             hot: vec![],
+            preserve: 0,
         };
         plan.values[..f.params].fill(Value::Stored);
         let mut reads = vec![0; f.slots];
@@ -50,6 +53,8 @@ impl Plan {
                     }
                     Step::Calc(d, ..)
                     | Step::Select(d, ..)
+                    | Step::Load(d, ..)
+                    | Step::Address(d, _)
                     | Step::Copy(d, _)
                     | Step::Call(Some(d), ..)
                     | Step::Const(d, _)
@@ -64,12 +69,61 @@ impl Plan {
         writes(&f.body, 1, &mut reads);
         plan.hot = (0..f.slots)
             .filter(|&s| {
-                matches!(plan.values[s], Value::Stored | Value::PositiveCounter)
-                    && reads[s] > if leaf { 0 } else { 1 }
+                matches!(plan.values[s], Value::Stored | Value::PositiveCounter) && reads[s] > 0
             })
             .collect();
         plan.hot.sort_by_key(|&s| std::cmp::Reverse(reads[s]));
+        plan.preserve = plan.hot.partition_point(|&s| leaf || reads[s] > 1);
         plan
+    }
+
+    // Rank by weighted cost first, then share a physical register across
+    // disjoint intervals. A caller-saved register is also safe in a non-leaf
+    // function when no call intervenes between first and last use.
+    pub fn assign<T: From<u8> + Copy>(
+        &self,
+        f: &Func,
+        volatile: &[T],
+        preserved: &[T],
+    ) -> (Vec<Option<T>>, Vec<(Slot, T)>) {
+        let mut registers = self.registers();
+        let mut saves = vec![];
+        if self.hot.is_empty() {
+            return (registers, saves);
+        }
+        let live = Liveness::new(f);
+        let mut occupied = vec![BTreeMap::<usize, usize>::new(); volatile.len() + preserved.len()];
+        for (rank, &slot) in self.hot.iter().enumerate() {
+            let (start, end) = live.range[slot];
+            let crosses = live.calls.partition_point(|&p| p < start)
+                != live.calls.partition_point(|&p| p <= end);
+            let first = if crosses { volatile.len() } else { 0 };
+            for (index, used) in occupied.iter_mut().enumerate().skip(first) {
+                if index >= volatile.len() && rank >= self.preserve {
+                    break;
+                }
+                if used
+                    .range(..=end)
+                    .next_back()
+                    .is_some_and(|(_, last)| *last >= start)
+                {
+                    continue;
+                }
+                let reg = if index < volatile.len() {
+                    volatile[index]
+                } else {
+                    let reg = preserved[index - volatile.len()];
+                    if used.is_empty() {
+                        saves.push((slot, reg));
+                    }
+                    reg
+                };
+                used.insert(start, end);
+                registers[slot] = Some(reg);
+                break;
+            }
+        }
+        (registers, saves)
     }
 
     // Parameters start defined. A second writer anywhere, even on a
@@ -80,7 +134,12 @@ impl Plan {
                 Step::Const(d, n) => (*d, Value::Literal(*n)),
                 Step::Calc(d, op, ..) => {
                     let next = match body.get(i + 1) {
-                        Some(Step::If(s, ..) | Step::Check(s) | Step::Select(_, s, ..)) => Some(*s),
+                        Some(
+                            Step::If(s, ..)
+                            | Step::Check(s)
+                            | Step::Capacity(s)
+                            | Step::Select(_, s, ..),
+                        ) => Some(*s),
                         None => test,
                         _ => None,
                     };
@@ -89,9 +148,11 @@ impl Plan {
                         && matches!(op.as_str(), "==" | "!=" | "<" | "<=" | ">" | ">=");
                     (*d, if flags { Value::Flags } else { Value::Stored })
                 }
-                Step::Copy(d, _) | Step::Call(Some(d), ..) | Step::Select(d, ..) => {
-                    (*d, Value::Stored)
-                }
+                Step::Copy(d, _)
+                | Step::Call(Some(d), ..)
+                | Step::Select(d, ..)
+                | Step::Load(d, ..)
+                | Step::Address(d, _) => (*d, Value::Stored),
                 Step::If(_, yes, no) => {
                     self.visit(yes, None, reads);
                     self.visit(no, None, reads);
@@ -182,6 +243,93 @@ impl Plan {
     }
 }
 
+// All parameters are live at entry. Flatten branches conservatively, and
+// keep a whole loop at one position so no register is reused across a back
+// edge. A call's argument reads precede the clobber and its result follows.
+struct Liveness {
+    range: Vec<(usize, usize)>,
+    calls: Vec<usize>,
+    pos: usize,
+}
+impl Liveness {
+    fn new(f: &Func) -> Self {
+        let mut live = Self {
+            range: vec![(usize::MAX, 0); f.slots],
+            calls: vec![],
+            pos: 0,
+        };
+        live.range[..f.params].fill((0, 0));
+        live.block(&f.body, false);
+        live
+    }
+    fn touch(&mut self, s: Slot) {
+        let (start, end) = &mut self.range[s];
+        *start = (*start).min(self.pos);
+        *end = self.pos;
+    }
+    fn block(&mut self, b: &Block, repeat: bool) {
+        for step in b {
+            self.pos += usize::from(!repeat);
+            match step {
+                Step::Address(s, _)
+                | Step::Const(s, _)
+                | Step::Check(s)
+                | Step::Capacity(s)
+                | Step::Return(Some(s)) => self.touch(*s),
+                Step::Copy(d, s) | Step::Store(d, s, _) | Step::Load(d, s, _) => {
+                    self.touch(*d);
+                    self.touch(*s);
+                }
+                Step::Calc(d, _, a, b) => {
+                    self.touch(*d);
+                    self.touch(*a);
+                    self.touch(*b);
+                }
+                Step::Select(d, s, a, b) => {
+                    self.touch(*d);
+                    self.touch(*s);
+                    self.touch(*a);
+                    self.touch(*b);
+                }
+                Step::If(test, yes, no) => {
+                    self.touch(*test);
+                    self.block(yes, repeat);
+                    self.block(no, repeat);
+                }
+                Step::Loop(tests, body) => {
+                    for (part, s) in tests {
+                        self.block(part, true);
+                        self.touch(*s);
+                    }
+                    self.block(body, true);
+                }
+                Step::Call(..) | Step::Number(_) | Step::Text(..) | Step::Span(..) => {
+                    match step {
+                        Step::Call(_, _, args) => {
+                            for &s in args {
+                                self.touch(s);
+                            }
+                        }
+                        Step::Number(s) => self.touch(*s),
+                        Step::Span(p, n) => {
+                            self.touch(*p);
+                            self.touch(*n);
+                        }
+                        _ => (),
+                    }
+                    self.pos += usize::from(!repeat);
+                    self.calls.push(self.pos);
+                    self.pos += usize::from(!repeat);
+                    if let Step::Call(Some(s), ..) = step {
+                        self.touch(*s);
+                    }
+                }
+                Step::Return(None) => (),
+            }
+        }
+    }
+}
+
 // Forward only to the first argument or an arithmetic operand that can
 // be consumed first. Checked addition and multiplication commute.
 fn consumes_result(next: Option<&Step>, d: Slot) -> bool {
@@ -229,6 +377,47 @@ mod tests {
         assert_eq!(plan.operands(0, 4), (0, 4));
         let regs = plan.registers::<u8>();
         assert_eq!((regs[4], regs[5]), (None, Some(0)));
+    }
+
+    #[test]
+    fn disjoint_temporaries_share_registers_across_calls() {
+        let f = Func {
+            params: 1,
+            slots: 3,
+            body: vec![
+                Step::Copy(1, 0),
+                Step::Call(None, 1, vec![1]),
+                Step::Copy(2, 0),
+                Step::Check(2),
+                Step::Return(Some(0)),
+            ],
+            ..Func::default()
+        };
+        let plan = Plan::new(&f, false);
+        let (regs, saved) = plan.assign(&f, &[10u8], &[12u8]);
+        assert_eq!(regs, vec![Some(12), Some(10), Some(10)]);
+        assert_eq!(saved, vec![(0, 12)]);
+    }
+
+    #[test]
+    fn loop_back_edges_protect_values_across_calls() {
+        let f = Func {
+            params: 1,
+            slots: 2,
+            body: vec![Step::Loop(
+                vec![(vec![], 0)],
+                vec![
+                    Step::Copy(1, 0),
+                    Step::Check(1),
+                    Step::Call(None, 1, vec![]),
+                ],
+            )],
+            ..Func::default()
+        };
+        let plan = Plan::new(&f, false);
+        let (regs, _) = plan.assign(&f, &[10u8], &[12u8, 13u8]);
+        assert_ne!(regs[0], regs[1]);
+        assert!(!regs.contains(&Some(10)));
     }
 
     #[test]

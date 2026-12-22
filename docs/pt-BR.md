@@ -4,6 +4,18 @@ A Krygo compila arquivos `.kg` para executáveis nativos e WebAssembly. O compil
 
 Baixe a [versão estável mais recente](https://github.com/Personed/Krygo/releases/latest) para **Linux x86-64**, **Windows x86-64** ou **macOS ARM64**. Confira o ZIP com o `SHA256SUMS` da release, extraia o pacote e siga o `INSTALL.txt`. O `SHA256SUMS` dentro do ZIP permite conferir o executável. O destino padrão usa `rustc` e o linker para compilar programas.
 
+## Candidata 1.3.0
+
+Compile a candidata com `cargo build --release --locked`. O executável fica em `target/release`. Use um diretório de cache novo e recompile seus programas. Os arquivos de projeto e as gravações da versão 1 continuam válidos.
+
+- Inicie `krygo check-server examples/session.kg` e digite `check` a cada edição. A resposta em JSON indica quantas funções foram verificadas. O comando `wasm` reutiliza o código intermediário quando o programa é compatível.
+- Inspecione uma gravação com `krygo trace stats sessao.ktr` e `krygo trace timeline sessao.ktr`. Para avançar por evento, use `krygo replay examples/session.kg sessao.ktr --step`. Só o replay completo valida a gravação inteira.
+- Gere um relatório com `krygo trace export sessao.ktr --redacted -o resumo.json`. O arquivo original pode conter senhas, variáveis de ambiente e cabeçalhos de autenticação. Mantenha-o em local privado.
+- Defina `KRYGO_HTTP_WORKERS=4` para atender conexões concorrentes. Os handlers continuam em ordem, com fila limitada e prazo de inatividade configurável. O [exemplo de autenticação](../examples/guard.kg) usa uma permissão específica para ler a variável de ambiente do token.
+- A biblioteca padrão ganhou datas, temporizadores, caminhos, bytes, codificações e registros estruturados. Nos geradores diretos, strings dinâmicas e listas usam uma área de 64 MiB que recupera temporários em retornos escalares e laços compatíveis. Para serviços de longa duração, consulte as [opções de runtime](backends.md).
+
+Veja o [guia da 1.3](1.3.md), os [resultados em Linux, Windows e macOS](../benchmarks/results/v1.3.0/final-check/README.md) e a [metodologia de medição](../benchmarks/scale.md).
+
 ## Krygo 1.2.0
 
 Grave uma sessão com `krygo run examples/session.kg --target host --record volta.ktr`. Verifique a estrutura com `krygo trace verify volta.ktr` e reproduza com `krygo replay examples/session.kg volta.ktr --target rust`. A inspeção com `krygo trace inspect volta.ktr` oculta os valores, mas o arquivo original contém os dados da sessão.

@@ -7,7 +7,15 @@ use crate::{
     project, Result,
 };
 use sha2::{Digest, Sha256};
-use std::{borrow::Cow, collections::HashSet, ops::Range, rc::Rc};
+use std::{borrow::Cow, collections::HashSet, ops::Range, sync::Arc};
+
+mod dependencies;
+mod parallel;
+mod session;
+use parallel::prepare;
+pub use session::{CheckedProgram, CompilerSession};
+
+const FORMAT: &[u8] = b"K9";
 
 pub enum CheckUpdate {
     Reused,
@@ -86,21 +94,29 @@ fn take<'a>(input: &mut &'a [u8], n: usize) -> Option<&'a [u8]> {
     *input = &input[n..];
     Some(result)
 }
-fn number(bytes: &mut Vec<u8>, n: usize) {
-    if n < 255 {
-        bytes.push(n as u8);
-    } else {
-        bytes.push(255);
-        bytes.extend_from_slice(&(n as u64).to_le_bytes());
+// Unsigned LEB128 for offsets, lengths and back references. Reject
+// overflows and overlong values even in an otherwise intact record.
+fn number(bytes: &mut Vec<u8>, mut n: usize) {
+    while n >= 128 {
+        bytes.push(n as u8 | 128);
+        n >>= 7;
     }
+    bytes.push(n as u8);
 }
 fn read_number(input: &mut &[u8]) -> Option<usize> {
-    match take(input, 1)?[0] {
-        255 => u64::from_le_bytes(take(input, 8)?.try_into().ok()?)
-            .try_into()
-            .ok(),
-        n => Some(n as usize),
+    let mut n = 0;
+    for shift in (0..usize::BITS).step_by(7) {
+        let byte = take(input, 1)?[0];
+        let chunk = usize::from(byte & 127);
+        if chunk > usize::MAX >> shift || (shift != 0 && byte == 0) {
+            return None;
+        }
+        n |= chunk << shift;
+        if byte < 128 {
+            return Some(n);
+        }
     }
+    None
 }
 
 // The file digest identifies the changed modules. Within each module,
@@ -109,7 +125,7 @@ fn read_number(input: &mut &[u8]) -> Option<usize> {
 struct Grid {
     files: Range<usize>,
     groups: Range<usize>,
-    width: usize,
+    direct: bool,
 }
 
 fn grids(files: &[File<'_>]) -> Vec<Grid> {
@@ -119,7 +135,7 @@ fn grids(files: &[File<'_>]) -> Vec<Grid> {
         let (mut end, mut largest, mut total) = (start, 0, 0);
         for f in &files[start..] {
             let n = f.index.spans.len();
-            if end != start && total + n > 512 {
+            if end != start && total + n > 768 {
                 break;
             }
             largest = largest.max(n);
@@ -127,21 +143,25 @@ fn grids(files: &[File<'_>]) -> Vec<Grid> {
             end += 1;
         }
         // A changed single-body file always checks its only body.
-        let (width, count) = match largest {
-            0 | 1 => (0, 0),
-            2..=8 => (0, largest),
-            n => {
-                let mut width = 2usize;
-                while width.saturating_pow(3) < n {
-                    width += 1;
-                }
-                (width, 2 * width + n.div_ceil(width * width))
+        let direct = largest <= 8;
+        let count = if largest < 2 {
+            0
+        } else if direct {
+            largest
+        } else {
+            // Each additional group pairs with every two earlier groups.
+            // Accumulate C(k, 3) without multiplying three large factors.
+            let (mut k, mut capacity) = (2usize, 0usize);
+            while capacity < largest {
+                capacity = capacity.saturating_add(k * (k - 1) / 2);
+                k += 1;
             }
+            k
         };
         grids.push(Grid {
             files: start..end,
             groups: offset..offset + count,
-            width,
+            direct,
         });
         start = end;
         offset += count;
@@ -150,28 +170,81 @@ fn grids(files: &[File<'_>]) -> Vec<Grid> {
 }
 
 impl Grid {
-    // One change touches one group on each axis. Multiple edits can
-    // add extra intersections but cannot exclude any changed body.
-    fn axes(&self, i: usize) -> [usize; 3] {
-        let w = self.width;
-        [i % w, w + i / w % w, 2 * w + i / w / w]
+    // Enumerate distinct triples a < b < c, increasing the largest
+    // coordinate last. A single edit changes exactly three groups. No
+    // other triple can be a subset of those groups. Multiple edits may
+    // recheck extra bodies, but every changed body remains selected.
+    fn next_triple() -> impl FnMut() -> [usize; 3] {
+        let (mut a, mut b, mut c) = (0, 1, 2);
+        move || {
+            let triple = [a, b, c];
+            a += 1;
+            if a == b {
+                a = 0;
+                b += 1;
+                if b == c {
+                    b = 1;
+                    c += 1;
+                }
+            }
+            triple
+        }
+    }
+
+    fn affected(&self, count: usize, prior: &[Hash], fresh: &[Hash]) -> impl Iterator<Item = bool> {
+        let dirty: Vec<_> = prior.iter().zip(fresh).map(|(a, b)| a != b).collect();
+        let direct = self.direct;
+        let mut next = Self::next_triple();
+        (0..count).map(move |i| {
+            if count == 1 {
+                true
+            } else if direct {
+                dirty[i]
+            } else {
+                let [a, b, c] = next();
+                dirty[a] && dirty[b] && dirty[c]
+            }
+        })
     }
 
     fn fingerprints(&self, files: &[File<'_>], texts: &[Cow<'_, str>]) -> Option<Vec<Hash>> {
         let mut groups = vec![Fields::new(); self.groups.len()];
+        let mut signatures = vec![None; self.groups.len()];
         for id in self.files.clone() {
             let spans = &files[id].index.spans;
             if spans.len() <= 1 {
                 continue;
             }
+            let mut next = Self::next_triple();
             for (i, span) in spans.iter().enumerate() {
-                let body = texts[id].get(span.start..span.end)?.as_bytes();
-                if self.width == 0 {
-                    groups[i].field(body);
+                let declaration = texts[id].get(span.declaration..span.end)?.as_bytes();
+                if self.direct {
+                    groups[i].field(declaration);
+                    continue;
+                }
+                // For scalar leaves the parser confirmed the name before
+                // '(' and the namespace already covers names and visibility.
+                // Remember the remaining signature separately in each group
+                // so one edit cannot invalidate unrelated groups.
+                let signature = if files[id].index.kind == SCALAR_LEAF {
+                    Some(
+                        texts[id]
+                            .get(span.declaration..span.start)?
+                            .split_once('(')?
+                            .1,
+                    )
                 } else {
-                    for group in self.axes(i) {
-                        groups[group].field(body);
-                    }
+                    None
+                };
+                for group in next() {
+                    let repeat = signature.is_some() && signature == signatures[group];
+                    signatures[group] = signature;
+                    groups[group].byte(u8::from(repeat));
+                    groups[group].field(if repeat {
+                        &declaration[span.start - span.declaration..]
+                    } else {
+                        declaration
+                    });
                 }
             }
         }
@@ -401,7 +474,7 @@ impl Index {
 struct File<'a> {
     name: Cow<'a, str>,
     digest: Hash,
-    index: Rc<Index>,
+    index: Arc<Index>,
 }
 struct Record<'a> {
     files: Vec<File<'a>>,
@@ -412,8 +485,33 @@ struct Record<'a> {
 // the body text differs. Bound the search and copy only on a later edit.
 const WINDOW: usize = 8;
 
-fn record(files: &[File<'_>], groups: &[Hash]) -> Vec<u8> {
+// An alias can change "import a" from a sibling to a::lib even if
+// every previously loaded source still exists with identical bytes.
+fn aliases(packages: &[String]) -> Hash {
+    let mut d = Fields::new();
+    for name in packages {
+        d.field(name.as_bytes());
+    }
+    d.finish()
+}
+
+fn header<'a>(packages: &[String], input: &'a [u8]) -> Option<&'a [u8]> {
+    let mut input = input.strip_prefix(FORMAT)?;
+    if read_number(&mut input)? != packages.len()
+        || (!packages.is_empty() && take(&mut input, 32)? != aliases(packages))
+    {
+        return None;
+    }
+    Some(input)
+}
+
+fn record(files: &[File<'_>], groups: &[Hash], packages: &[String]) -> Vec<u8> {
     let mut data = Vec::with_capacity(files.len() * 128 + groups.len() * 32);
+    data.extend_from_slice(FORMAT);
+    number(&mut data, packages.len());
+    if !packages.is_empty() {
+        data.extend_from_slice(&aliases(packages));
+    }
     number(&mut data, files.len());
     for f in files {
         number(&mut data, f.name.len());
@@ -445,7 +543,8 @@ fn entry<'a>(input: &mut &'a [u8]) -> Option<(&'a str, Hash)> {
     let name = std::str::from_utf8(take(input, size)?).ok()?;
     Some((name, take(input, 32)?.try_into().ok()?))
 }
-fn directory<'a>(root: &str, mut input: &'a [u8]) -> Option<Record<'a>> {
+fn directory<'a>(root: &str, packages: &[String], input: &'a [u8]) -> Option<Record<'a>> {
+    let mut input = header(packages, input)?;
     let count = read_number(&mut input)?;
     if count == 0 || count > input.len() / 33 {
         return None;
@@ -468,7 +567,7 @@ fn directory<'a>(root: &str, mut input: &'a [u8]) -> Option<Record<'a>> {
             }
             files[files.len().checked_sub(back)?].index.clone()
         } else {
-            Rc::new(Index::decode(take(&mut input, size)?)?)
+            Arc::new(Index::decode(take(&mut input, size)?)?)
         };
         files.push(File {
             name: Cow::Borrowed(name),
@@ -486,13 +585,27 @@ fn directory<'a>(root: &str, mut input: &'a [u8]) -> Option<Record<'a>> {
     Some(Record { files, groups })
 }
 
-/// Read just the directory when every file in the observed graph matches.
+/// Read the directory of a project without local package aliases.
 pub fn check_unchanged(
     root: &str,
     source: &str,
-    mut input: &[u8],
+    input: &[u8],
+    load: impl FnMut(usize, &str) -> std::result::Result<String, String>,
+) -> bool {
+    check_package_unchanged(root, source, &[], input, load)
+}
+
+/// Check the alias list and every observed source without decoding indexes.
+pub fn check_package_unchanged(
+    root: &str,
+    source: &str,
+    packages: &[String],
+    input: &[u8],
     mut load: impl FnMut(usize, &str) -> std::result::Result<String, String>,
 ) -> bool {
+    let Some(mut input) = header(packages, input) else {
+        return false;
+    };
     let Some(count) = read_number(&mut input) else {
         return false;
     };
@@ -561,6 +674,18 @@ fn body_order(m: &Module, id: usize) -> Vec<Option<usize>> {
     order.into_iter().map(|x| x.2).collect()
 }
 
+fn observe(id: usize, f: &mut File<'_>, text: &str, digest: Hash) -> Option<usize> {
+    if digest == f.digest {
+        return Some(0);
+    }
+    // An edit with identical spans can keep the shared index.
+    if f.index.len != text.len() || interface(text, &f.index.spans) != Some(f.index.interface) {
+        Arc::make_mut(&mut f.index).align(id, text)?;
+    }
+    f.digest = digest;
+    Some(1)
+}
+
 fn previous(
     root: &str,
     source: &str,
@@ -573,24 +698,31 @@ fn previous(
     let mut edits = Vec::new();
     let mut changed = 0;
     let mut bodies = 0;
+    // A previous scalar leaf has no descendants. Defer only those
+    // comparisons so a changed import list still stops old path discovery.
+    let mut leaves = Vec::new();
+    let mut bytes = 0;
     for (id, f) in files.iter_mut().enumerate() {
         let text = if id == 0 {
             Cow::Borrowed(source)
         } else {
             Cow::Owned(load(id, &f.name).ok()?)
         };
-        let digest = hash(text.as_bytes());
-        if digest != f.digest {
-            // An edit with identical spans can keep the shared index.
-            if f.index.len != text.len()
-                || interface(&text, &f.index.spans) != Some(f.index.interface)
-            {
-                Rc::make_mut(&mut f.index).align(id, &text)?;
-            }
-            f.digest = digest;
-            changed += 1;
+        if f.index.kind == SCALAR_LEAF && text.len() >= 32 * 1024 {
+            bytes += text.len();
+            leaves.push((id, f, [0; 32]));
+        } else {
+            changed += observe(id, f, &text, hash(text.as_bytes()))?;
         }
         texts.push(text);
+    }
+    parallel::for_chunks(&mut leaves, bytes >= 1024 * 1024, |items| {
+        for (id, _, digest) in items {
+            *digest = hash(texts[*id].as_bytes());
+        }
+    });
+    for (id, f, digest) in leaves {
+        changed += observe(id, f, &texts[id], digest)?;
     }
     if changed == 0 {
         return Some(CheckUpdate::Reused);
@@ -604,22 +736,16 @@ fn previous(
         }
         let fresh = grid.fingerprints(&files, &texts)?;
         let prior = &old.groups[grid.groups.clone()];
-        let dirty = |i: usize| fresh[i] != prior[i];
         groups[grid.groups.clone()].copy_from_slice(&fresh);
         for id in selected {
             let f = &files[id];
             let text = &texts[id];
             let mut pending = Vec::new();
             let before = bodies;
-            for (i, span) in f.index.spans.iter().enumerate() {
-                let affected = if f.index.spans.len() == 1 {
-                    true
-                } else if grid.width == 0 {
-                    dirty(i)
-                } else {
-                    grid.axes(i).into_iter().all(dirty)
-                };
-                if affected {
+            let affected = grid.affected(f.index.spans.len(), prior, &fresh);
+            for (i, changed) in affected.enumerate() {
+                if changed {
+                    let span = &f.index.spans[i];
                     let src = text.get(span.start..span.end)?;
                     let body = parse::isolated_body(lex::tokens(src, id).ok()?)?;
                     bodies += 1;
@@ -690,37 +816,106 @@ fn previous(
         }
     }
     Some(CheckUpdate::Checked {
-        record: record(&files, &groups),
+        record: record(&files, &groups, packages),
         checked: changed,
         bodies,
         reused: files.len() - changed,
     })
 }
 
-fn reusable(old: &[File<'_>], files: &[File<'_>], access: &project::Access) -> Option<Vec<bool>> {
-    if files.len() != old.len() {
+// Map interleaved declarations to the merged function order followed by tests.
+fn declaration_order(m: &Module, file_count: usize) -> Vec<Vec<(usize, usize, usize)>> {
+    let mut order = vec![Vec::new(); file_count];
+    for (i, f) in m.functions.iter().enumerate() {
+        let at = f.name.at;
+        if f.foreign.is_none() {
+            order[at.file].push((at.line, at.column, i));
+        }
+    }
+    for (i, (name, _)) in m.tests.iter().enumerate() {
+        let at = name.at;
+        order[at.file].push((at.line, at.column, m.functions.len() + i));
+    }
+    for items in &mut order {
+        items.sort_unstable();
+    }
+    order
+}
+
+fn reusable(
+    old: &Record<'_>,
+    new: &Record<'_>,
+    m: &Module,
+    access: &project::Access,
+) -> Option<Vec<bool>> {
+    let files = &new.files;
+    if files.len() != old.files.len() {
         return None;
     }
-    let mut dirty = vec![false; files.len()];
-    for (id, (a, b)) in files.iter().zip(old).enumerate() {
-        if a.name != b.name || a.index.namespace != b.index.namespace {
+    let mut changed_files = Vec::with_capacity(files.len());
+    for (a, b) in files.iter().zip(&old.files) {
+        if a.name != b.name
+            || a.index.namespace != b.index.namespace
+            || a.index.spans.len() != b.index.spans.len()
+        {
             return None;
         }
-        dirty[id] = a.index.interface != b.index.interface;
+        changed_files.push(a.index.interface != b.index.interface);
     }
-    access.invalidate_importers(&mut dirty);
-    Some(
-        files
+    let order = declaration_order(m, files.len());
+    let mut skip = vec![true; m.functions.len() + m.tests.len()];
+    let mut changed = vec![false; m.functions.len()];
+    for grid in grids(files) {
+        let before = &old.groups[grid.groups.clone()];
+        let after = &new.groups[grid.groups.clone()];
+        for id in grid.files.clone() {
+            if old.files[id].digest == files[id].digest {
+                continue;
+            }
+            let items = &order[id];
+            for (&(_, _, body), affected) in
+                items.iter().zip(grid.affected(items.len(), before, after))
+            {
+                if affected {
+                    skip[body] = false;
+                    if body < changed.len() && changed_files[id] {
+                        changed[body] = true;
+                    }
+                }
+            }
+        }
+    }
+    if changed.iter().any(|c| *c) {
+        access.invalidate_importers(&mut changed_files);
+        let deps = dependencies::Dependencies {
+            access,
+            changed: &changed,
+        };
+        let bodies = m
+            .functions
             .iter()
-            .zip(old)
-            .zip(dirty)
-            .map(|((a, b), d)| !d && a.digest == b.digest)
-            .collect(),
-    )
+            .map(|f| (f.name.at, &f.body))
+            .chain(m.tests.iter().map(|(name, block)| (name.at, block)));
+        for (reusable, (at, block)) in skip.iter_mut().zip(bodies) {
+            if *reusable && changed_files[at.file] && deps.block(block) {
+                *reusable = false;
+            }
+        }
+    }
+    Some(skip)
+}
+
+struct Prepared<'s> {
+    texts: Vec<Cow<'s, str>>,
+    module: Module,
+    access: project::Access,
+    next: Record<'static>,
+    skip: Vec<bool>,
 }
 
 /// A failed speculative check always takes the ordinary path, preserving
-/// source order and original diagnostic positions.
+/// source order and original diagnostic positions. The record is bound
+/// to the entry name and package alias list.
 pub fn check_incremental(
     root: &str,
     source: &str,
@@ -728,70 +923,35 @@ pub fn check_incremental(
     mut load: impl FnMut(usize, &str) -> std::result::Result<String, String>,
     prior: Option<&[u8]>,
 ) -> Result<CheckUpdate> {
-    let saved = prior.and_then(|data| directory(root, data));
+    let saved = prior.and_then(|data| directory(root, packages, data));
     if let Some(hit) = saved
         .as_ref()
         .and_then(|r| previous(root, source, packages, &mut load, r))
     {
         return Ok(hit);
     }
-    let old = saved.as_ref().map(|r| &r.files);
-    let capacity = old.map_or(1, Vec::len);
-    let mut files = Vec::with_capacity(capacity);
-    let mut texts = Vec::with_capacity(capacity);
-    let (m, access) = project::collect_with(root, packages, &mut |id, name, at| {
-        let text = if id == 0 {
-            Cow::Borrowed(source)
-        } else {
-            Cow::Owned(
-                load(id, name)
-                    .map_err(|msg| at.error("E080", format!("cannot import '{name}': {msg}")))?,
-            )
-        };
-        let digest = hash(text.as_bytes());
-        let found = old
-            .as_ref()
-            .and_then(|items| items.get(id))
-            .filter(|f| f.digest == digest && f.name == name);
-        let (module, index) = if let Some(f) = found {
-            (parse::module(lex::tokens(&text, id)?)?, f.index.clone())
-        } else {
-            let mut spans = Vec::new();
-            let m = parse::parse(lex::tokens(&text, id)?, None, Some(&mut spans))?;
-            let index = Index::new(&text, spans, &m);
-            (m, Rc::new(index))
-        };
-        texts.push(text);
-        files.push(File {
-            name: Cow::Owned(name.to_owned()),
-            digest,
-            index,
-        });
-        Ok(module)
-    })?;
-    let skip = old
-        .as_ref()
-        .and_then(|prev| reusable(prev, &files, &access))
-        .unwrap_or_default();
-    let table = check::Symbols::collect(&m, access, crate::Target::Check)?;
-    check::validate_selected(&m, &table, &skip)?;
-    let checked = |at: crate::Pos| !skip.get(at.file).copied().unwrap_or(false);
-    let bodies = m
+    let Prepared {
+        module,
+        access,
+        next,
+        skip,
+        ..
+    } = prepare(root, source, packages, &mut load, saved.as_ref())?;
+    let table = check::Symbols::collect(&module, access, crate::Target::Check)?;
+    check::validate_selected(&module, &table, &skip)?;
+    let checked = |i| skip.get(i) != Some(&true);
+    let bodies = module
         .functions
         .iter()
-        .filter(|f| f.foreign.is_none() && checked(f.name.at))
+        .enumerate()
+        .filter(|(i, f)| f.foreign.is_none() && checked(*i))
         .count()
-        + m.tests.iter().filter(|(n, _)| checked(n.at)).count();
-    let mut groups = Vec::new();
-    for grid in grids(&files) {
-        groups.extend(
-            grid.fingerprints(&files, &texts)
-                .expect("parser-confirmed body spans"),
-        );
-    }
+        + (0..module.tests.len())
+            .filter(|i| checked(module.functions.len() + i))
+            .count();
     Ok(CheckUpdate::Checked {
-        record: record(&files, &groups),
-        checked: files.len(),
+        record: record(&next.files, &next.groups, packages),
+        checked: next.files.len(),
         bodies,
         reused: 0,
     })
@@ -800,6 +960,60 @@ pub fn check_incremental(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn compact_groups_isolate_single_edits_to_signatures_and_bodies() {
+        // 24 groups have 2,024 distinct triples. Include the boundaries
+        // where adding one declaration needs another group.
+        for (n, expected) in [
+            (1, 0),
+            (8, 8),
+            (9, 5),
+            (256, 13),
+            (1936, 24),
+            (2024, 24),
+            (2025, 25),
+        ] {
+            let src: String = (0..n)
+                .map(|i| format!("fn f{i}()->Int{{return 0}}\n"))
+                .collect();
+            let mut spans = Vec::new();
+            let m = parse::parse(lex::tokens(&src, 0).unwrap(), None, Some(&mut spans)).unwrap();
+            let files = [File {
+                name: Cow::Borrowed("main"),
+                digest: hash(src.as_bytes()),
+                index: Arc::new(Index::new(&src, spans, &m)),
+            }];
+            let grid = grids(&files).pop().unwrap();
+            assert_eq!(grid.groups.len(), expected);
+            let run = |s: &str| grid.fingerprints(&files, &[Cow::Borrowed(s)]).unwrap();
+            let prior = run(&src);
+            for i in [0, n / 2, n - 1] {
+                let span = files[0].index.spans[i];
+                for offset in [span.start - 1, span.end - 2] {
+                    let mut edited = src.clone();
+                    edited.replace_range(offset..offset + 1, "1");
+                    let fresh = run(&edited);
+                    let affected: Vec<_> = grid
+                        .affected(n, &prior, &fresh)
+                        .enumerate()
+                        .filter_map(|(j, hit)| hit.then_some(j))
+                        .collect();
+                    assert_eq!(affected, [i]);
+                }
+            }
+            if n > 1 {
+                let mut edited = src.clone();
+                for i in [0, n - 1] {
+                    let end = files[0].index.spans[i].end;
+                    edited.replace_range(end - 2..end - 1, "2");
+                }
+                let fresh = run(&edited);
+                let hits: Vec<_> = grid.affected(n, &prior, &fresh).collect();
+                assert!(hits[0] && hits[n - 1]);
+            }
+        }
+    }
 
     #[test]
     fn buffered_fields_preserve_cache_encoding_across_flushes() {
@@ -848,21 +1062,24 @@ mod tests {
         let source = "fn a()->Int{return 1}";
         let mut spans = Vec::new();
         let m = parse::parse(lex::tokens(source, 0).unwrap(), None, Some(&mut spans)).unwrap();
-        let index = Rc::new(Index::new(source, spans, &m));
+        let index = Arc::new(Index::new(source, spans, &m));
         let files = ["root", "sibling"].map(|name| File {
             name: Cow::Borrowed(name),
             digest: hash(source.as_bytes()),
             index: index.clone(),
         });
-        let mut bytes = record(&files, &[]);
-        let decoded = directory("root", &bytes).unwrap();
-        assert!(Rc::ptr_eq(&decoded.files[0].index, &decoded.files[1].index));
+        let mut bytes = record(&files, &[], &[]);
+        let decoded = directory("root", &[], &bytes).unwrap();
+        assert!(Arc::ptr_eq(
+            &decoded.files[0].index,
+            &decoded.files[1].index
+        ));
         for end in 0..bytes.len() {
-            assert!(directory("root", &bytes[..end]).is_none());
+            assert!(directory("root", &[], &bytes[..end]).is_none());
         }
         for back in [0, 2, 9, 255] {
             *bytes.last_mut().unwrap() = back;
-            assert!(directory("root", &bytes).is_none());
+            assert!(directory("root", &[], &bytes).is_none());
         }
     }
 }

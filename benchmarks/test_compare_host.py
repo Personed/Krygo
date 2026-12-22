@@ -3,6 +3,7 @@ from pathlib import Path
 import hashlib
 import subprocess
 import unittest
+import sys
 from unittest.mock import patch
 
 import compare_host as host
@@ -12,6 +13,13 @@ class HostComparison(unittest.TestCase):
     def test_focused_rust_cases_include_the_same_championship(self):
         self.assertEqual(host.RUST_CASES, {**host.WORKLOADS, "vertice": host.vertice.TRANSCRIPT})
         self.assertNotIn("vertice", host.WORKLOADS)
+
+    def test_focused_host_cases_reject_other_suite_options(self):
+        for option in (["--rust-cases", "gc"], ["--large-lists"], ["--with-rust"], ["--with-vertice"]):
+            argv = ["compare_host.py", "--baseline", ".", "--host-cases", "gc", *option]
+            with patch.object(sys, "argv", argv), patch("sys.stderr"), self.assertRaises(SystemExit) as raised:
+                host.main()
+            self.assertEqual(raised.exception.code, 2)
 
     def test_championship_matches_fixed_180_seasons(self):
         data = host.vertice.championship()

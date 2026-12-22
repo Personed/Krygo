@@ -11,9 +11,7 @@ impl Context<'_> {
         let symbol = self.table.access.resolve(n.at, &n.text)?;
         let f = self
             .table
-            .functions
-            .iter()
-            .find(|f| f.name == symbol)
+            .function(&symbol)
             .ok_or_else(|| arg.at.error("E090", "expected an accessible function"))?;
         if !f.generics.is_empty() || f.params.len() != params || f.result == Ty::Unit {
             return Err(n.at.error(
@@ -47,12 +45,7 @@ impl Context<'_> {
                         .at
                         .error("E090", "spawn expects a call to a pure Krygo function"));
                 };
-                let callee = self
-                    .table
-                    .functions
-                    .iter()
-                    .find(|f| f.name == name)
-                    .unwrap();
+                let callee = self.table.function(&name).unwrap();
                 if !callee.effects.is_empty() || work.ty == Ty::Unit {
                     return Err(n
                         .at
@@ -91,12 +84,14 @@ impl Context<'_> {
                     Kind::ParallelMap(Box::new(input), f.name),
                 ))
             }
-            "task::batch" | "task::try_map" => {
-                arity(n, 3, args.len())?;
-                let f = self.callback(&args[2].1, 1)?;
+            "task::batch" | "task::try_map" | "task::batch_until" | "task::batch_timeout" => {
+                let timed = path == "task::batch_timeout";
+                arity(n, if timed { 4 } else { 3 }, args.len())?;
+                let worker = &args.last().unwrap().1;
+                let f = self.callback(worker, 1)?;
                 for effect in f.effects {
                     if !matches!(effect, Effect::Clock | Effect::FileRead | Effect::Network) {
-                        return Err(args[2].1.at.error(
+                        return Err(worker.at.error(
                             "E090",
                             "batch workers may only use Clock, FileRead and Network",
                         ));
@@ -106,21 +101,40 @@ impl Context<'_> {
                 let input =
                     self.expr(&args[0].1, Some(&Ty::List(Box::new(f.params[0].1.clone()))))?;
                 let limit = self.expr(&args[1].1, Some(&Ty::Int))?;
-                let fallible = path == "task::try_map";
-                let result = if fallible {
-                    let types = f.result.as_named("Result").ok_or_else(|| {
-                        args[2]
-                            .1
-                            .at
-                            .error("E090", "try_map expects a worker returning Result<T, E>")
-                    })?;
-                    Ty::result(Ty::List(Box::new(types[0].clone())), types[1].clone())
-                } else {
-                    Ty::List(Box::new(f.result))
+                let list = |ty| Ty::List(Box::new(ty));
+                let (result, mode) = match path {
+                    "task::try_map" => {
+                        let types = f.result.as_named("Result").ok_or_else(|| {
+                            worker
+                                .at
+                                .error("E090", "try_map expects a worker returning Result<T, E>")
+                        })?;
+                        (
+                            Ty::result(list(types[0].clone()), types[1].clone()),
+                            BatchMode::TryMap,
+                        )
+                    }
+                    "task::batch_until" => {
+                        let types = f.result.as_named("Option").ok_or_else(|| {
+                            worker
+                                .at
+                                .error("E090", "batch_until expects a worker returning Option<T>")
+                        })?;
+                        (Ty::option(list(types[0].clone())), BatchMode::Until)
+                    }
+                    "task::batch_timeout" => {
+                        self.effect(n, Effect::Clock)?;
+                        let timeout = self.expr(&args[2].1, Some(&Ty::Int))?;
+                        (
+                            Ty::result(list(f.result), Ty::Text),
+                            BatchMode::Timeout(Box::new(timeout)),
+                        )
+                    }
+                    _ => (list(f.result), BatchMode::All),
                 };
                 Ok((
                     result,
-                    Kind::Batch(Box::new(input), Box::new(limit), f.name, fallible),
+                    Kind::Batch(Box::new(input), Box::new(limit), f.name, mode),
                 ))
             }
             "http::serve" | "http::serve_keep_alive" | "http::serve_stream" => {
@@ -144,6 +158,9 @@ impl Context<'_> {
                 {
                     return Err(args[2].1.at.error("E091","expected a handler (HttpRequest) -> HttpReply or HttpResponse without Listen"));
                 }
+                // Both HTTP control operations require Clock; the checker
+                // propagates effects through every call in the handler.
+                let control = f.effects.contains(&Effect::Clock);
                 for e in f.effects {
                     self.effect(n, e)?
                 }
@@ -158,6 +175,7 @@ impl Context<'_> {
                             "http::serve_keep_alive" => "Persistent",
                             _ => "Once",
                         },
+                        control,
                     ),
                 ))
             }

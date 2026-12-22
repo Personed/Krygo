@@ -172,14 +172,18 @@ fn rust_sources_follow_transitive_standard_imports() {
     for symbol in ["fn grant_root(", "fn http_origin(", "fn configure("] {
         assert!(minimal.contains(symbol), "{symbol}");
     }
+    assert!(minimal.contains("const ENV_GRANTS: bool = false;"));
+    assert!(!minimal.contains("fn request_origin("));
     let app = krygo::compile_project("", "import lib fn main() { lib::go() }", Target::Application, |path| {
         Ok(match path {
             "lib" => "import helper pub fn go() { helper::run() }",
-            "helper" => "import std::json as j import std::http as h import std::fs as f pub fn run() { assert(j::parse(\"null\").is_ok()) }",
+            "helper" => "import std::json as j import std::http as h import std::fs as f import std::env pub fn run() { assert(j::parse(\"null\").is_ok()) }",
             _ => panic!("unexpected module {path}"),
         }.into())
     }).unwrap();
     for symbol in [
+        "const ENV_GRANTS: bool = true;",
+        "fn request_origin(",
         "enum Data_Json",
         "struct Data_HttpRequest",
         "struct Data_HttpReply",

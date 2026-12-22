@@ -22,7 +22,9 @@ impl Runtime {
         if matches!(*self.trace.borrow(), Trace::Live) {
             read()
         } else {
-            self.event("in", read)
+            let value = self.event("in", read);
+            self.completed();
+            value
         }
     }
 

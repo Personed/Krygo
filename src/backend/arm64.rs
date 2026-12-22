@@ -2,9 +2,9 @@
 //! arguments, x0 for the result, and a 16-byte aligned stack. Never use x18.
 use super::*;
 
-const EXIT: u32 = ASSERT - 1;
-const SYS_WRITE: u32 = ASSERT - 2;
-const ERRNO: u32 = ASSERT - 3;
+const EXIT: u32 = LIMIT - 1;
+const SYS_WRITE: u32 = LIMIT - 2;
+const ERRNO: u32 = LIMIT - 3;
 
 #[derive(Default)]
 struct Code {
@@ -288,14 +288,61 @@ impl Code {
                         self.patch_zero(exit);
                     }
                 }
-                Step::Check(s) => {
+                Step::Address(d, address) => {
+                    let id = if matches!(address, Address::Arena) {
+                        ARENA
+                    } else {
+                        DATA
+                    };
+                    self.reference(id, 0); // adrp/add into x1
+                    self.emit(0);
+                    if let Address::Literal(offset) = address {
+                        self.constant(2, *offset as u64);
+                        self.emit(0x8b020021); // add x1,x1,x2
+                    }
+                    self.save(*d, 1);
+                }
+                Step::Load(d, ptr, width) => {
+                    let base = self.operand(0, *ptr);
+                    let r = self.registers[*d].unwrap_or(0);
+                    let op = match width {
+                        Width::Byte => 0x39400000, // ldrb
+                        Width::Word => 0xf9400000,
+                    };
+                    self.emit(op | (base << 5) | r);
+                    self.save(*d, r);
+                }
+                Step::Store(ptr, value, width) => {
+                    let base = self.operand(0, *ptr);
+                    let r = self.operand(1, *value);
+                    let op = match width {
+                        Width::Byte => 0x39000000, // strb
+                        Width::Word => 0xf9000000,
+                    };
+                    self.emit(op | (base << 5) | r);
+                }
+                Step::Span(ptr, len) => {
+                    self.load(1, *ptr);
+                    self.load(2, *len);
+                    self.constant(0, 1);
+                    self.emit(0xb4000042); // cbz x2,+8
+                    self.call(WRITE);
+                }
+                Step::Check(s) | Step::Capacity(s) => {
                     if let Some(cond) = self.flags.take() {
                         self.emit(0x54000040 | cond);
                     } else {
                         let r = self.operand(0, *s);
                         self.emit(0xb5000040 | r);
                     }
-                    self.reference(ASSERT, 0x14000000);
+                    self.reference(
+                        if matches!(step, Step::Check(_)) {
+                            ASSERT
+                        } else {
+                            LIMIT
+                        },
+                        0x14000000,
+                    );
                 }
                 Step::Text(offset, len) => self.text(1, *offset, *len),
                 Step::Number(s) => {
@@ -338,18 +385,14 @@ impl Code {
             size -= chunk;
         }
         // Reserve x0..x5 for arguments and scratch, x8 for large frames.
-        c.registers = c.plan.registers();
-        let mut hot = std::mem::take(&mut c.plan.hot).into_iter();
-        if leaf {
-            for r in [6, 7, 9, 10, 11, 12, 13, 14, 15, 16, 17] {
-                let Some(s) = hot.next() else { break };
-                c.registers[s] = Some(r);
-            }
-        }
-        for (slot, r) in hot.zip(19..=28) {
+        (c.registers, c.saved) = c.plan.assign(
+            f,
+            &[6, 7, 9, 10, 11, 12, 13, 14, 15, 16, 17],
+            &[19, 20, 21, 22, 23, 24, 25, 26, 27, 28],
+        );
+        for i in 0..c.saved.len() {
+            let (slot, r) = c.saved[i];
             c.frame(slot, r, false);
-            c.registers[slot] = Some(r);
-            c.saved.push((slot, r));
         }
         for slot in 0..f.params {
             c.save(slot, slot as u32);
@@ -469,7 +512,7 @@ pub(super) fn encode(unit: &Unit, cache: &mut dyn CodeCache) -> Result<Vec<u8>> 
         if f.slots > 1 << 21 {
             return Err(too_large());
         }
-        let part = fragment("arm64v3", f, unit.functions.len(), cache, || {
+        let part = fragment("arm64v5", f, unit.functions.len(), cache, || {
             Code::function(f)
         });
         let base = c.pos();
@@ -487,6 +530,7 @@ pub(super) fn encode(unit: &Unit, cache: &mut dyn CodeCache) -> Result<Vec<u8>> 
         b"krygo: integer overflow or division by zero\n",
     );
     let assertion = c.trap(&mut literals, b"krygo: assertion failed\n");
+    let limit = unit.arena.then(|| c.trap(&mut literals, LIMIT_MESSAGE));
     let stubs = c.pos();
     for index in 0..3 {
         c.emit(0);
@@ -502,8 +546,13 @@ pub(super) fn encode(unit: &Unit, cache: &mut dyn CodeCache) -> Result<Vec<u8>> 
     }
     for (at, id) in std::mem::take(&mut c.part.refs) {
         let dst = match id {
-            DATA => {
-                let address = macho::START + c.pos();
+            LIMIT => limit.unwrap(),
+            DATA | ARENA => {
+                let address = if id == ARENA {
+                    got + macho::PAGE
+                } else {
+                    macho::START + c.pos()
+                };
                 c.page(at, 1, address);
                 c.set(at + 4, 0x91000021 | ((address as u32 & 4095) << 10));
                 continue;
@@ -519,5 +568,5 @@ pub(super) fn encode(unit: &Unit, cache: &mut dyn CodeCache) -> Result<Vec<u8>> 
         };
         c.branch(at, dst, c.part.bytes[at + 3] == 0x94);
     }
-    Ok(macho::executable(&c.part.bytes, &literals))
+    Ok(macho::executable(&c.part.bytes, &literals, unit.arena))
 }

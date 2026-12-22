@@ -4,8 +4,15 @@ const path = require('node:path');
 const { execFile } = require('node:child_process');
 
 const modules = {
-    task: ['spawn', 'join', 'map', 'batch', 'try_map', 'cancel', 'cancelled'],
-    http: ['get', 'post', 'serve', 'serve_keep_alive', 'serve_stream', 'json', 'html', 'text'],
+    task: ['spawn', 'join', 'map', 'batch', 'try_map', 'batch_timeout', 'batch_until', 'cancel', 'cancelled'],
+    http: ['get', 'post', 'serve', 'serve_keep_alive', 'serve_stream', 'json', 'html', 'text',
+        'route', 'bearer', 'cancelled', 'shutdown'],
+    env: ['get'],
+    time: ['now_ms', 'sleep_ms', 'seconds', 'minutes', 'iso8601'],
+    path: ['join', 'normalize', 'parent', 'file_name', 'extension'],
+    bytes: ['read', 'write', 'length'],
+    encoding: ['to_hex', 'from_hex', 'to_base64', 'from_base64', 'to_utf8', 'from_utf8'],
+    log: ['info', 'warn', 'error'],
     json: ['parse', 'stringify', 'field', 'at', 'as_int', 'as_float', 'as_string', 'as_bool'],
     text: ['upper', 'lower', 'starts_with', 'ends_with', 'contains', 'replace', 'join', 'lines'],
     math: ['abs', 'min', 'max', 'clamp', 'sqrt'],

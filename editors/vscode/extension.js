@@ -32,16 +32,21 @@ function activate(context) {
 
     const openFiles=()=>new Map(vscode.workspace.textDocuments.filter(isKrygo).map(d=>[d.fileName,d.getText()]));
     const scheduleAll=doc=>{if(isKrygo(doc))vscode.workspace.textDocuments.forEach(d=>schedule(d))};
-    subscriptions.push(vscode.commands.registerCommand('krygo.trace',async resource=>{
+    async function recording(resource, timeline) {
         if (!vscode.workspace.isTrusted) return;
         const uri=resource|| (await vscode.window.showOpenDialog({canSelectMany:false,filters:{'Krygo recording':['ktr']}}))?.[0];
         if (!uri||uri.scheme!=='file') return;
         try {
+            if (timeline) return await require('./timeline').show(vscode, binary({uri}), uri.fsPath);
             const content=await invoke(binary({uri}),['trace','inspect',uri.fsPath],path.dirname(uri.fsPath));
             const doc=await vscode.workspace.openTextDocument({language:'plaintext',content});
             await vscode.window.showTextDocument(doc,{preview:true});
         } catch(error){vscode.window.showErrorMessage(error.message);}
-    }));
+    }
+    subscriptions.push(
+        vscode.commands.registerCommand('krygo.trace', resource => recording(resource, false)),
+        vscode.commands.registerCommand('krygo.timeline', resource => recording(resource, true))
+    );
     function refresh() {
         diagnostics.clear();
         for (const { uri, item } of results.values()) {

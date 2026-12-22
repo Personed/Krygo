@@ -135,6 +135,8 @@ impl Context<'_> {
                     | "task::map"
                     | "task::batch"
                     | "task::try_map"
+                    | "task::batch_until"
+                    | "task::batch_timeout"
                     | "http::serve"
                     | "http::serve_keep_alive"
                     | "http::serve_stream"
@@ -195,7 +197,7 @@ impl Context<'_> {
             return Ok((ty, Kind::Record(labels.into_iter().zip(values).collect())));
         }
         positional(args)?;
-        if let Some(f) = self.table.functions.iter().find(|f| f.name == name) {
+        if let Some(f) = self.table.function(name) {
             arity(n, f.params.len(), args.len())?;
             for effect in &f.effects {
                 self.effect(n, *effect)?;

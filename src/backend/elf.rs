@@ -1,30 +1,46 @@
 //! ELF64 little-endian images for Linux x86-64. Direct executables have
-//! one immutable load segment, a non-executable stack and no interpreter.
+//! immutable code, optional zero-fill storage and a non-executable stack.
 use super::*;
 use std::fmt::Write;
 const BASE: u64 = 0x400000;
 
-fn elf_header(executable: bool, section_offset: u64) -> Vec<u8> {
+fn elf_header(executable: bool, section_offset: u64, arena: bool) -> Vec<u8> {
     let mut out = b"\x7fELF\x02\x01\x01\0\0\0\0\0\0\0\0\0".to_vec();
     out.extend([if executable { 2 } else { 1 }, 0, 62, 0, 1, 0, 0, 0]);
-    let entry = if executable { BASE + 64 + 2 * 56 } else { 0 };
+    let count = 2 + u8::from(arena);
+    let entry = if executable {
+        BASE + 64 + u64::from(count) * 56
+    } else {
+        0
+    };
     out.extend(entry.to_le_bytes());
     out.extend((if executable { 64u64 } else { 0 }).to_le_bytes());
     out.extend(section_offset.to_le_bytes());
     out.extend([0, 0, 0, 0, 64, 0]);
     if executable {
-        out.extend([56, 0, 2, 0, 0, 0, 0, 0, 0, 0]);
+        out.extend([56, 0, count, 0, 0, 0, 0, 0, 0, 0]);
     } else {
         out.extend([0, 0, 0, 0, 64, 0, 7, 0, 5, 0]);
     }
     out
 }
-pub(super) fn executable(text: &[u8]) -> Vec<u8> {
-    let mut out = elf_header(true, 0);
-    let size = 176 + text.len() as u64;
+const WITH_ARENA: usize = 64 + 3 * 56;
+pub(super) fn arena(size: usize) -> usize {
+    (WITH_ARENA + size).next_multiple_of(4096) - WITH_ARENA
+}
+pub(super) fn executable(text: &[u8], has_arena: bool) -> Vec<u8> {
+    let mut out = elf_header(true, 0, has_arena);
+    let size = (if has_arena { WITH_ARENA } else { 176 } + text.len()) as u64;
     out.extend([1, 0, 0, 0, 5, 0, 0, 0]); // PT_LOAD, PF_R | PF_X
     for field in [0, BASE, BASE, size, size, 4096] {
         out.extend(field.to_le_bytes());
+    }
+    if has_arena {
+        let address = BASE + (WITH_ARENA + arena(text.len())) as u64;
+        out.extend([1, 0, 0, 0, 6, 0, 0, 0]); // PT_LOAD, PF_R | PF_W
+        for field in [0, address, address, 0, ARENA_SIZE as u64, 4096] {
+            out.extend(field.to_le_bytes());
+        }
     }
     out.extend([0x51, 0xe5, 0x74, 0x64, 6, 0, 0, 0]); // PT_GNU_STACK, PF_R | PF_W
     out.extend([0; 48]);
@@ -140,7 +156,7 @@ pub(super) fn object(
             data: &[],
         },
     ];
-    let mut out = elf_header(false, 64);
+    let mut out = elf_header(false, 64, false);
     out.resize(64 + 7 * 64, 0);
     for (index, s) in sections.iter().enumerate() {
         let alignment = s.align as usize;

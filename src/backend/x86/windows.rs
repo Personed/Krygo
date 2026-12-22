@@ -2,9 +2,9 @@
 //! convention. Only the entry point and the kernel32 bridge use the Win64 ABI.
 use super::*;
 
-const EXIT: u32 = ASSERT - 1;
-const HANDLE: u32 = ASSERT - 2;
-const FILE: u32 = ASSERT - 3;
+const EXIT: u32 = LIMIT - 1;
+const HANDLE: u32 = LIMIT - 2;
+const FILE: u32 = LIMIT - 3;
 const TEXT: usize = 4096;
 const IAT: usize = 72;
 
@@ -77,6 +77,7 @@ pub(super) fn link(mut c: Code, unit: &Unit, layout: &[(usize, usize)]) -> Resul
         b"krygo: integer overflow or division by zero\n",
     );
     let assertion = trap(&mut c, write, b"krygo: assertion failed\n");
+    let limit = unit.arena.then(|| trap(&mut c, write, LIMIT_MESSAGE));
     let data = c.b.len();
     c.emit(&unit.text);
     if c.b.len() > i32::MAX as usize - 16384 {
@@ -92,6 +93,8 @@ pub(super) fn link(mut c: Code, unit: &Unit, layout: &[(usize, usize)]) -> Resul
         let target = match id {
             EXIT | HANDLE | FILE => imports + IAT + 8 * (EXIT - id) as usize,
             DATA => data,
+            ARENA => imports + 8192,
+            LIMIT => limit.unwrap(),
             WRITE => stdout,
             NUMBER => number.unwrap(),
             ARITH => arith,
@@ -100,26 +103,29 @@ pub(super) fn link(mut c: Code, unit: &Unit, layout: &[(usize, usize)]) -> Resul
         };
         c.patch(at, target);
     }
-    Ok(image(&c.b, TEXT + imports))
+    Ok(image(&c.b, TEXT + imports, unit.arena))
 }
 
 fn put(buf: &mut [u8], at: usize, value: usize) {
     buf[at..at + 4].copy_from_slice(&(value as u32).to_le_bytes());
 }
 
-fn image(code: &[u8], idata: usize) -> Vec<u8> {
+fn image(code: &[u8], idata: usize, arena: bool) -> Vec<u8> {
+    let start = if arena { 1024 } else { 512 };
+    let zero_fill = if arena { ARENA_SIZE } else { 0 };
     let reloc = idata + 4096;
     let raw = code.len().next_multiple_of(512);
-    let mut out = vec![0; 512 + raw + 1024];
+    let mut out = vec![0; start + raw + 1024];
     out[..2].copy_from_slice(b"MZ");
     put(&mut out, 60, 128);
     out[128..132].copy_from_slice(b"PE\0\0");
-    put(&mut out, 132, 0x00038664); // three sections, AMD64
+    put(&mut out, 132, if arena { 0x00048664 } else { 0x00038664 }); // AMD64
     put(&mut out, 148, 0x002200f0); // executable, large addresses, 240-byte header
     let h = &mut out[152..392];
     put(h, 0, 0x000e020b); // PE32+
     put(h, 4, raw);
     put(h, 8, 1024);
+    put(h, 12, zero_fill);
     put(h, 16, TEXT);
     put(h, 20, TEXT);
     h[24..32].copy_from_slice(&0x140000000u64.to_le_bytes());
@@ -127,8 +133,8 @@ fn image(code: &[u8], idata: usize) -> Vec<u8> {
     put(h, 36, 512);
     put(h, 40, 6);
     put(h, 48, 6);
-    put(h, 56, reloc + 4096);
-    put(h, 60, 512);
+    put(h, 56, reloc + 4096 + zero_fill);
+    put(h, 60, start);
     put(h, 68, 0x01600003); // high entropy, ASLR, NX, console
     put(h, 72, 8 << 20);
     put(h, 80, 4096);
@@ -140,9 +146,9 @@ fn image(code: &[u8], idata: usize) -> Vec<u8> {
         put(h, 116 + index * 8, size);
     }
     for (i, (name, va, size, offset, flags)) in [
-        (".text", TEXT, code.len(), 512, 0x60000020),
-        (".idata", idata, 512, 512 + raw, 0xc0000040),
-        (".reloc", reloc, 12, 1024 + raw, 0x42000040),
+        (".text", TEXT, code.len(), start, 0x60000020),
+        (".idata", idata, 512, start + raw, 0xc0000040),
+        (".reloc", reloc, 12, start + 512 + raw, 0x42000040),
     ]
     .iter()
     .enumerate()
@@ -155,8 +161,15 @@ fn image(code: &[u8], idata: usize) -> Vec<u8> {
         put(s, 20, *offset);
         put(s, 36, *flags);
     }
-    out[512..512 + code.len()].copy_from_slice(code);
-    let d = &mut out[512 + raw..];
+    if arena {
+        let s = &mut out[392 + 3 * 40..];
+        s[..4].copy_from_slice(b".bss");
+        put(s, 8, zero_fill);
+        put(s, 12, reloc + 4096);
+        put(s, 36, 0xc0000080); // read/write, uninitialized
+    }
+    out[start..start + code.len()].copy_from_slice(code);
+    let d = &mut out[start + raw..];
     // One import descriptor, null descriptor, lookup and address tables.
     put(d, 0, idata + 40);
     put(d, 12, idata + 104);

@@ -8,7 +8,7 @@ Open a `.kg` file to activate Krygo. Install the [Krygo compiler](https://github
 - Use hover for `///` documentation, signature hints inside calls, Find All References and Rename Symbol. Review effect quick fixes, auto-imports, inlay hints and checked declaration refactors. [Language service details](../../docs/1.2.md).
 - **Go to Definition** (F12) follows local variables, package imports, aliases, public functions, types and qualified enum variants. It uses the current buffer and saved dependencies.
 - **Format Document** uses `krygo fmt --stdin`. Set `"editor.defaultFormatter": "personed.krygo"` in your `[krygo]` settings to format on save.
-- Use **Krygo: Inspect Recording (Redacted)** to read event names and sizes without printing values. Keep the original recording private.
+- Right-click a `.ktr` file and select **Krygo: View Recording Timeline (Redacted)** with Krygo 1.3 or newer. Compare event counts by kind, find recorded errors and jump to an event number. **Krygo: Inspect Recording (Redacted)** opens the plain text list. Both commands keep values hidden. Treat the original recording as private.
 
 - **Problems** shows the first compiler error as you edit. Checks include unsaved edits to the active file and imported modules. Disable automatic checks with `krygo.diagnostics`.
 - Type `std::` to list modules, then use `task::` or an imported alias to list its functions. The Outline lists functions, records, enums and tests.
@@ -18,7 +18,7 @@ Open a `.kg` file to activate Krygo. Install the [Krygo compiler](https://github
 
 ## Install a local VSIX
 
-Use the `krygo-vscode` artifact from the matching [CI run](https://github.com/Personed/Krygo/actions) for development versions. For a published version download the matching VSIX from [Krygo releases](https://github.com/Personed/Krygo/releases) and choose **Extensions → Install from VSIX**. You can also run `code --install-extension krygo-1.2.0.vsix`.
+Use the `krygo-vscode` artifact from the matching [CI run](https://github.com/Personed/Krygo/actions) for development versions. For a published version download the matching VSIX from [Krygo releases](https://github.com/Personed/Krygo/releases) and choose **Extensions → Install from VSIX**. You can also run `code --install-extension krygo-1.3.0.vsix`.
 
 ## Develop
 

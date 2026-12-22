@@ -224,6 +224,61 @@ fn main() uses Listen, Console {
     print("HTTP: live frames, mixed-case headers, fragmented reads and empty bodies")
 
 
+def handler_effects(root):
+    # A no-Clock callback needs no cancellation timer, even when main itself
+    # uses Clock or other listeners use cancellation and cooperative drain.
+    # Exercise successive listeners plus replay in a single runtime.
+    (root / "main.kg").write_text(r"""
+import std::http
+fn plain(req: HttpRequest) -> HttpReply {
+    return http::text(200, req.path)
+}
+fn stop() -> Bool uses Clock {
+    assert(!http::cancelled())
+    return http::shutdown()
+}
+fn controlled(req: HttpRequest) -> HttpReply uses Clock {
+    assert(stop())
+    assert(http::cancelled())
+    return http::text(200, req.path)
+}
+fn main() uses Listen, Console, Clock {
+    assert(!http::cancelled())
+    assert(!http::shutdown())
+    match http::serve("127.0.0.1:0", 1, plain) {
+        Ok(n) => { print(n) }
+        Err(msg) => { print(msg) }
+    }
+    match http::serve("127.0.0.1:0", 0, controlled) {
+        Ok(n) => { print(n) }
+        Err(msg) => { print(msg) }
+    }
+    assert(!http::cancelled())
+    assert(!http::shutdown())
+    match http::serve("127.0.0.1:0", 1, plain) {
+        Ok(n) => { print(n) }
+        Err(msg) => { print(msg) }
+    }
+}
+""", encoding="utf-8")
+    for record in [False, True]:
+        server = start(root, "main.kg", record=record)
+        try:
+            for path in [b"/first", b"/stop", b"/last"]:
+                status, reply = raw(port(server), b"GET " + path + b" HTTP/1.1\r\nHost: test\r\n\r\n")
+                assert status == 200 and reply.endswith(path), reply
+            out, err = server.communicate(timeout=5)
+            assert server.returncode == 0 and out.splitlines() == [b"1", b"1", b"1"], (out, err)
+        finally:
+            if server.poll() is None:
+                server.kill()
+                server.wait()
+        if record:
+            replay(root, "main.kg", out)
+        (root / ("app.exe" if os.name == "nt" else "app")).unlink()
+    print("HTTP: clock-free handler, transitive cancellation and drain, subsequent listeners and replay")
+
+
 def windows_deadlines(root):
     probe = Path("tests/http/windows_deadlines.rs").resolve()
     subprocess.run(["rustc", "--edition=2021", probe, "-o", "check.exe"],
@@ -403,6 +458,6 @@ if __name__ == "__main__":
     if os.name == "nt":
         with tempfile.TemporaryDirectory() as temp:
             windows_deadlines(Path(temp))
-    for case in [protocol, live_frames, concurrent_requests, reply_headers, vertice]:
+    for case in [protocol, live_frames, handler_effects, concurrent_requests, reply_headers, vertice]:
         with tempfile.TemporaryDirectory() as temp:
             case(Path(temp))

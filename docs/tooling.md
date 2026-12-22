@@ -34,6 +34,46 @@ krygo check examples/vertice --incremental target/checks --json
 
 Use a trusted local directory. Matching inputs skip parsing and checking. The progress line `incremental check: checked 1, reused 48` counts modules. Set `KRYGO_CHECK_STATS=1` for a body count. Krygo 1.1 reuses resolved symbols and declarations, checks individual changed bodies and keeps the last successful table alongside cached JSON errors. Every hit resolves imported paths and validates contents again. See [invalidation and diagnostics](1.1.md#edit-a-project).
 
+The 1.3 check cache uses variable-length offsets, shared declaration layouts and grouped SHA-256 fingerprints. A signature edit invalidates that declaration and the bodies using it, including qualified calls, named callbacks and tests. If only a callee's body changes, callers keep their previously validated contracts. Multiple edits can select additional bodies. Changes to types, public names, imports or declaration counts can require a full check. Cache entries are compiler-specific. The compiler rebuilds damaged or obsolete entries.
+
+For a large graph the incremental checker parses independent leaf modules on up to four threads. File numbers, name resolution and diagnostic priority still follow the ordinary depth-first traversal. Repeated declaration spellings share storage within one project.
+
+## Persistent compiler
+
+Use `krygo check-server [PATH]` for a sequence of checks or WebAssembly builds against one file or project. The default path is the current directory. The server uses stdin and stdout, opens no listening socket and never executes the program. It keeps one successful project in memory, including its source texts, symbols and typed functions. Close stdin to release the session.
+
+| Request | Result |
+| --- | --- |
+| `check\n` | Read the entry and its imports from disk. |
+| `check N\n` followed by exactly N UTF-8 bytes | Replace the entry text for this request. Imports still come from disk. |
+| `wasm\n` or `wasm N\n` followed by N bytes | Check the same inputs and return the WebAssembly module as lowercase hexadecimal in the `wasm` field. |
+
+Use binary pipes. A header ends with LF or CRLF and fits in 64 bytes including the line ending. The optional unsigned decimal byte count can range from zero to 67,108,864. The next header begins immediately after the payload. Invalid framing, truncated input and invalid UTF-8 terminate the process with an error on stderr.
+
+Each valid request gets one flushed JSON line. A successful check reports whether all inputs matched (`reused`) and the number of bodies checked (`bodies`). A source diagnostic has the same fields as `check --json`. I/O and manifest failures return `ok` set to false with a `message`. These errors leave the server available for the next request.
+
+```python
+import json
+import subprocess
+
+with subprocess.Popen(
+    ["krygo", "check-server", "examples/hello.kg"],
+    stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+) as compiler:
+    source = "// pontuação\npub fn answer()->Int{return 42}".encode("utf-8")
+    for action in ("check", "wasm"):
+        compiler.stdin.write(f"{action} {len(source)}\n".encode() + source)
+        compiler.stdin.flush()
+        response = json.loads(compiler.stdout.readline())
+        if not response["ok"]:
+            raise ValueError(response)
+        print(action, response["reused"], response["bodies"])
+    module = bytes.fromhex(response["wasm"])
+    compiler.stdin.close()
+```
+
+The second request above emits the already checked program. Every request still resolves the manifest and current imports. An isolated edit with stable source positions can replace one typed body. A structural edit rebuilds declarations and reuses unaffected functions only when signatures, dependencies and positions remain valid. A failed check keeps the previous good snapshot. Rust embedders can use `CompilerSession::check` and `CheckedProgram::binary` directly.
+
 ## Project symbols
 
 ```sh

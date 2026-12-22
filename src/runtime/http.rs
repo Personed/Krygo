@@ -1,3 +1,19 @@
+// Only HTTP clients need to parse paths and queries. A grant always
+// validates the entire argument against the strict ASCII origin grammar.
+fn request_origin(url: &str) -> Option<&str> {
+    if url
+        .chars()
+        .any(|c| c.is_control() || c.is_whitespace() || matches!(c, '\\' | '#'))
+    {
+        return None;
+    }
+    let start = url.find("://")? + 3;
+    let end = url[start..]
+        .find(['/', '?'])
+        .map_or(url.len(), |i| start + i);
+    http_origin(&url[..end])
+}
+
 impl Runtime {
     fn http_get(&self, url: String) -> Result<Data_HttpResponse, String> {
         self.request(&url, None)
@@ -15,7 +31,7 @@ impl Runtime {
             "http.get"
         };
         let value = self.exchange(kind, &[url, body.unwrap_or("")], || {
-            let origin = http_origin(url).ok_or("invalid HTTP URL")?;
+            let origin = request_origin(url).ok_or("invalid HTTP URL")?;
             if !self.origins.iter().any(|allowed| allowed == origin) {
                 return Err("Network denied: pass --allow-net ORIGIN".into());
             }

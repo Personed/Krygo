@@ -36,7 +36,8 @@ fn import(buf: &mut Vec<u8>, name: &str, id: usize) {
 }
 pub(super) fn module(unit: &Unit, cache: &mut dyn CodeCache) -> Vec<u8> {
     let mut output = b"\0asm\x01\0\0\0".to_vec();
-    let has_text = !unit.text.is_empty();
+    let has_text = unit.console;
+    let arena = unit.text.len().next_multiple_of(8);
     let base = usize::from(has_text) + usize::from(unit.numbers);
     let mut types = vec![];
     unsigned(&mut types, base + unit.functions.len());
@@ -79,7 +80,7 @@ pub(super) fn module(unit: &Unit, cache: &mut dyn CodeCache) -> Vec<u8> {
         }
         let key = cache
             .enabled()
-            .then(|| format!("wasm1:{base}:{has_text}:{f:?}"));
+            .then(|| format!("wasm2:{base}:{has_text}:{arena}:{f:?}"));
         let body = key
             .as_ref()
             .and_then(|k| cache.read(k.as_bytes()))
@@ -88,6 +89,7 @@ pub(super) fn module(unit: &Unit, cache: &mut dyn CodeCache) -> Vec<u8> {
                     b: vec![1],
                     base,
                     temp: f.slots,
+                    arena,
                 };
                 unsigned(&mut cx.b, f.slots - f.params + 1);
                 cx.b.push(0x7e);
@@ -110,14 +112,15 @@ pub(super) fn module(unit: &Unit, cache: &mut dyn CodeCache) -> Vec<u8> {
         section(&mut output, 2, &imports);
     }
     section(&mut output, 3, &decls);
-    if has_text {
+    if !unit.text.is_empty() || unit.arena {
         let mut memory = vec![1, 0];
-        unsigned(&mut memory, unit.text.len().div_ceil(65536));
+        let size = arena + if unit.arena { ARENA_SIZE } else { 0 };
+        unsigned(&mut memory, size.div_ceil(65536));
         section(&mut output, 5, &memory);
     }
     section(&mut output, 7, &exports);
     section(&mut output, 10, &code);
-    if has_text {
+    if !unit.text.is_empty() {
         let mut span = vec![1, 0, 0x41, 0, 0x0b];
         data(&mut span, &unit.text);
         section(&mut output, 11, &span);
@@ -129,6 +132,7 @@ struct Encoder {
     b: Vec<u8>,
     base: usize,
     temp: Slot,
+    arena: usize,
 }
 impl Encoder {
     fn get(&mut self, slot: Slot) {
@@ -272,7 +276,39 @@ impl Encoder {
                     self.block(repeat);
                     self.b.extend([0x0c, 0, 0x0b, 0x0b]);
                 }
-                Step::Check(s) => {
+                Step::Address(d, address) => {
+                    let offset = match address {
+                        Address::Literal(offset) => *offset,
+                        Address::Arena => self.arena,
+                    };
+                    self.number(offset as i64);
+                    self.set(*d);
+                }
+                Step::Load(d, ptr, width) => {
+                    self.get(*ptr);
+                    self.b.push(0xa7); // i32.wrap_i64
+                    self.b.extend(match width {
+                        Width::Byte => [0x31, 0, 0], // i64.load8_u
+                        Width::Word => [0x29, 3, 0],
+                    });
+                    self.set(*d);
+                }
+                Step::Store(ptr, v, width) => {
+                    self.get(*ptr);
+                    self.b.push(0xa7);
+                    self.get(*v);
+                    self.b.extend(match width {
+                        Width::Byte => [0x3c, 0, 0], // i64.store8
+                        Width::Word => [0x37, 3, 0],
+                    });
+                }
+                Step::Span(ptr, len) => {
+                    self.get(*ptr);
+                    self.b.push(0xa7);
+                    self.get(*len);
+                    self.b.extend([0xa7, 0x10, 0]);
+                }
+                Step::Check(s) | Step::Capacity(s) => {
                     self.get(*s);
                     self.b.push(0x50);
                     self.trap_if();

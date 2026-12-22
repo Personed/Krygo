@@ -5,24 +5,33 @@ use crate::{
     lex, parse, stdlib, Pos, Result,
 };
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 #[derive(PartialEq, Eq)]
 struct Declaration {
-    internal: String,
+    internal: Arc<str>,
     public: bool,
 }
 
 #[derive(Default, PartialEq, Eq)]
 struct Scope {
-    names: HashMap<String, Declaration>,
+    names: HashMap<Arc<str>, Declaration>,
     // 0.2 imports open public names. An explicit alias only binds the namespace.
     modules: HashMap<String, usize>,
     open: Vec<usize>,
     standard: HashMap<String, String>,
 }
+#[derive(PartialEq, Eq)]
+struct Owner {
+    file: usize,
+    public: bool,
+    function: Option<usize>,
+}
 #[derive(Default, PartialEq, Eq)]
 pub(crate) struct Access {
-    owners: HashMap<String, (usize, bool)>,
+    // Intern each spelling once per project. Both scope keys (including
+    // homonyms in other modules) and resolved names share these strings.
+    owners: HashMap<Arc<str>, Owner>,
     scopes: Vec<Scope>,
 }
 fn private(at: Pos, name: &str) -> crate::Diagnostic {
@@ -54,6 +63,10 @@ impl Access {
             }
         }
     }
+    pub(crate) fn function(&self, symbol: &str) -> Option<usize> {
+        self.owners.get(symbol)?.function
+    }
+
     pub fn declares(&self, name: &str) -> bool {
         self.owners.contains_key(name)
     }
@@ -71,7 +84,7 @@ impl Access {
 
     // Only explicitly opened enums contribute unqualified constructors.
     pub fn open_enum(&self, at: Pos, symbol: &str) -> bool {
-        let Some(&(owner, _)) = self.owners.get(symbol) else {
+        let Some(&Owner { file: owner, .. }) = self.owners.get(symbol) else {
             return symbol != "Json";
         };
         at.file == owner
@@ -93,7 +106,7 @@ impl Access {
                 let scope = &self.scopes[id];
                 if !member.contains("::") {
                     if let Some(decl) = scope.names.get(member).filter(|d| d.public) {
-                        return Ok(decl.internal.clone());
+                        return Ok(decl.internal.to_string());
                     }
                     return Err(private(at, name));
                 }
@@ -102,7 +115,7 @@ impl Access {
             return Ok(name.into());
         }
         if let Some(symbol) = local.names.get(name) {
-            return Ok(symbol.internal.clone());
+            return Ok(symbol.internal.to_string());
         }
         let mut matches = local
             .open
@@ -113,7 +126,7 @@ impl Access {
             if matches.next().is_some() {
                 return Err(at.error("E083", format!("ambiguous '{name}'. Use a module alias")));
             }
-            return Ok(decl.internal.clone());
+            return Ok(decl.internal.to_string());
         }
         if self.owners.contains_key(name) {
             return Err(private(at, name));
@@ -122,7 +135,12 @@ impl Access {
     }
     /// A field or a pattern consists of an already resolved type and a member.
     pub fn check(&self, at: Pos, name: &str) -> Result<()> {
-        if let Some(&(owner, public)) = self.owners.get(name) {
+        if let Some(&Owner {
+            file: owner,
+            public,
+            ..
+        }) = self.owners.get(name)
+        {
             let here = &self.scopes[at.file];
             if at.file != owner && (!public || !here.modules.values().any(|i| *i == owner)) {
                 return Err(private(at, name));
@@ -200,7 +218,15 @@ impl Project {
             if n.text == "main" && id != 0 {
                 return Err(n.at.error("E024", "main belongs in the root"));
             }
-            let slot = match scope.names.entry(n.text.clone()) {
+            let existing = self
+                .access
+                .owners
+                .get_key_value(n.text.as_str())
+                .map(|(s, _)| s);
+            let spelling = existing
+                .cloned()
+                .unwrap_or_else(|| Arc::from(n.text.as_str()));
+            let slot = match scope.names.entry(spelling.clone()) {
                 std::collections::hash_map::Entry::Occupied(_) => {
                     return Err(n.at.error(
                         "E020",
@@ -209,18 +235,25 @@ impl Project {
                 }
                 std::collections::hash_map::Entry::Vacant(slot) => slot,
             };
-            if self.access.owners.contains_key(&n.text) {
+            let internal = if existing.is_some() {
                 let prefix = prefix.get_or_insert_with(|| format!("__kg_mod_{id}_"));
                 let mut internal = String::with_capacity(prefix.len() + n.text.len());
                 internal.push_str(prefix);
                 internal.push_str(&n.text);
                 n.text = internal;
-            }
-            self.access.owners.insert(n.text.clone(), (id, public));
-            slot.insert(Declaration {
-                internal: n.text.clone(),
-                public,
-            });
+                Arc::from(n.text.as_str())
+            } else {
+                spelling
+            };
+            self.access.owners.insert(
+                internal.clone(),
+                Owner {
+                    file: id,
+                    public,
+                    function: None,
+                },
+            );
+            slot.insert(Declaration { internal, public });
         }
         self.access.scopes.push(scope);
         let mut seen = HashSet::new();
@@ -233,7 +266,7 @@ impl Project {
             let here = &self.access.scopes[id];
             if here.modules.contains_key(&alias)
                 || here.standard.contains_key(&alias)
-                || here.names.contains_key(&alias)
+                || here.names.contains_key(alias.as_str())
             {
                 return Err(at.error("E080", format!("duplicate import or namespace '{alias}'")));
             }
@@ -276,6 +309,14 @@ impl Project {
             }
         }
         self.merged.data.append(&mut m.data);
+        // Signatures follow the merged postorder, independently of file IDs.
+        for (offset, f) in m.functions.iter().enumerate() {
+            self.access
+                .owners
+                .get_mut(f.name.text.as_str())
+                .unwrap()
+                .function = Some(self.merged.functions.len() + offset);
+        }
         self.merged.functions.append(&mut m.functions);
         if id != 0 {
             for (name, _) in &mut m.tests {

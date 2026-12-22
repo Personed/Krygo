@@ -257,23 +257,36 @@ fn value(e: &Expr, moves: &[&str]) -> String {
         Kind::ParallelMap(items, n) => {
             format!("parallel_map({},{})", expr(items), worker(items, n))
         }
-        Kind::Batch(items, limit, n, fallible) => {
-            let op = if *fallible { "try_map" } else { "batch" };
+        Kind::Batch(items, limit, n, mode) => {
+            let op = match mode {
+                BatchMode::All => "batch",
+                BatchMode::TryMap => "try_map",
+                BatchMode::Until => "batch_until",
+                BatchMode::Timeout(ms) => {
+                    return format!(
+                        "rt.task_batch_timeout({},{},rt.site({},{loc}),{})",
+                        expr(items),
+                        expr(limit),
+                        expr(ms),
+                        worker(items, n)
+                    )
+                }
+            };
             format!(
-                "rt.task_{op}({},{},{})",
+                "rt.task_{op}({},rt.site({},{loc}),{})",
                 expr(items),
                 expr(limit),
                 worker(items, n)
             )
         }
-        Kind::Serve(addr, count, n, mode) => {
+        Kind::Serve(addr, count, n, mode, control) => {
             let f = if *mode == "Stream" {
                 format!("|ctx,req,i|function_{n}(ctx,req,i)")
             } else {
                 format!("|ctx,req|function_{n}(ctx,req).into()")
             };
             format!(
-                "rt.serve({},rt.site({},{loc}),Handler::{mode}({f}))",
+                "rt.serve({},rt.site({},{loc}),Handler::{mode}({f}),{control})",
                 expr(addr),
                 expr(count)
             )
@@ -437,12 +450,31 @@ fn builtin(op: Op, args: &[Expr], loc: &str, moves: &[&str]) -> String {
                 borrow(&args[1])
             )
         }
-        Standard(symbol) if symbol.starts_with("text_") || symbol.starts_with("json_") => {
+        Standard(symbol)
+            if symbol.starts_with("text_")
+                || symbol.starts_with("json_")
+                || symbol.starts_with("path_")
+                || symbol.starts_with("encoding_")
+                || matches!(symbol, "bytes_length" | "http_route" | "http_bearer") =>
+        {
             let inputs = args.iter().map(borrow).collect::<Vec<_>>();
             format!("rt.{symbol}({})", inputs.join(","))
         }
+        Standard(symbol @ ("now_ms" | "task_cancelled" | "http_cancelled" | "http_shutdown")) => {
+            format!("{{rt.site((),{loc});rt.{symbol}()}}")
+        }
         Standard(symbol)
-            if symbol.starts_with("fs_") || matches!(symbol, "http_get" | "http_post") =>
+            if symbol.starts_with("fs_")
+                || symbol.starts_with("log_")
+                || matches!(
+                    symbol,
+                    "http_get"
+                        | "http_post"
+                        | "env_get"
+                        | "time_sleep_ms"
+                        | "bytes_read"
+                        | "bytes_write"
+                ) =>
         {
             let mut values: Vec<_> = args.iter().map(expr).collect();
             let last = values.last_mut().unwrap();
@@ -750,6 +782,7 @@ fn scoped_block(stmts: &[Stmt], functions: &[Function], owned: &[String]) -> Str
 // still apply to programs that cannot use any of the corresponding grants.
 pub(crate) fn runtime_sources(access: &crate::project::Access) -> String {
     let mut out = source!("runtime.rs");
+    out.push_str(&source!("trace_results.rs"));
     if access.imports_standard("math") {
         out.push_str(&source!("math.rs"));
     }
@@ -763,20 +796,42 @@ pub(crate) fn runtime_sources(access: &crate::project::Access) -> String {
     } else {
         // Task<T> can occur in a signature, but constructing a task requires
         // the task module. No scheduling or worker state is reachable.
-        out.push_str("const TASK_TRACES: bool = false;\n");
+        out.push_str("const TASK_TRACES: bool = false;\ntype WorkerDeadline = ();\n");
         out.push_str("#[derive(Clone, Debug, PartialEq)] struct Data_Task<T>(std::marker::PhantomData<T>);\n");
     }
-    if access.imports_standard("json") {
+    let env = access.imports_standard("env");
+    writeln!(out, "const ENV_GRANTS: bool = {env};").unwrap();
+    if env || access.imports_standard("time") {
+        out.push_str(&source!("standard.rs"));
+    }
+    if access.imports_standard("path")
+        || access.imports_standard("fs")
+        || access.imports_standard("bytes")
+    {
+        out.push_str(&source!("paths.rs"));
+    }
+    if access.imports_standard("bytes") || access.imports_standard("encoding") {
+        out.push_str(&source!("encoding.rs"));
+    }
+    if access.imports_standard("bytes") {
+        out.push_str(&source!("binary.rs"));
+    }
+    if access.imports_standard("log") {
+        out.push_str(&source!("log.rs"));
+    }
+    if access.imports_standard("json") || access.imports_standard("log") {
         out.push_str(&source!("json.rs"));
     }
-    if access.imports_standard("fs") {
+    if access.imports_standard("fs") || access.imports_standard("bytes") {
         out.push_str(&source!("files.rs"));
     }
     if access.imports_standard("http") {
         out.push_str("const NETWORK_GRANTS: bool = true;\n");
         out.push_str(&source!("transport.rs"));
         out.push_str(&source!("http.rs"));
+        out.push_str(&source!("http_helpers.rs"));
         out.push_str(&source!("server.rs"));
+        out.push_str(&source!("pool.rs"));
     } else {
         out.push_str("const NETWORK_GRANTS: bool = false;\ntype ReplyBuffers = ();\n");
     }

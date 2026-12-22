@@ -1,5 +1,5 @@
 /* Portable krygo-trace 1. Keep all bytes length-delimited, including NUL.
- * Only the live branch may call a file primitive or read stdin. */
+ * Replay reads stdin only for explicit debugger commands. */
 #ifdef KG_TRACE
 static size_t event_id, source_line, source_column;
 #define KG_SITE(l,c) do { source_line=(l); source_column=(c); } while (0)
@@ -8,6 +8,30 @@ static _Noreturn void mismatch(const char *reason) {
             reason,event_id,source_line,source_column);
     exit(1);
 }
+static _Noreturn void stop_replay(size_t count) {
+    fprintf(stderr,"replay stopped after %zu event%s (partial replay)\n",count,count==1?"":"s");
+    exit(0);
+}
+static void completed_event(void) {
+    if (replay_until && event_id==replay_until) stop_replay(event_id);
+}
+static void replay_prompt(const char *kind) {
+    fprintf(stderr,"event %zu %s at line %zu:%zu",event_id,kind,source_line,source_column);
+    for (;;) {
+        fputs(" [Enter] step  [c] continue  [q] quit\n",stderr);
+        int first=fgetc(stdin);
+        if (first==EOF) die("unexpected end of replay commands");
+        int next=first=='\n' ? first : fgetc(stdin);
+        if (next=='\r') next=fgetc(stdin);
+        if (next=='\n' || next==EOF) {
+            if (first=='\n' || first=='\r') return;
+            if (first=='c') { replay_step=false; return; }
+            if (first=='q') stop_replay(event_id-1);
+        }
+        while (next!='\n' && next!=EOF) next=fgetc(stdin);
+        fputs("unknown replay command",stderr);
+    }
+}
 static int unhex(int c) {
     if ('0'<=c && c<='9') return c-'0';
     if ('a'<=c && c<='f') return c-'a'+10;
@@ -15,23 +39,34 @@ static int unhex(int c) {
     mismatch("invalid trace encoding");
     return 0;
 }
+/* Like stdin, only this single-threaded runtime consumes the trace. */
+static int trace_byte(void) {
+#if defined(__APPLE__) || defined(__linux__)
+    return getc_unlocked(trace_file);
+#else
+    return fgetc(trace_file);
+#endif
+}
 static void next_line(int c) {
-    if (c=='\r') c=fgetc(trace_file);
+    if (c=='\r') c=trace_byte();
     if (c!='\n' && c!=EOF) mismatch("invalid trace line");
 }
-static __attribute__((cold,noinline)) Buffer read_event(const char *kind) {
+static __attribute__((noinline)) Buffer read_event_into(const char *kind,Buffer b) {
     ++event_id;
-    while (*kind) if (fgetc(trace_file)!=*kind++) mismatch("replay mismatch");
-    if (fgetc(trace_file)!='\t') mismatch("invalid event");
-    Buffer b={0};
+    if (replay_step && strcmp(kind,"end")) replay_prompt(kind);
+    while (*kind) if (trace_byte()!=*kind++) mismatch("replay mismatch");
+    if (trace_byte()!='\t') mismatch("invalid event");
     for (;;) {
-        int c=fgetc(trace_file);
+        int c=trace_byte();
         if (c==EOF || c=='\n' || c=='\r') { next_line(c); break; }
         int h=unhex(c);
-        put_byte(&b,(char)(16*h+unhex(fgetc(trace_file))));
+        put_byte(&b,(char)(16*h+unhex(trace_byte())));
     }
     if (ferror(trace_file) || (b.n && !utf8(b.p,b.n))) mismatch("invalid trace text");
     return b;
+}
+static Buffer read_event(const char *kind) {
+    return read_event_into(kind,(Buffer){0});
 }
 static __attribute__((cold,noinline)) void write_event(const char *kind,const char *s,size_t n) {
     static const char digits[]="0123456789abcdef";
@@ -49,6 +84,7 @@ static void finish_trace(void) {
     if (replaying) {
         Buffer end=read_event("end");
         if (end.n || fgetc(trace_file)!=EOF || ferror(trace_file)) mismatch("invalid trace terminator");
+        if (replay_until) die("--until is past the last recorded event");
         fprintf(stderr,"replay verified (%zu events)\n",event_id-1);
     } else write_event("end","",0);
     if (fclose(trace_file)) die("trace close failed");
@@ -56,16 +92,20 @@ static void finish_trace(void) {
 static void check_output(const char *s,size_t n) {
     if (!trace_file) return;
     if (replaying) {
-        Buffer b=read_event("out");
+        /* Preserve full decoding and UTF-8 validation without allocating a
+         * heap buffer for each scalar or short line. Larger events spill. */
+        char local[256];
+        Buffer b=read_event_into("out",(Buffer){.p=local,.cap=sizeof local,.borrowed=true});
         if (n!=b.n || (n && memcmp(s,b.p,n))) mismatch("output mismatch");
-        free(b.p);
+        if (!b.borrowed) free(b.p);
     } else write_event("out",s,n);
 }
 static V k_input(void) {
     if (replaying) {
-        Buffer b=read_event("in");
-        V result=text(b.p,b.n);
-        free(b.p);
+        char local[256];
+        Buffer b=read_event_into("in",(Buffer){.p=local,.cap=sizeof local,.borrowed=true});
+        V result=take_text(&b);
+        completed_event();
         return result;
     }
     V result=live_input();
@@ -117,6 +157,7 @@ static V file_event(enum FileOp op,V path,V data) {
         write_event(names[op],request.p,request.n);
     }
     free(request.p);
+    completed_event();
     return result;
 }
 static V k_fs_write(V path,V data) { return file_event(WRITE_TEXT,path,data); }
@@ -154,6 +195,7 @@ static V k_clock(void) {
             milliseconds=milliseconds*10+digit;
         }
         free(b.p);
+        completed_event();
         return integer(milliseconds);
     }
 #endif

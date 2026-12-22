@@ -2,6 +2,12 @@
 
 Krygo's goal is to keep effects visible as programs grow. For a proposed feature, consider how it reads, how failures are diagnosed and what a recording must contain to replay it. Future milestones are proposals without release dates.
 
+## 1.3.0 candidate
+
+- [Try the compiler server, replay controls, bounded HTTP workers and standard modules](1.3.md).
+- Build dynamic text and typed lists with direct encoders. Dynamic maps and more general memory reclamation remain future work.
+- [Compare the same workloads on three operating systems](../benchmarks/results/v1.3.0/final-check/README.md), including idle peers, sustained memory use and large recordings.
+
 ## Implemented in 1.2.0
 
 - [Run the direct encoders with UTF-8, records and arrays](1.2.md), compare recordings between Rust and C11, and inspect traces offline.

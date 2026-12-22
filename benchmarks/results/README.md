@@ -2,6 +2,7 @@
 
 | Comparison | Workloads | Reports |
 | --- | --- | --- |
+| 1.3.0 candidate vs 1.2.0 | Checks up to 50,000 functions, direct lists, C11 heap, one million events and HTTP up to 512 clients on three systems | [Results](v1.3.0/final-check/README.md) · [CSV](v1.3.0/final-check/comparison.csv) · [Verification](v1.3.0/final_check.py) · [Previous run](v1.3.0/follow-up/README.md) · [First run](v1.3.0/README.md) · [HTTP follow-up](v1.3.0/http.md) |
 | 1.2.0 vs 1.1.0 | Direct, C11, Rust, Vértice, compiler builds, incremental checks and HTTP at 1, 8, 32 and 128 clients | [Results](v1.2.0/README.md) · [CSV](v1.2.0/comparison.csv) · [Verification](v1.2.0/verify.py) |
 | 1.1.0 optimized vs 1.0.2 | Four runs on three platforms, HTTP controls and a direct comparison with the previous PR revision | [Results](v1.1.0-perf/README.md) · [CSV](v1.1.0-perf/comparison.csv) · [Confirmations](v1.1.0-perf/confirmation/) |
 | 1.1.0 first candidate vs 1.0.2 | Incremental edits, HTTP latency and throughput, Rust, C11, native code, compiler and cache sizes | [Three platforms](v1.1.0/README.md) · [CSV](v1.1.0/comparison.csv) |

@@ -18,6 +18,7 @@ test('manifest, syntax, snippets and command contributions', async () => {
     assert.deepEqual(require('../language-configuration.json').comments, { lineComment: '//' });
     assert.ok(Object.keys(require('../snippets/krygo.json')).length >= 5);
     assert.ok(c.commands.some(x=>x.command==='krygo.trace'));
+    assert.ok(c.commands.some(x=>x.command==='krygo.timeline'));
     assert.ok(c.commands.some(command => command.command === 'krygo.dependencies'));
     assert.equal(c.configuration.properties['krygo.incrementalChecks'].default, true);
     const setting = c.configuration.properties['krygo.target'];
@@ -32,6 +33,13 @@ test('completion uses local imports and diagnostics use UTF-16 offsets', () => {
     assert.equal(utf16('Olá 🚀a', 6), 6);
     assert.equal(scalarColumn('Olá 🚀a', 6), 6);
     assert.ok(completions('import std::task as t', 't::try').includes('try_map'));
+    for (const [module, member] of Object.entries({
+        bytes: 'read', time: 'iso8601', encoding: 'to_base64', log: 'warn', env: 'get',
+        path: 'normalize', http: 'cancelled', task: 'batch_timeout'
+    })) {
+        assert.ok(completions('', 'import std::').includes(module));
+        assert.ok(completions('import std::' + module + ' as alias', 'alias::').includes(member));
+    }
 });
 
 test('format and check an unsaved buffer via the real CLI', async () => {

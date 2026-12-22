@@ -1,3 +1,8 @@
 # Replace MSVC linker timestamps with content-derived values on all hosts.
 [target.'cfg(target_env = "msvc")']
 rustflags = ["-C", "link-arg=/Brepro"]
+
+# Keep the 1.2 partition count on Apple Silicon. Splitting the compiler
+# into 16 units increased clean build times on three macOS runners.
+[target.aarch64-apple-darwin]
+rustflags = ["-C", "codegen-units=6"]

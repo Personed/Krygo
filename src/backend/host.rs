@@ -244,6 +244,17 @@ fn integer_op(op: &str) -> &'static str {
     }
 }
 
+// A singleton join can return its input unchanged.
+fn fresh_join(value: &Expr) -> bool {
+    match &value.kind {
+        Kind::Join(parts) => parts.len() >= 2,
+        Kind::Op(Op::Standard("text_join"), args) => {
+            matches!(&args[0].kind, Kind::Items(parts) if parts.len() >= 2)
+        }
+        _ => false,
+    }
+}
+
 struct Emitter<'a, 'b> {
     result_field: &'static str,
     features: &'b mut Features,
@@ -344,7 +355,7 @@ impl<'a, 'b> Emitter<'a, 'b> {
     fn block(&mut self, b: &'a Block) -> Result<()> {
         let scope = self.names.len();
         let start = self.roots.len();
-        for stmt in b {
+        for (index, stmt) in b.iter().enumerate() {
             let before = self.heap_ops;
             let mut mark = self.roots.len();
             match stmt {
@@ -362,7 +373,19 @@ impl<'a, 'b> Emitter<'a, 'b> {
                     }
                 }
                 Stmt::Return(e) => {
-                    let v = self.expr(e)?;
+                    // A fresh join immediately consumed by a return has no aliases.
+                    let v = match (&b[..index], &e.kind) {
+                        ([.., Stmt::Let(name, _, value)], Kind::Op(Op::Trim, args))
+                            if fresh_join(value)
+                                && matches!(&args[0].kind, Kind::Var(n) if n == name) =>
+                        {
+                            let slot = self.var(name);
+                            writeln!(self.out, "SLOT({slot})=trim_text(SLOT({slot}),true);")
+                                .unwrap();
+                            slot
+                        }
+                        _ => self.expr(e)?,
+                    };
                     writeln!(
                         self.out,
                         "return leave(active,SLOT({v})){};",
@@ -531,6 +554,24 @@ impl<'a, 'b> Emitter<'a, 'b> {
                 format!("share_collection(SLOT({}))", self.var(n))
             }
             Kind::Var(n) => format!("SLOT({})", self.var(n)),
+            Kind::Field(base, n) if matches!(&base.kind, Kind::Record(_)) => {
+                // Evaluate every field in source order. Keep the selected
+                // value rooted without constructing the containing record.
+                let Kind::Record(fields) = &base.kind else {
+                    unreachable!()
+                };
+                for (field, value) in fields {
+                    let slot = self.expr(value)?;
+                    if field == n {
+                        writeln!(self.out, "SLOT({d})=SLOT({slot});").unwrap();
+                    }
+                    self.release(d + 1);
+                }
+                format!("SLOT({d})")
+            }
+            Kind::Op(Op::Trim, args) if fresh_join(&args[0]) => {
+                format!("trim_text(SLOT({}),true)", self.expr(&args[0])?)
+            }
             Kind::Field(base, n) => {
                 format!(
                     "child(SLOT({}),{})",
