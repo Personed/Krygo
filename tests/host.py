@@ -292,14 +292,21 @@ fn main() uses Console {
     assert_eq(original," hi ")
     assert_eq(display(""),"")
     assert_eq(Pair(right:side(1),left:side(2)).right,"1")
+    let retained=input()
     for i in 0..400 {
         assert_eq(len(input()),512)
     }
+    assert_eq(input(),"")
+    print(retained)
 }
 """, encoding="utf-8")
     app, _ = build("ownership.kg", "ownership", "host")
-    out, stats = run(app, stdin=" hi \n" + ("x"*512 + "\n")*400)
-    assert out == "1\n2\n", out
+    # Reusing the spill buffer must not overwrite an earlier input. Split a
+    # scalar across chunks and alternate LF, CRLF and a final empty line.
+    retained = "a"*255 + "🚗" + "b"*256
+    lines = ("x"*512 + "\n" + "y"*512 + "\r\n")*200
+    out, stats = run(app, stdin=" hi \n" + retained + "\r\n" + lines + "\r\n")
+    assert out == "1\n2\n" + retained + "\n", out
     pauses = re.search(r"total_us=(\d+) max_us=(\d+) allocations=(\d+) scratch_hits=(\d+)", stats)
     assert pauses, stats
     total, longest, allocations, hits = map(int, pauses.groups())

@@ -46,8 +46,7 @@ static V text(const char *s, size_t n) {
 }
 static V string(const char *s) { return text(s,strlen(s)); }
 static V err(const char *s) { return variant("Err",string(s)); }
-static V take_text(Buffer *b) {
-    V t=text(b->p,b->n);
+static void release_buffer(Buffer *b) {
     if (!b->borrowed && b->p) {
         if (!scratch && b->cap<=SCRATCH_LIMIT) {
             scratch=b->p;
@@ -56,6 +55,10 @@ static V take_text(Buffer *b) {
             if (reserved>reserved_peak) reserved_peak=reserved;
         } else free(b->p);
     }
+}
+static V take_text(Buffer *b) {
+    V t=text(b->p,b->n);
+    release_buffer(b);
     return t;
 }
 static V concat(V a, V b) {
@@ -271,7 +274,9 @@ static V live_input(void) {
         free(spill.p);
         die("invalid UTF-8 input");
     }
-    return spill.p ? take_text(&spill) : text(data,n);
+    V value=text(data,n);
+    release_buffer(&spill);
+    return value;
 }
 /* Text parts are immutable. Allocate the final string once. */
 static __attribute__((noinline)) V join_strings(const V *parts,size_t n,const char *sep,size_t width,uint32_t sep_chars) {

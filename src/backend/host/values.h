@@ -48,17 +48,15 @@ static size_t live, peak, cycles, threshold = 32768;
  * headers track physical size separately from logical element counts. */
 enum { QUANTUM = 16, SMALL_PAYLOAD = 512, CLASSES = SMALL_PAYLOAD/QUANTUM+1,
        CACHE_LIMIT = 128 * 1024, SCRATCH_LIMIT = 16 * 1024 };
-static Object *spare[CLASSES];
+typedef struct { Object *head; bool touched; } Bin;
+static Bin spare[CLASSES];
 static size_t cached, reused, reserved_peak, allocations;
-static uint8_t bins[CLASSES];
-static bool touched[CLASSES];
-static size_t bin_count;
 static char *scratch;
 static size_t scratch_cap, scratch_hits;
 static bool profile_gc;
 static uint64_t pause_ticks, max_pause_ticks;
 
-static _Noreturn void die(const char *message) {
+static __attribute__((cold)) _Noreturn void die(const char *message) {
     fprintf(stderr, "krygo: %s\n", message);
     exit(1);
 }
@@ -79,18 +77,19 @@ static void *reserve(void *p, size_t bytes) {
     return q;
 }
 static __attribute__((noinline)) V object(int kind, size_t len, size_t payload) {
-    size_t bin=0;
+    Bin *slot=NULL;
     if (payload<=SMALL_PAYLOAD) {
-        bin=(payload+QUANTUM-1)/QUANTUM;
+        size_t bin=(payload+QUANTUM-1)/QUANTUM;
+        slot=&spare[bin];
         payload=bin*QUANTUM;
     }
     size_t bytes = plus(sizeof(Object),payload);
     Object *p;
-    if (payload<=SMALL_PAYLOAD && spare[bin]) {
-        p=spare[bin];
-        spare[bin]=p->next;
+    if (slot && slot->head) {
+        p=slot->head;
+        slot->head=p->next;
         cached-=bytes;
-        touched[bin]=true;
+        slot->touched=true;
         reused++;
     } else {
         p=reserve(NULL,bytes);
@@ -123,24 +122,20 @@ static __attribute__((cold)) void collect(void) {
         pending = p->gray;
         for (size_t i=0; i<p->len; i++) mark(p->data[i]);
     }
-    /* Keep the tail of a hot class when collection sizes oscillate. */
-    size_t retained=0;
-    for (size_t k=0; k<bin_count; k++) {
-        size_t i=bins[k];
-        bool keep=roots && touched[i] && spare[i];
-        touched[i]=false;
-        if (keep) {
-            bins[retained++]=(uint8_t)i;
+    /* There are only 33 size classes. Expire the cold lists directly
+     * instead of maintaining another index of nonempty classes. */
+    for (size_t i=0; i<CLASSES; i++) {
+        if (roots && spare[i].touched) {
+            spare[i].touched=false;
             continue;
         }
-        while (spare[i]) {
-            Object *p=spare[i];
-            spare[i]=p->next;
+        while (spare[i].head) {
+            Object *p=spare[i].head;
+            spare[i].head=p->next;
             cached-=p->bytes;
             free(p);
         }
     }
-    bin_count=retained;
     Object **link = &heap;
     while (*link) {
         Object *p = *link;
@@ -153,9 +148,8 @@ static __attribute__((cold)) void collect(void) {
             size_t payload=p->bytes-sizeof(Object);
             if (roots && payload<=SMALL_PAYLOAD && cached+p->bytes<=CACHE_LIMIT-SCRATCH_LIMIT) {
                 size_t bin=payload/QUANTUM;
-                if (!spare[bin]) bins[bin_count++]=(uint8_t)bin;
-                p->next=spare[bin];
-                spare[bin]=p;
+                p->next=spare[bin].head;
+                spare[bin].head=p;
                 cached+=p->bytes;
             } else free(p);
         }
@@ -178,14 +172,17 @@ static V leave(Frame *frame, V result) {
     if (frame) roots = frame->parent;
     return result;
 }
-static void report_heap(void) {
+static uint64_t pause_us(uint64_t ticks) {
+    if (CLOCKS_PER_SEC==1000000) return ticks;
+    return (uint64_t)(ticks*(1000000.0/CLOCKS_PER_SEC)+0.5);
+}
+static __attribute__((cold)) void report_heap(void) {
     free(scratch);
     scratch=NULL;
     scratch_cap=0;
     if (profile_gc) {
-        fprintf(stderr, "krygo pauses: total_us=%.0f max_us=%.0f allocations=%zu scratch_hits=%zu\n",
-                pause_ticks*(1000000.0/CLOCKS_PER_SEC),max_pause_ticks*(1000000.0/CLOCKS_PER_SEC),
-                allocations,scratch_hits);
+        fprintf(stderr, "krygo pauses: total_us=%" PRIu64 " max_us=%" PRIu64 " allocations=%zu scratch_hits=%zu\n",
+                pause_us(pause_ticks),pause_us(max_pause_ticks),allocations,scratch_hits);
         fprintf(stderr, "krygo gc: reused=%zu reserved_peak=%zu cached=%zu\n", reused,reserved_peak,cached);
     }
     if (getenv("KRYGO_MEMORY_STATS"))
