@@ -149,6 +149,47 @@ impl Code {
         }
         self.emit(&[0xc9, 0xc3]); // leave, ret
     }
+    // Store f64 bit patterns in ordinary slots. No floating-point value
+    // needs to survive a call in a volatile SSE register.
+    fn float(&mut self, op: &str, rhs: Slot) {
+        if op == "fneg" {
+            self.emit(&[0x48, 0x0f, 0xba, 0xf8, 63]); // btc rax,63
+            return;
+        }
+        self.load(1, rhs);
+        self.emit(&[0x66, 0x48, 0x0f, 0x6e, 0xc0, 0x66, 0x48, 0x0f, 0x6e, 0xc9]);
+        let arithmetic = match op {
+            "f+" => 0x58,
+            "f-" => 0x5c,
+            "f*" => 0x59,
+            "f/" => 0x5e,
+            _ => {
+                // Reverse operands for < and <= so unordered is false.
+                let order = if matches!(op, "f<" | "f<=") {
+                    0xc8
+                } else {
+                    0xc1
+                };
+                self.emit(&[0x66, 0x0f, 0x2e, order]); // ucomisd
+                let cond = match op {
+                    "f>" | "f<" => 7,
+                    "f>=" | "f<=" => 3,
+                    "f==" => 4,
+                    "f!=" => 5,
+                    _ => unreachable!(),
+                };
+                self.emit(&[0x0f, 0x90 | cond, 0xc0]);
+                match op {
+                    "f==" => self.emit(&[0x0f, 0x9b, 0xc1, 0x20, 0xc8]), // ordered && equal
+                    "f!=" => self.emit(&[0x0f, 0x9a, 0xc1, 0x08, 0xc8]), // unordered || different
+                    _ => {}
+                }
+                self.emit(&[0x0f, 0xb6, 0xc0]);
+                return;
+            }
+        };
+        self.emit(&[0xf2, 0x0f, arithmetic, 0xc1, 0x66, 0x48, 0x0f, 0x7e, 0xc0]);
+    }
     fn calc(&mut self, d: Slot, op: &str, l: Slot, r: Slot) {
         let (l, r) = self.plan.operands(l, r);
         let imm = self.plan.literal(r).and_then(|n| i32::try_from(n).ok());
@@ -161,6 +202,7 @@ impl Code {
         }
         self.load(0, l);
         match op {
+            s if s.starts_with('f') => self.float(s, r),
             "+" | "-" => {
                 if let Some(n) = imm {
                     self.immediate(0, if op == "+" { 0 } else { 5 }, n);
@@ -460,18 +502,13 @@ pub(super) fn encode(unit: &Unit, backend: Backend, cache: &mut dyn CodeCache) -
         windows::entry(&mut code, unit.entry.unwrap() as u32);
     }
     let mut layout = vec![];
-    for f in &unit.functions {
-        if f.foreign {
-            layout.push((0, 0));
-            continue;
+    for part in fragments("sysv9", &unit.functions, cache, |f| {
+        let c = Code::function(f);
+        Fragment {
+            bytes: c.b,
+            refs: c.refs,
         }
-        let part = fragment("sysv8", f, unit.functions.len(), cache, || {
-            let c = Code::function(f);
-            Fragment {
-                bytes: c.b,
-                refs: c.refs,
-            }
-        });
+    }) {
         layout.push((code.b.len(), part.bytes.len()));
         code.append(part);
     }
@@ -515,7 +552,7 @@ pub(super) fn encode(unit: &Unit, backend: Backend, cache: &mut dyn CodeCache) -
         code.patch(at, address);
     }
     Ok(if backend == Backend::Native {
-        elf::executable(&code.b, unit.arena)
+        elf::executable(&code.b, unit.reservation())
     } else {
         elf::object(unit, &code.b, &layout, &unresolved)
     })

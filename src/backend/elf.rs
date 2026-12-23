@@ -28,7 +28,8 @@ const WITH_ARENA: usize = 64 + 3 * 56;
 pub(super) fn arena(size: usize) -> usize {
     (WITH_ARENA + size).next_multiple_of(4096) - WITH_ARENA
 }
-pub(super) fn executable(text: &[u8], has_arena: bool) -> Vec<u8> {
+pub(super) fn executable(text: &[u8], arena_size: usize) -> Vec<u8> {
+    let has_arena = arena_size > 0;
     let mut out = elf_header(true, 0, has_arena);
     let size = (if has_arena { WITH_ARENA } else { 176 } + text.len()) as u64;
     out.extend([1, 0, 0, 0, 5, 0, 0, 0]); // PT_LOAD, PF_R | PF_X
@@ -38,7 +39,7 @@ pub(super) fn executable(text: &[u8], has_arena: bool) -> Vec<u8> {
     if has_arena {
         let address = BASE + (WITH_ARENA + arena(text.len())) as u64;
         out.extend([1, 0, 0, 0, 6, 0, 0, 0]); // PT_LOAD, PF_R | PF_W
-        for field in [0, address, address, 0, ARENA_SIZE as u64, 4096] {
+        for field in [0, address, address, 0, arena_size as u64, 4096] {
             out.extend(field.to_le_bytes());
         }
     }

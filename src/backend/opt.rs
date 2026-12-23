@@ -316,6 +316,123 @@ pub(super) fn count_reads(body: &Block, reads: &mut [u64], weight: u64, scale: u
     }
 }
 
+// Discover source-level dependencies before inlining. Keeping an
+// inlined callee as an incremental dependency allows its unchanged callers
+// to reuse their cached bodies without changing function numbering.
+pub(super) fn reachable(functions: &[Func]) -> Vec<bool> {
+    fn calls(body: &Block, work: &mut Vec<usize>) {
+        for step in body {
+            match step {
+                Step::Call(_, id, _) => work.push(*id),
+                Step::If(_, y, n) => {
+                    calls(y, work);
+                    calls(n, work);
+                }
+                Step::Loop(tests, b) => {
+                    for (t, _) in tests {
+                        calls(t, work);
+                    }
+                    calls(b, work);
+                }
+                _ => {}
+            }
+        }
+    }
+    let mut work: Vec<_> = functions
+        .iter()
+        .enumerate()
+        .filter_map(|(i, f)| (f.export || f.foreign).then_some(i))
+        .collect();
+    let mut seen = vec![false; functions.len()];
+    while let Some(i) = work.pop() {
+        if !std::mem::replace(&mut seen[i], true) {
+            calls(&functions[i].body, &mut work)
+        }
+    }
+    seen
+}
+
+pub(super) fn discard_unused(unit: &mut super::Unit, keep: &[bool]) {
+    if keep.iter().all(|v| *v) {
+        return;
+    }
+    let mut id = vec![0; keep.len()];
+    let mut functions = Vec::new();
+    for (index, f) in std::mem::take(&mut unit.functions).into_iter().enumerate() {
+        if keep[index] {
+            id[index] = functions.len();
+            functions.push(f);
+        }
+    }
+    unit.entry = unit.entry.map(|n| id[n]);
+    unit.console = false;
+    unit.numbers = false;
+    unit.arena = false;
+    // Literal addresses may also be shared by many surviving functions.
+    // Rebuild the section in first-use order and preserve alignment.
+    struct Layout<'a> {
+        id: &'a [usize],
+        unit: &'a mut super::Unit,
+        text: Vec<u8>,
+        offsets: std::collections::HashMap<usize, usize>,
+    }
+    impl Layout<'_> {
+        fn fix(&mut self, body: &mut Block) {
+            use super::Address;
+            for step in body {
+                match step {
+                    Step::Call(_, i, _) => *i = self.id[*i],
+                    Step::If(_, a, b) => {
+                        self.fix(a);
+                        self.fix(b)
+                    }
+                    Step::Loop(tests, b) => {
+                        for (t, _) in tests {
+                            self.fix(t)
+                        }
+                        self.fix(b)
+                    }
+                    Step::Address(_, Address::Arena) | Step::Capacity(_) => self.unit.arena = true,
+                    Step::Span(..) => self.unit.console = true,
+                    Step::Number(_) => self.unit.numbers = true,
+                    Step::Address(_, Address::Literal(old)) => {
+                        let previous = *old;
+                        *old = *self.offsets.entry(previous).or_insert_with(|| {
+                            let bytes = u64::from_le_bytes(
+                                self.text[previous..previous + 8].try_into().unwrap(),
+                            ) as usize;
+                            let at = self.unit.text.len().next_multiple_of(8);
+                            self.unit.text.resize(at, 0);
+                            self.unit
+                                .text
+                                .extend_from_slice(&self.text[previous..previous + 24 + bytes]);
+                            at
+                        });
+                    }
+                    Step::Text(start, n) => {
+                        self.unit.console = true;
+                        let bytes = &self.text[*start..*start + *n];
+                        *start = self.unit.text.len();
+                        self.unit.text.extend_from_slice(bytes);
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+    let text = std::mem::take(&mut unit.text);
+    let mut layout = Layout {
+        id: &id,
+        unit,
+        text,
+        offsets: Default::default(),
+    };
+    for f in &mut functions {
+        layout.fix(&mut f.body)
+    }
+    unit.functions = functions;
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

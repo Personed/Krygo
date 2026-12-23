@@ -14,8 +14,16 @@ pub(super) enum Routine {
     Decimal,
     Parse,
     Append,
+    AppendPrivate,
     Replace,
     Update,
+    Search(bool),
+    Edit,
+    Project,
+    Trim,
+    Slice,
+    Split,
+    Space,
 }
 
 pub(super) struct Runtime {
@@ -39,10 +47,21 @@ impl Runtime {
         while index < self.pending.len() {
             let routine = self.pending[index];
             let params = match routine {
-                Routine::Allocate | Routine::Decimal | Routine::Parse => 1,
-                Routine::Concat | Routine::Compare | Routine::Append => 2,
-                Routine::Copy | Routine::Replace | Routine::Update => 3,
+                Routine::Allocate
+                | Routine::Decimal
+                | Routine::Parse
+                | Routine::Trim
+                | Routine::Space => 1,
+                Routine::Concat
+                | Routine::Compare
+                | Routine::Append
+                | Routine::AppendPrivate
+                | Routine::Search(_)
+                | Routine::Split
+                | Routine::Project => 2,
+                Routine::Copy | Routine::Replace | Routine::Update | Routine::Slice => 3,
                 Routine::Extend => 4,
+                Routine::Edit => 6,
             };
             let mut f = Func {
                 name: format!("$direct_{routine:?}"),
@@ -65,9 +84,17 @@ impl Runtime {
                 Routine::Compare => b.compare(),
                 Routine::Decimal => b.decimal(),
                 Routine::Parse => b.parse(),
-                Routine::Append => b.append(),
+                Routine::Append => b.append(false),
+                Routine::AppendPrivate => b.append(true),
                 Routine::Replace => b.replace(false),
                 Routine::Update => b.replace(true),
+                Routine::Search(text) => b.search_map(text),
+                Routine::Edit => b.edit(),
+                Routine::Project => b.project(),
+                Routine::Trim => b.trim(),
+                Routine::Slice => b.slice(),
+                Routine::Split => b.split(),
+                Routine::Space => b.space(),
             };
             f.body.push(Step::Return(Some(result)));
             debug_assert_eq!(unit.functions.len(), self.first + index);
@@ -100,7 +127,7 @@ impl Builder<'_> {
         self.out.push(Step::Calc(d, op.into(), l, r));
         d
     }
-    fn offset(&mut self, p: Slot, n: i64) -> Slot {
+    pub(super) fn offset(&mut self, p: Slot, n: i64) -> Slot {
         if n == 0 {
             return p;
         }
@@ -112,7 +139,7 @@ impl Builder<'_> {
         self.out.push(Step::Select(d, test, yes, no));
         d
     }
-    fn load(&mut self, p: Slot, width: Width) -> Slot {
+    pub(super) fn load(&mut self, p: Slot, width: Width) -> Slot {
         let d = self.slot();
         self.out.push(Step::Load(d, p, width));
         d
@@ -151,19 +178,19 @@ impl Builder<'_> {
         ));
         d
     }
-    fn block(&mut self, gen: impl FnOnce(&mut Self)) -> Block {
+    pub(super) fn block(&mut self, gen: impl FnOnce(&mut Self)) -> Block {
         let outer = std::mem::take(self.out);
         gen(self);
         std::mem::replace(self.out, outer)
     }
-    fn when(&mut self, test: Slot, gen: impl FnOnce(&mut Self)) {
+    pub(super) fn when(&mut self, test: Slot, gen: impl FnOnce(&mut Self)) {
         let body = self.block(gen);
         self.out.push(Step::If(test, body, vec![]));
     }
-    fn finish_if(&mut self, test: Slot, v: Slot) {
+    pub(super) fn finish_if(&mut self, test: Slot, v: Slot) {
         self.when(test, |b| b.out.push(Step::Return(Some(v))));
     }
-    fn repeat(&mut self, l: Slot, op: &str, r: Slot, gen: impl FnOnce(&mut Self)) {
+    pub(super) fn repeat(&mut self, l: Slot, op: &str, r: Slot, gen: impl FnOnce(&mut Self)) {
         let d = self.slot();
         let body = self.block(gen);
         self.out.push(Step::Loop(
@@ -171,7 +198,7 @@ impl Builder<'_> {
             body,
         ));
     }
-    fn change(&mut self, d: Slot, op: &str, v: Slot) {
+    pub(super) fn change(&mut self, d: Slot, op: &str, v: Slot) {
         self.out.push(Step::Calc(d, op.into(), d, v));
     }
 
@@ -187,11 +214,25 @@ impl Builder<'_> {
         let words = self.calc(padded, "/", eight);
         let bytes = self.calc(words, "*", eight);
         let next = self.calc(used, "+", bytes);
-        let limit = self.lit(ARENA_SIZE as i64 - 8);
+        let header = self.unit.header();
+        let limit = self.lit(self.unit.arena_size as i64 - header);
         let fits = self.calc(next, "<=", limit);
         self.out.push(Step::Capacity(fits));
+        if self.unit.wasm {
+            let overhead = self.lit(header);
+            self.calc(next, "reserve", overhead);
+        }
+        if self.unit.stats {
+            let peak = self.word(arena, 1);
+            let greater = self.calc(next, ">", peak);
+            let high = self.select(greater, next, peak);
+            self.write(arena, 1, high);
+            let calls = self.word(arena, 2);
+            let total = self.offset(calls, 1);
+            self.write(arena, 2, total);
+        }
         self.write(arena, 0, next);
-        let p = self.offset(arena, 8);
+        let p = self.offset(arena, header);
         self.calc(p, "+", used)
     }
 
@@ -398,7 +439,7 @@ impl Builder<'_> {
         let shared = self.lit(0);
         self.pack(&[count, buffer, shared])
     }
-    fn item_address(&mut self, seq: Slot, index: Slot) -> Slot {
+    pub(super) fn item_address(&mut self, seq: Slot, index: Slot) -> Slot {
         let buffer = self.word(seq, 1);
         let start = self.offset(buffer, 16);
         let eight = self.lit(8);
@@ -435,19 +476,33 @@ impl Builder<'_> {
         });
         (valid, value)
     }
-    fn append(&mut self) -> Slot {
+    fn append(&mut self, assignment: bool) -> Slot {
         let len = self.word(0, 0);
         let old = self.word(0, 1);
         let data = self.offset(old, 16);
         let eight = self.lit(8);
         let bytes = self.calc(len, "*", eight);
+        let private = self.word(0, 2);
+        // Appending into spare capacity never overwrites the shared
+        // prefix. A detached buffer can become private on reassignment.
         let buffer = self.call(Routine::Extend, &[old, bytes, eight, data]);
         let dest = self.offset(buffer, 16);
         let end = self.calc(dest, "+", bytes);
         self.write(end, 0, 1);
         let n = self.offset(len, 1);
-        let shared = self.lit(0);
-        self.pack(&[n, buffer, shared])
+        if assignment {
+            self.when(private, |b| {
+                b.write(0, 0, n);
+                b.write(0, 1, buffer);
+                b.out.push(Step::Return(Some(0)));
+            });
+        }
+        let exclusive = if assignment {
+            self.calc(old, "!=", buffer)
+        } else {
+            self.lit(0)
+        };
+        self.pack(&[n, buffer, exclusive])
     }
     fn replace(&mut self, assignment: bool) -> Slot {
         let valid = self.valid(0, 1);
@@ -486,4 +541,278 @@ impl Builder<'_> {
             self.pack(&[valid, value])
         }
     }
+}
+
+impl Builder<'_> {
+    // Input is always a valid scalar boundary. A leading byte in 0xC2,
+    // 0xE1, 0xE2 or 0xE3 proves the continuation bytes we load exist.
+    fn space(&mut self) -> Slot {
+        let zero = self.lit(0);
+        let one = self.lit(1);
+        let head = self.load(0, Width::Byte);
+        let nine = self.lit(9);
+        let thirteen = self.lit(13);
+        let space = self.lit(32);
+        let lower = self.calc(head, ">=", nine);
+        let upper = self.calc(head, "<=", thirteen);
+        let tabs = self.calc(lower, "*", upper);
+        self.finish_if(tabs, one);
+        let ascii = self.calc(head, "==", space);
+        self.finish_if(ascii, one);
+        for (prefix, suffixes) in [
+            (0xc2, &[0x85, 0xa0][..]), // NEL and no-break space
+            (0xe1, &[0x9a80]),         // U+1680
+            (
+                0xe2,
+                &[
+                    0x8080, 0x8081, 0x8082, 0x8083, 0x8084, 0x8085, 0x8086, 0x8087, 0x8088, 0x8089,
+                    0x808a, 0x80a8, 0x80a9, 0x80af, 0x819f,
+                ],
+            ),
+            (0xe3, &[0x8080]), // U+3000
+        ] {
+            let byte = self.lit(prefix);
+            let matches = self.calc(head, "==", byte);
+            self.when(matches, |b| {
+                let p = b.offset(0, 1);
+                let mut v = b.load(p, Width::Byte);
+                if prefix != 0xc2 {
+                    let p = b.offset(0, 2);
+                    let last = b.load(p, Width::Byte);
+                    let radix = b.lit(256);
+                    let high = b.calc(v, "*", radix);
+                    v = b.calc(high, "+", last);
+                }
+                let width = b.lit(if prefix == 0xc2 { 2 } else { 3 });
+                for &suffix in suffixes {
+                    let c = b.lit(suffix);
+                    let found = b.calc(v, "==", c);
+                    b.finish_if(found, width);
+                }
+            });
+        }
+        zero
+    }
+    fn trim(&mut self) -> Slot {
+        let n = self.word(0, 0);
+        let count = self.word(0, 1);
+        let src = self.text_data(0);
+        let zero = self.lit(0);
+        let one = self.lit(1);
+        let first = self.lit(0);
+        let end = self.slot();
+        self.out.push(Step::Copy(end, n));
+        let leading = self.lit(1);
+        self.repeat(leading, "!=", zero, |b| {
+            let empty = b.calc(first, "==", end);
+            let blank = b.string("");
+            b.finish_if(empty, blank);
+            let p = b.calc(src, "+", first);
+            let width = b.call(Routine::Space, &[p]);
+            b.out.push(Step::Copy(leading, width));
+            b.change(first, "+", width);
+            let skip = b.calc(width, "!=", zero);
+            b.change(count, "-", skip);
+        });
+        let trailing = self.lit(1);
+        self.repeat(trailing, "!=", zero, |b| {
+            let last = b.calc(end, "-", one);
+            let skip = b.lit(1);
+            b.repeat(skip, "!=", zero, |b| {
+                let p = b.calc(src, "+", last);
+                let byte = b.load(p, Width::Byte);
+                let low = b.lit(128);
+                let high = b.lit(192);
+                let l = b.calc(byte, ">=", low);
+                let h = b.calc(byte, "<", high);
+                b.out.push(Step::Calc(skip, "*".into(), l, h));
+                b.change(last, "-", skip);
+            });
+            let p = b.calc(src, "+", last);
+            let width = b.call(Routine::Space, &[p]);
+            b.out.push(Step::Copy(trailing, width));
+            b.change(end, "-", width);
+            let skip = b.calc(width, "!=", zero);
+            b.change(count, "-", skip);
+        });
+        let len = self.calc(end, "-", first);
+        let unchanged = self.calc(n, "==", len);
+        self.finish_if(unchanged, 0);
+        let from = self.calc(src, "+", first);
+        self.call(Routine::Slice, &[from, len, count])
+    }
+
+    // Only strings escape this iteration. Copy their live bytes above the
+    // current allocation frontier first. Then slide the contiguous copies
+    // down to the mark. Literal and pre-loop handles remain untouched.
+    pub fn compact_text(&mut self, arena: Slot, mark: Slot, threshold: Slot, roots: &[Slot]) {
+        let used = self.word(arena, 0);
+        let ready = self.calc(used, ">=", threshold);
+        self.when(ready, |b| {
+            let header = b.unit.header();
+            let base = b.offset(arena, header);
+            let start = b.calc(base, "+", mark);
+            let end = b.calc(base, "+", used);
+            let distance = b.calc(used, "-", mark);
+            let mut required = b.lit(0);
+            let mut copies = vec![];
+            for &s in roots {
+                let low = b.calc(s, ">=", start);
+                let high = b.calc(s, "<", end);
+                let live = b.calc(low, "*", high);
+                let n = b.word(s, 0);
+                let size = b.offset(n, 31); // header and worst-case alignment
+                let size = b.calc(size, "*", live);
+                required = b.calc(required, "+", size);
+                copies.push((s, live, n));
+            }
+            // Skip if scratch space is tight or copying cannot recover
+            // at least half the consumed region, e.g. a growing string.
+            let limit = b.lit(b.unit.arena_size as i64 - header);
+            let room = b.calc(limit, "-", used);
+            let fits = b.calc(required, "<=", room);
+            let twice = b.calc(required, "+", required);
+            let useful = b.calc(twice, "<=", distance);
+            let collect = b.calc(fits, "*", useful);
+            b.when(collect, |b| {
+                for (slot, live, n) in copies {
+                    b.when(live, |b| {
+                        let data = b.text_data(slot);
+                        let chars = b.word(slot, 1);
+                        let saved = b.call(Routine::Slice, &[data, n, chars]);
+                        // Slice returns a static literal for an empty string.
+                        b.out.push(Step::Copy(slot, saved));
+                        b.when(n, |b| b.change(slot, "-", distance));
+                    });
+                }
+                let top = b.word(arena, 0);
+                let total = b.calc(top, "-", used);
+                b.call(Routine::Copy, &[start, end, total]);
+                let after = b.calc(mark, "+", total);
+                b.write(arena, 0, after);
+            });
+            let current = b.word(arena, 0);
+            let next = b.offset(current, 32768);
+            b.out.push(Step::Copy(threshold, next));
+        });
+    }
+
+    // Copy a complete scalar range so slices never retain the source.
+    fn slice(&mut self) -> Slot {
+        let zero = self.lit(0);
+        let empty = self.calc(1, "==", zero);
+        let blank = self.string("");
+        self.finish_if(empty, blank);
+        let size = self.offset(1, 24);
+        let text = self.call(Routine::Allocate, &[size]);
+        self.write(text, 0, 1);
+        self.write(text, 1, 2);
+        self.write(text, 2, zero);
+        let to = self.offset(text, 24);
+        self.call(Routine::Copy, &[to, 0, 1]);
+        text
+    }
+
+    fn split(&mut self) -> Slot {
+        let n = self.word(0, 0);
+        let src = self.text_data(0);
+        let sep = self.text_data(1);
+        let len = self.word(1, 0);
+        let zero = self.lit(0);
+        let one = self.lit(1);
+        let empty = self.calc(len, "==", zero);
+        let parts = self.sequence(0);
+        let first = self.lit(0);
+        let end = self.lit(0);
+        let count = self.lit(0);
+        let emit = |b: &mut Self| {
+            let start = b.calc(src, "+", first);
+            let size = b.calc(end, "-", first);
+            let piece = b.call(Routine::Slice, &[start, size, count]);
+            let next = b.call(Routine::AppendPrivate, &[parts, piece]);
+            b.out.push(Step::Copy(parts, next));
+        };
+        // With an empty separator, emit one item per Unicode scalar
+        // surrounded by two empty items, including on empty input.
+        self.when(empty, emit);
+        self.repeat(end, "<", n, |b| {
+            let p = b.calc(src, "+", end);
+            let after = b.calc(end, "+", len);
+            let fits = b.calc(after, "<=", n);
+            let nonempty = b.calc(len, ">", zero);
+            let found = b.calc(fits, "*", nonempty);
+            b.when(found, |b| {
+                let i = b.lit(0);
+                b.repeat(i, "<", len, |b| {
+                    let a = b.calc(p, "+", i);
+                    let x = b.load(a, Width::Byte);
+                    let c = b.calc(sep, "+", i);
+                    let y = b.load(c, Width::Byte);
+                    let different = b.calc(x, "!=", y);
+                    b.when(different, |b| {
+                        b.out.push(Step::Copy(found, zero));
+                        b.out.push(Step::Copy(i, len));
+                    });
+                    b.change(i, "+", one);
+                });
+            });
+            let hit = b.block(|b| {
+                emit(b);
+                b.out.push(Step::Copy(end, after));
+                b.out.push(Step::Copy(first, end));
+                b.out.push(Step::Copy(count, zero));
+            });
+            let miss = b.block(|b| {
+                let head = b.load(p, Width::Byte);
+                b.change(end, "+", one);
+                for threshold in [0xc0, 0xe0, 0xf0] {
+                    let byte = b.lit(threshold);
+                    let extra = b.calc(head, ">=", byte);
+                    b.change(end, "+", extra);
+                }
+                b.change(count, "+", one);
+                b.when(empty, |b| {
+                    emit(b);
+                    b.out.push(Step::Copy(first, end));
+                    b.out.push(Step::Copy(count, zero));
+                });
+            });
+            b.out.push(Step::If(found, hit, miss));
+        });
+        emit(self);
+        self.write(parts, 2, zero);
+        parts
+    }
+}
+
+// An opt-in wrapper reports successfully completed applications, including
+// an early return from main. The normal ABI has no diagnostics overhead.
+pub(super) fn statistics(unit: &mut Unit) {
+    let entry = unit.entry.expect("entry point");
+    unit.functions[entry].export = false;
+    unit.functions[entry].name = "$application".into();
+    let mut body = vec![
+        Step::Call(None, entry, vec![]),
+        Step::Address(0, Address::Arena),
+    ];
+    unit.console = true;
+    unit.numbers = true;
+    for (label, offset) in [("krygo direct: peak=", 8), (" allocations=", 16)] {
+        body.push(Step::Text(unit.text.len(), label.len()));
+        unit.text.extend(label.as_bytes());
+        body.push(Step::Const(1, offset));
+        body.push(Step::Calc(2, "+".into(), 0, 1));
+        body.push(Step::Load(3, 2, Width::Word));
+        body.push(Step::Number(3));
+    }
+    body.push(Step::Text(unit.text.len(), 1));
+    unit.text.push(b'\n');
+    unit.entry = Some(unit.functions.len());
+    unit.functions.push(Func {
+        name: "main".into(),
+        export: true,
+        slots: 4,
+        body,
+        ..Func::default()
+    });
 }

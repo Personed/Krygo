@@ -123,8 +123,8 @@ fn sign(out: &mut Vec<u8>, text_size: usize) {
     debug_assert_eq!(out.len(), limit + size);
 }
 
-pub(super) fn executable(code: &[u8], literals: &[u8], has_arena: bool) -> Vec<u8> {
-    let arena = if has_arena { super::ARENA_SIZE } else { 0 };
+pub(super) fn executable(code: &[u8], literals: &[u8], arena: usize) -> Vec<u8> {
+    let has_arena = arena != 0;
     let data = got(code.len() + literals.len());
     let link = data + PAGE;
     // BIND_OPCODE: libSystem (ordinal 1), pointer, segment 2 + 0.

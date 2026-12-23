@@ -43,7 +43,7 @@ typedef struct Frame {
 } Frame;
 static Frame *roots;
 static Object *heap;
-static size_t live, peak, cycles, threshold = 32768;
+static size_t live, peak, cycles, threshold = 16384;
 /* Keep recently used size classes and one detached text buffer. Object
  * headers track physical size separately from logical element counts. */
 enum { QUANTUM = 16, SMALL_PAYLOAD = 512, CLASSES = SMALL_PAYLOAD/QUANTUM+1,
@@ -166,9 +166,11 @@ static __attribute__((noinline)) void collect(void) {
     }
     *link=NULL;
     cycles++;
-    /* Give a mostly live heap extra room to avoid scanning it too often. */
-    size_t room=live>before/2 ? live/2 : live/4;
-    threshold=plus(live,plus(32768,room));
+    /* Keep short-lived objects in a small working set. Grow the interval
+     * for mostly retained data to amortize walking the root graph. */
+    size_t base=live<4096 ? 16384 : 32768;
+    size_t room=plus(base,live>before/2 ? live/2 : live/4);
+    threshold=plus(live,room);
     if (profile_gc) {
         clock_t end=clock();
         if (start!=(clock_t)-1 && end!=(clock_t)-1 && end>=start) {
@@ -413,6 +415,16 @@ static __attribute__((noinline)) V editable(V v, size_t extra) {
     copy.obj->len=n;
     copy.obj->exclusive=true;
     return copy;
+}
+/* A counted loop with one append per iteration can size a fresh list
+ * once. Keep the logical length at zero until each item is initialized. */
+static V prepare_append(V v, int64_t first, int64_t last) {
+    uint64_t n=(uint64_t)last-(uint64_t)first;
+    if (last<=first || n<8 || n>65536 || v.obj->len) return v;
+    V next=aggregate(KG_SEQ,(size_t)n);
+    next.obj->len=0;
+    next.obj->exclusive=true;
+    return next;
 }
 static V assign_push(V v,V x) {
     v=editable(v,1);

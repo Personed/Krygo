@@ -205,3 +205,5 @@ if __name__ == "__main__":
         finally:
             os.chdir(start)
     print("Redacted reports, worker validation and controlled Rust and C11 replay passed")
+    import dev14
+    dev14.exercise()

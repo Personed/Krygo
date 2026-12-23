@@ -11,7 +11,14 @@ fn main() -> ExitCode {
         .find(|p| p.ends_with("app.rs"))
         .unwrap();
     let code = fs::read_to_string(app).unwrap();
-    let line = "served += 1;";
+    // Parallel dispatch also increments served, before the worker replies.
+    // Use the serial shutdown check after delivery when available (1.3+).
+    let shutdown = "if self.reply_buffers.stopping.get() {";
+    let line = if code.contains(shutdown) {
+        shutdown
+    } else {
+        "served += 1;"
+    };
     assert_eq!(code.matches(line).count(), 1);
     let start = "let mut connection = None;";
     assert_eq!(code.matches(start).count(), 1);

@@ -40,7 +40,7 @@ The [standalone server](../examples/server.kg) uses a count of zero and keeps li
 
 `http::serve(address, count, handler)` returns `Result<Int, String>`. Each processed request counts once, including a malformed request. The count must be nonnegative. The address must be a numeric IP and port. Port zero selects a free port. The runtime reports the bound address on stderr. Repeat `--allow-listen` for additional allowed addresses. Arguments supplied to a built application work the same way.
 
-A handler is a named, non-generic function receiving one `HttpRequest`. Its effects propagate to the caller. A handler may read or write files if the caller supplies the matching grants. It cannot start another listener. The server invokes one handler at a time. The default order is the order in which connections are accepted. The optional pool dispatches complete frames as they become ready. This keeps a profile update and its effects together. A handler can run [task batches](concurrency.md) within its declared effects.
+A handler is a named, non-generic function receiving one `HttpRequest`. Its effects propagate to the caller. A handler may read or write files if the caller supplies the matching grants. It cannot start another listener. The original modes invoke one handler at a time. Use [parallel handlers](#parallel-handlers) for pure work on independent connections. The default order is the order in which connections are accepted. The optional pool dispatches complete frames as they become ready. This keeps a profile update and its effects together. A handler can run [task batches](concurrency.md) within its declared effects.
 
 | Field | Type | Meaning |
 | --- | --- | --- |
@@ -62,32 +62,58 @@ The original `http::serve` mode writes the content length and closes each connec
 
 Both modes accept HTTP/1.1 chunked bodies with up to 1 MiB of decoded text and 16 KiB of framing. They reject conflicting lengths, trailers and chunk extensions. UTF-8 characters may span chunks. The recording stores a canonical request and checks each outgoing chunk during replay. Use a bounded count or a graceful shutdown when recording.
 
+## Parallel handlers
+
+`http::serve_parallel(address, count, handler)` serves persistent HTTP/1.1 connections with a bounded pool. In the opening example, change `http::serve` to `http::serve_parallel` and start the listener without `--record` to try it. The calling function still needs `Listen` and an exact bind grant.
+
+The handler must be a named, non-generic, pure function from `HttpRequest` to `HttpReply` or `HttpResponse`. The compiler rejects effectful handlers with `E091`. This includes handlers calling the `Clock`-checked cancellation and shutdown APIs. Use a positive request budget for an automatic stop.
+
+Socket workers can run handlers for separate connections at the same time. Each worker has private scratch buffers and no runtime grants. Requests on one connection stay ordered, including pipelined requests. Workers finish their current replies before the listener returns. Use this mode for CPU-intensive handlers. For short replies, sending work to another thread can cost more than executing the handler directly.
+
 ## Concurrent connections
 
-Set `KRYGO_HTTP_WORKERS` when starting any of the three serving modes. Existing programs keep their original serial behavior when the pool options are unset.
+Set `KRYGO_HTTP_WORKERS` when starting any of the four serving modes. Existing programs keep their original serial behavior when the pool options are unset.
 
 ```sh
 KRYGO_HTTP_WORKERS=4 KRYGO_HTTP_QUEUE=64 KRYGO_HTTP_IDLE_TIMEOUT_MS=5000 \
   krygo run app.kg --allow-listen 127.0.0.1:8080
 ```
 
-The first three settings below each enable the pool. The last two also apply to serial serving. Durations are integer milliseconds.
+The first four settings below each enable the pool. The others also apply to serial serving. Durations are integer milliseconds.
 
 | Setting | Range | Default | What it controls |
 | --- | --- | --- | --- |
-| `KRYGO_HTTP_WORKERS` | 1–32 | 1 when enabled | Maximum concurrent socket workers |
+| `KRYGO_HTTP_WORKERS` | 1–32 | 1, or available CPUs clamped to 2–32 for `serve_parallel` | Maximum concurrent socket workers |
 | `KRYGO_HTTP_QUEUE` | 1–1024 | 64 | Total waiting and parked connections |
 | `KRYGO_HTTP_IDLE_TIMEOUT_MS` | 1–300000 | 10000 | Time between persistent requests |
+| `KRYGO_HTTP_QUEUE_TIMEOUT_MS` | 1–300000 | off | Maximum age of a queued request when selected for dispatch |
 | `KRYGO_HTTP_TIMEOUT_MS` | 1–300000 | 10000 | Request I/O including TLS negotiation, and a separate write budget |
 | `KRYGO_HTTP_HANDLER_TIMEOUT_MS` | 1–300000 | 10000 | Cooperative deadline starting at handler dispatch |
+| `KRYGO_HTTP_METRICS` | 0 or 1 | 0 | Write live listener metrics to stderr |
 
 Each idle keep-alive connection releases its worker. An incomplete request can occupy a worker until its I/O deadline. The server admits connections in small batches so ready requests get a turn during bursts. The queue limit includes waiting and parked sockets together. With four workers and `KRYGO_HTTP_QUEUE=1`, the server can hold four active connections plus one waiting or parked connection. It can close a parked connection to free the slot. At capacity, new clients wait in the operating system backlog. Per-connection pipelining stays ordered. Across connections a complete request may run before an earlier, fragmented request.
 
-On Linux and macOS, the pool starts socket workers on demand. On Windows, it starts them before announcing the listener to avoid thread creation during the first burst. All platforms reuse workers until shutdown. A complete plaintext keep-alive request can run entirely on the dispatcher. A partial header, a stalled connection, TLS or a pending final write still goes to a worker.
+With a queue timeout, the server checks the age of each accepted socket as it leaves the waiting queue. An expired request receives HTTP 503 and counts toward the limit. Its handler never runs. Time in the OS backlog and idle intervals between requests are excluded. For a returning peer the timer starts when the pool detects the next request. A saturated server can take longer than this interval to send the error.
 
-On Windows, the plaintext keep-alive pool limits speculative accepts to one batch of workers. A socket that has received no bytes can rejoin the bounded queue for up to 2 ms after acceptance. It keeps its original read deadline. A lone client that just received a reply gets up to 100 µs to send its next request before the server checks the backlog. This can cost extra polling during a burst. See the [Windows measurements](../benchmarks/results/v1.3.0/http.md).
+On Linux and macOS, the pool starts socket workers on demand. On Windows, it starts them before announcing the listener to avoid thread creation during the first burst. All platforms reuse workers until shutdown. With a serial handler, a complete plaintext keep-alive request can run entirely on the dispatcher. A partial header, a stalled connection, TLS or a pending final write still goes to a worker.
 
-Handlers and stream generators run serially, including their file effects. A long handler or slow stream can delay other handlers. Recording waits for each write outcome and captures the actual dispatch order. Replay runs offline without a listener or workers and ignores the live pool settings.
+On Windows, the plaintext keep-alive pool limits speculative accepts to one batch of workers. A socket that has received no bytes can rejoin the bounded queue for up to 2 ms after acceptance. It keeps its original read deadline. A lone plaintext client that just received a reply gets up to 100 µs on Windows or 35 µs on Linux and macOS to send its next request before the server checks the backlog. This can cost extra polling during a burst. See the [Windows measurements](../benchmarks/results/v1.3.0/http.md).
+
+Recording runs every handler serially, including those passed to `serve_parallel`. It waits for each write outcome and captures the actual dispatch order. Replay runs offline without a listener or socket workers and ignores the live pool settings.
+
+## Listener metrics
+
+Set `KRYGO_HTTP_METRICS=1` for a live run. Every 1,024 completions and once more when the serve call finishes, stderr receives a line beginning with `krygo http: ` followed by a JSON object. Each listener starts new counters. Recording and replay omit these reports. Metrics contain no paths, headers, bodies or peer addresses.
+
+| Field | Meaning |
+| --- | --- |
+| `final` | True for the last report after all workers finish. |
+| `requests`, `requests_per_second` | Completed dispatches and average rate since listener setup, including idle time. |
+| `p95_us` | Nearest-rank 95th percentile in microseconds over the most recent 1,024 completions or fewer. Timing begins after framing and ends at the response write or handoff to a writer. Use a client benchmark to include network and queue delays. |
+| `rejected`, `reused` | Framing failures and expired requests, and requests on an existing connection. Application error responses do not increment `rejected`. |
+| `parallel`, `active_peak` | Valid dispatches to parallel handlers and maximum simultaneous dispatches across all handlers. |
+| `worker_jobs`, `workers_peak` | Jobs submitted to socket workers and peak occupied worker slots. A single request can involve multiple jobs. |
+| `queue_peak` | Highest observed count of waiting plus parked connections. |
 
 ## Routes, cancellation and shutdown
 

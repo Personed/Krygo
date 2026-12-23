@@ -152,7 +152,8 @@ struct Runtime {
     env_keys: Vec<String>,
     read_root: Option<PathBuf>,
     write_root: Option<PathBuf>,
-    origins: Vec<String>,
+    // Empty verb grants GET and POST. The authority must still match exactly.
+    origins: Vec<(String, &'static str)>,
     listeners: Vec<std::net::SocketAddr>,
     input_buffer: InputBuffer,
     reply_buffers: ReplyBuffers,
@@ -306,13 +307,18 @@ impl Runtime {
                         listeners.push(addr);
                     }
                 }
-                "--allow-net" => {
+                "--allow-net" | "--allow-net-get" | "--allow-net-post" => {
                     let s = value.to_str().unwrap_or("");
                     if http_origin(s).is_none() {
-                        fail("expected --allow-net http[s]://host[:port]")
+                        fail(format_args!("expected {flag} http[s]://host[:port]"))
                     }
                     if NETWORK_GRANTS {
-                        origins.push(s.to_owned());
+                        let verb = match flag {
+                            "--allow-net-get" => "GET",
+                            "--allow-net-post" => "POST",
+                            _ => "",
+                        };
+                        origins.push((s.to_owned(), verb));
                     }
                 }
                 _ => fail(format_args!("unknown or duplicate option {flag}")),
@@ -463,6 +469,10 @@ impl Runtime {
                 value.to_owned()
             }
             Trace::Replay(lines) => {
+                #[cfg(krygo_debug)]
+                if kind != "end" {
+                    dbg_stop(id, kind, self.effect_site.get());
+                }
                 if self.step.get() && kind != "end" {
                     self.prompt(id, kind);
                 }

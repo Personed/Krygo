@@ -2,17 +2,29 @@
 //! their operands once in source order, then store fields in declaration order.
 use super::*;
 
+use crate::backend::specialize::{finite, Bindings};
+
+fn data<'a>(types: &'a [ir::Data], ty: &Ty) -> Option<&'a ir::Data> {
+    let Ty::Named(name, _) = ty else { return None };
+    types.iter().find(|d| d.name == *name)
+}
 fn record<'a>(types: &'a [ir::Data], ty: &Ty) -> Option<&'a [(String, Ty)]> {
-    let Ty::Named(name, args) = ty else {
-        return None;
-    };
-    if !args.is_empty() {
-        return None;
-    }
-    match &types.iter().find(|d| d.name == *name)?.shape {
+    match &data(types, ty)?.shape {
         ir::Shape::Record(fields) => Some(fields),
         _ => None,
     }
+}
+pub(super) fn tag(types: &[ir::Data], ty: &Ty, variant: &str) -> i64 {
+    if ty.as_named("Option").is_some() || ty.as_named("Result").is_some() {
+        return i64::from(matches!(variant, "Some" | "Ok"));
+    }
+    let ir::Shape::Enum(variants) = &data(types, ty).expect("checked enum").shape else {
+        unreachable!()
+    };
+    variants
+        .iter()
+        .position(|(v, _)| v == variant)
+        .expect("checked variant") as i64
 }
 
 pub(super) fn supported(types: &[ir::Data], ty: &Ty) -> bool {
@@ -25,11 +37,34 @@ pub(super) fn supported(types: &[ir::Data], ty: &Ty) -> bool {
         *budget -= 1;
         let mut child = |t: &Ty| visit(types, t, depth - 1, budget);
         match ty {
-            Ty::Int | Ty::Bool | Ty::Text => true,
+            Ty::Int | Ty::Bool | Ty::Text | Ty::Float => true,
+            Ty::Map(k, v) => child(k) && child(v),
             Ty::List(item) | Ty::Array(item, _) => child(item),
             Ty::Named(name, args) if name == "Option" || name == "Result" => args.iter().all(child),
-            Ty::Named(..) => {
-                record(types, ty).is_some_and(|fields| fields.iter().all(|(_, t)| child(t)))
+            Ty::Named(_, args) => {
+                if !finite(args) {
+                    return false;
+                }
+                let Some(d) = data(types, ty) else {
+                    return false;
+                };
+                let bindings = Bindings {
+                    params: &d.params,
+                    types: args,
+                };
+                let mut member = |ty: &Ty| {
+                    if args.is_empty() {
+                        return child(ty);
+                    }
+                    let mut t = ty.clone();
+                    bindings.apply(&mut t);
+                    child(&t)
+                };
+                match &d.shape {
+                    ir::Shape::Record(fields) => fields.iter().all(|(_, t)| member(t)),
+                    ir::Shape::Enum(tags) => tags.iter().all(|(_, ts)| ts.iter().all(&mut member)),
+                    ir::Shape::Opaque => false,
+                }
             }
             _ => false,
         }
@@ -55,9 +90,11 @@ impl Lower<'_> {
 
     // These receivers are only inspected. They cannot introduce an alias
     // to the outer sequence, so leave its exclusive-write flag alone.
-    fn inspect(&mut self, e: &Expr, out: &mut Block) -> Result<Slot> {
+    pub(super) fn inspect(&mut self, e: &Expr, out: &mut Block) -> Result<Slot> {
         match &e.kind {
-            Kind::Var(name) if e.ty.item().is_some() => self.var(name, e.at),
+            Kind::Var(name) if e.ty.item().is_some() || matches!(e.ty, Ty::Map(..)) => {
+                self.var(name, e.at)
+            }
             _ => self.value(e, out),
         }
     }
@@ -71,6 +108,16 @@ impl Lower<'_> {
         e: &Expr,
         out: &mut Block,
     ) -> Result<bool> {
+        if let Kind::Op(Op::Push, items) = &e.kind {
+            if matches!(&items[0].kind,Kind::Var(n) if n==name) {
+                let item = self.value(&items[1], out)?;
+                let updated = self
+                    .builder(out)
+                    .call(Routine::AppendPrivate, &[dest, item]);
+                out.push(Step::Copy(dest, updated));
+                return Ok(true);
+            }
+        }
         let Kind::Op(Op::UnwrapOr, args) = &e.kind else {
             return Ok(false);
         };
@@ -93,21 +140,60 @@ impl Lower<'_> {
     fn lookup(&mut self, args: &[Expr], out: &mut Block) -> Result<(Slot, Slot)> {
         let seq = self.inspect(&args[0], out)?;
         let index = self.value(&args[1], out)?;
-        Ok(self.builder(out).lookup(seq, index))
+        if let Ty::Map(key, _) = &args[0].ty {
+            Ok(self.builder(out).map_lookup(seq, index, key))
+        } else {
+            Ok(self.builder(out).lookup(seq, index))
+        }
     }
 
     // Scalar arithmetic, calls, matches and ordinary variable references
     // still use the common lowering pass.
     pub(super) fn managed(&mut self, e: &Expr, out: &mut Block) -> Result<Option<Slot>> {
         Ok(Some(match &e.kind {
-            Kind::Var(name) if e.ty.item().is_some() => {
+            Kind::Var(name) if e.ty.item().is_some() || matches!(e.ty, Ty::Map(..)) => {
                 let view = self.var(name, e.at)?;
                 let mut b = self.builder(out);
                 let shared = b.lit(0);
                 b.write(view, 2, shared);
                 view
             }
+            Kind::Float(n) => self.literal(n.to_bits() as i64, out),
+            Kind::Unary(_, v) if v.ty == Ty::Float => {
+                let value = self.value(v, out)?;
+                self.builder(out).calc(value, "fneg", value)
+            }
+            Kind::Binary(left, op, right) if left.ty == Ty::Float => {
+                let a = self.value(left, out)?;
+                let b = self.value(right, out)?;
+                self.builder(out).calc(a, &format!("f{op}"), b)
+            }
             Kind::Text(text) => self.builder(out).string(text),
+            Kind::Map(entries) => self.map_literal(&e.ty, entries, out)?,
+            Kind::Op(Op::Put | Op::Remove, args) => {
+                let map = self.value(&args[0], out)?;
+                self.change_map(map, args, out)?
+            }
+            Kind::Op(op @ (Op::Keys | Op::Values), args) => {
+                let map = self.inspect(&args[0], out)?;
+                let select_value = self.literal(i64::from(matches!(op, Op::Values)), out);
+                self.builder(out)
+                    .call(Routine::Project, &[map, select_value])
+            }
+            Kind::Op(Op::Contains, args) if matches!(args[0].ty, Ty::Map(..)) => {
+                let map = self.inspect(&args[0], out)?;
+                let key = self.value(&args[1], out)?;
+                self.builder(out).map_contains(map, key, &args[1].ty)
+            }
+            Kind::Op(Op::Split, args) => {
+                let text = self.value(&args[0], out)?;
+                let separator = self.value(&args[1], out)?;
+                self.builder(out).call(Routine::Split, &[text, separator])
+            }
+            Kind::Op(Op::Trim, args) => {
+                let text = self.value(&args[0], out)?;
+                self.builder(out).call(Routine::Trim, &[text])
+            }
             Kind::Join(parts) => {
                 let mut value = self.builder(out).string("");
                 for part in parts {
@@ -177,14 +263,14 @@ impl Lower<'_> {
                 p
             }
             Kind::Variant(tag, args) => {
-                let positive = matches!(tag.as_str(), "Some" | "Ok");
-                let flag = self.literal(i64::from(positive), out);
-                let value = if let Some(payload) = args.first() {
-                    self.value(payload, out)?
-                } else {
-                    self.literal(0, out)
-                };
-                self.builder(out).pack(&[flag, value])
+                let mut fields = vec![self.literal(self::tag(self.types, &e.ty, tag), out)];
+                for payload in args {
+                    fields.push(self.value(payload, out)?);
+                }
+                if fields.len() == 1 && e.ty.as_named("Option").is_some() {
+                    fields.push(self.literal(0, out));
+                }
+                self.builder(out).pack(&fields)
             }
             Kind::Try(inner) => {
                 let value = self.value(inner, out)?;
@@ -262,9 +348,12 @@ impl Lower<'_> {
     // Only dereference a variant payload after proving both tags agree.
     // Lists short-circuit at the first mismatch, including unequal lengths.
     pub(super) fn equal(&mut self, ty: &Ty, a: Slot, b: Slot, out: &mut Block) -> Slot {
+        let types = self.types;
         let mut cx = self.builder(out);
         match ty {
             Ty::Int | Ty::Bool => cx.calc(a, "==", b),
+            Ty::Float => cx.calc(a, "f==", b),
+            Ty::Map(k, v) => self.map_equal(k, v, a, b, out),
             Ty::Text => {
                 let cmp = cx.call(Routine::Compare, &[a, b]);
                 let zero = cx.lit(0);
@@ -314,17 +403,53 @@ impl Lower<'_> {
                 ));
                 same
             }
-            Ty::Named(..) => {
-                let mut same = cx.lit(1);
-                let fields = record(self.types, ty).expect("checked record");
-                for (i, (_, field)) in fields.iter().enumerate() {
-                    let mut code = self.builder(out);
-                    let x = code.word(a, i);
-                    let y = code.word(b, i);
-                    let ok = self.equal(field, x, y, out);
-                    same = self.builder(out).calc(same, "*", ok);
+            Ty::Named(_, args) => {
+                let d = data(types, ty).expect("checked type");
+                let bindings = Bindings {
+                    params: &d.params,
+                    types: args,
+                };
+                match &d.shape {
+                    ir::Shape::Record(fields) => {
+                        let mut same = cx.lit(1);
+                        for (i, (_, field)) in fields.iter().enumerate() {
+                            let mut t = field.clone();
+                            bindings.apply(&mut t);
+                            let mut code = self.builder(out);
+                            let x = code.word(a, i);
+                            let y = code.word(b, i);
+                            let ok = self.equal(&t, x, y, out);
+                            same = self.builder(out).calc(same, "*", ok);
+                        }
+                        same
+                    }
+                    ir::Shape::Enum(tags) => {
+                        let x = cx.word(a, 0);
+                        let y = cx.word(b, 0);
+                        let result = cx.calc(x, "==", y);
+                        let mut cases = vec![];
+                        for (i, (_, fields)) in tags.iter().enumerate() {
+                            if fields.is_empty() {
+                                continue;
+                            }
+                            let selected = self.equals_index(i, x, &mut cases);
+                            let mut body = vec![];
+                            for (j, t) in fields.iter().enumerate() {
+                                let mut ty = t.clone();
+                                bindings.apply(&mut ty);
+                                let mut code = self.builder(&mut body);
+                                let p = code.word(a, j + 1);
+                                let q = code.word(b, j + 1);
+                                let ok = self.equal(&ty, p, q, &mut body);
+                                body.push(Step::Calc(result, "*".into(), result, ok));
+                            }
+                            cases.push(Step::If(selected, body, vec![]));
+                        }
+                        out.push(Step::If(result, cases, vec![]));
+                        result
+                    }
+                    ir::Shape::Opaque => unreachable!(),
                 }
-                same
             }
             _ => unreachable!("unsupported type"),
         }
@@ -356,7 +481,9 @@ pub(in crate::backend) fn reclaim(program: &ir::Program, unit: &mut Unit) {
         *body = result;
     }
     for (f, ir) in unit.functions.iter_mut().zip(&program.functions) {
-        if !matches!(ir.sig.result, Ty::Int | Ty::Bool | Ty::Unit) || !opt::calls(&f.body) {
+        if !matches!(ir.sig.result, Ty::Int | Ty::Bool | Ty::Float | Ty::Unit)
+            || !opt::calls(&f.body)
+        {
             continue;
         }
         let arena = f.slots;
@@ -370,4 +497,31 @@ pub(in crate::backend) fn reclaim(program: &ir::Program, unit: &mut Unit) {
         f.body.insert(0, Step::Load(mark, arena, Width::Word));
         f.body.insert(0, Step::Address(arena, Address::Arena));
     }
+}
+
+// Is each loop-carried handle definitely overwritten before being read?
+// Only a straight-line prefix can establish this proof. Nested loops,
+// conditionals and early exits fall back to preserving the arena.
+pub(super) fn overwrite(body: &Block, pending: &mut HashSet<Slot>) -> bool {
+    for step in body {
+        let reads = |s: &Slot| pending.contains(s);
+        let written = match step {
+            Step::Const(d, _) | Step::Address(d, _) => Some(d),
+            Step::Copy(d, s) | Step::Load(d, s, _) if !reads(s) => Some(d),
+            Step::Calc(d, _, l, r) if !reads(l) && !reads(r) => Some(d),
+            Step::Select(d, s, l, r) if !reads(s) && !reads(l) && !reads(r) => Some(d),
+            Step::Call(d, _, args) if !args.iter().any(reads) => d.as_ref(),
+            Step::Store(l, r, _) | Step::Span(l, r) if !reads(l) && !reads(r) => None,
+            Step::Number(s) | Step::Capacity(s) | Step::Check(s) if !reads(s) => None,
+            Step::Text(..) => None,
+            _ => return false,
+        };
+        if let Some(d) = written {
+            pending.remove(d);
+            if pending.is_empty() {
+                return true;
+            }
+        }
+    }
+    false
 }

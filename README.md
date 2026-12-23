@@ -26,6 +26,12 @@ test "names keep their accents" {
 
 This is [a complete program](examples/session.kg). The greeting has no external effects. The compiler checks that every caller of an effectful function declares the effects it uses, including indirect calls.
 
+## Krygo 1.4.0 candidate
+
+[Build from this branch](docs/1.4.md) to compile the Vértice scoring and command rules directly, inspect a recording in VS Code, preserve typed functions between sessions or test pure parallel HTTP handlers. The guide covers the new standard modules, LCOV reports, memory accounting and backend limits. The stable downloads below remain at 1.3.0.
+
+[Compare 1.4.0 with 1.3.0](benchmarks/results/v1.4.0/README.md) on Linux, Windows and macOS. The ordered map example built 95.8–99.2% faster, while clean builds of the compiler itself took 13.2–17.0% longer. The report includes repeat runs for HTTP and native map execution.
+
 ## Krygo 1.3.0
 
 [Explore the 1.3 guide](docs/1.3.md). Keep the checker running between edits, step through a recording, export a redacted timeline or serve multiple HTTP connections with a bounded worker pool. The direct backends can build more programs with UTF-8 strings, lists and nested records. [Compare 1.3.0 with 1.2.0](benchmarks/results/v1.3.0/final-check/README.md) or [run the scale tests](benchmarks/scale.md).

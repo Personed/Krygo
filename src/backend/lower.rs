@@ -1,4 +1,5 @@
 use super::*;
+mod maps;
 mod runtime;
 mod values;
 use crate::ir::{ArmBody, Effect, Expr, Kind, Op, Pattern, Stmt, Ty};
@@ -33,7 +34,31 @@ fn lower_with(
     backend: Backend,
     managed: bool,
 ) -> Result<Unit> {
-    let mut unit = Unit::default();
+    let mut unit = Unit {
+        wasm: backend == Backend::Wasm,
+        ..Unit::default()
+    };
+    let start = Pos {
+        file: 0,
+        line: 1,
+        column: 1,
+    };
+    unit.stats = managed
+        && (target == Target::Tests || program.functions.iter().any(|f| f.sig.name == "main"))
+        && std::env::var("KRYGO_DIRECT_STATS").as_deref() == Ok("1");
+    if managed {
+        let mib = match std::env::var("KRYGO_DIRECT_ARENA_MIB") {
+            Err(std::env::VarError::NotPresent) => 64,
+            value => value
+                .ok()
+                .and_then(|s| s.parse::<usize>().ok())
+                .filter(|n| (1..=1024).contains(n))
+                .ok_or_else(|| {
+                    start.error("E102", "KRYGO_DIRECT_ARENA_MIB expects 1 through 1024")
+                })?,
+        };
+        unit.arena_size = mib << 20;
+    }
     let mut runtime = Runtime::new(
         managed,
         program.functions.len() + usize::from(target == Target::Tests),
@@ -151,11 +176,6 @@ fn lower_with(
             ..Func::default()
         });
     }
-    let start = Pos {
-        file: 0,
-        line: 1,
-        column: 1,
-    };
     if !unit.functions.iter().any(|f| f.export && !f.foreign) {
         return Err(start.error(
             "E101",
@@ -164,6 +184,10 @@ fn lower_with(
     }
     if matches!(backend, Backend::Native | Backend::Pe | Backend::MachO) && unit.entry.is_none() {
         return Err(start.error("E024", "missing entry point fn main()"));
+    }
+    runtime.emit(&mut unit);
+    if unit.arena && unit.stats {
+        runtime::statistics(&mut unit);
     }
     if backend == Backend::Wasm
         && unit.console
@@ -174,7 +198,6 @@ fn lower_with(
     {
         return Err(start.error("E101", "the WebAssembly console reserves the memory export"));
     }
-    runtime.emit(&mut unit);
     Ok(unit)
 }
 
@@ -190,7 +213,7 @@ struct Lower<'a> {
     runtime: &'a mut Runtime,
     vars: Vec<(String, Binding)>,
     slots: usize,
-    published: Vec<Slot>,
+    published: Vec<(Slot, bool)>,
 }
 impl<'a> Lower<'a> {
     fn new(
@@ -448,20 +471,48 @@ impl<'a> Lower<'a> {
         out: &mut Block,
     ) {
         let (first, prior) = scope;
-        if self.runtime.enabled
-            && self.published[prior..].iter().all(|&s| s >= first)
-            && (opt::calls(&body) || tests.iter().any(|(test, _)| opt::calls(test)))
+        if !self.runtime.enabled
+            || !(opt::calls(&body) || tests.iter().any(|(test, _)| opt::calls(test)))
         {
-            self.unit.arena = true;
-            let arena = self.alloc();
-            let mark = self.alloc();
-            out.push(Step::Address(arena, Address::Arena));
-            out.push(Step::Load(mark, arena, Width::Word));
-            let rewind = Step::Store(arena, mark, Width::Word);
+            out.push(Step::Loop(tests, body));
+            return;
+        }
+        let mut texts = true;
+        let mut escaping = HashSet::new();
+        for &(slot, text) in &self.published[prior..] {
+            if slot < first {
+                escaping.insert(slot);
+                texts &= text;
+            }
+        }
+        let local = escaping.is_empty();
+        let carried = !local && !values::overwrite(&body, &mut escaping.clone());
+        if carried && !texts {
+            out.push(Step::Loop(tests, body));
+            return;
+        }
+        self.unit.arena = true;
+        let arena = self.alloc();
+        let mark = self.alloc();
+        out.push(Step::Address(arena, Address::Arena));
+        out.push(Step::Load(mark, arena, Width::Word));
+        let rewind = Step::Store(arena, mark, Width::Word);
+        if carried {
+            let mut roots: Vec<_> = escaping.into_iter().collect();
+            roots.sort_unstable();
+            let threshold = self.builder(out).offset(mark, 32768);
+            self.builder(&mut body)
+                .compact_text(arena, mark, threshold, &roots);
+            out.push(Step::Loop(tests, body));
+        } else if local {
             body.push(rewind.clone());
             out.push(Step::Loop(tests, body));
             out.push(rewind);
         } else {
+            // The test can inspect the previous iteration. Only rewind on
+            // entry to a body that must replace every escaping handle. The
+            // final iteration stays live for users after the loop.
+            body.insert(0, rewind);
             out.push(Step::Loop(tests, body));
         }
     }
@@ -501,9 +552,11 @@ impl<'a> Lower<'a> {
                 }
                 Stmt::Set(n, e) => {
                     let dest = self.var(n, e.at)?;
-                    if self.runtime.enabled && !matches!(e.ty, Ty::Int | Ty::Bool) {
-                        self.published.push(dest);
-                        if self.update_sequence(n, dest, e, out)? {
+                    if self.runtime.enabled && !matches!(e.ty, Ty::Int | Ty::Bool | Ty::Float) {
+                        self.published.push((dest, e.ty == Ty::Text));
+                        if self.update_sequence(n, dest, e, out)?
+                            || self.update_map(n, dest, e, out)?
+                        {
                             continue;
                         }
                     }
@@ -567,7 +620,10 @@ impl<'a> Lower<'a> {
                         out,
                     );
                 }
-                Stmt::For(name, e, None, body) if self.runtime.enabled && e.ty.item().is_some() => {
+                Stmt::For(name, e, None, body)
+                    if self.runtime.enabled
+                        && (e.ty.item().is_some() || matches!(e.ty, Ty::Map(..))) =>
+                {
                     let value = self.value(e, out)?;
                     let seq = self.alloc();
                     out.push(Step::Copy(seq, value));
@@ -577,7 +633,11 @@ impl<'a> Lower<'a> {
                     let one = b.lit(1);
                     let test = b.slot();
                     let mut repeat = vec![];
-                    let item = self.builder(&mut repeat).item(seq, index);
+                    let item = if matches!(e.ty, Ty::Map(..)) {
+                        self.builder(&mut repeat).map_item(seq, index, false)
+                    } else {
+                        self.builder(&mut repeat).item(seq, index)
+                    };
                     self.vars.push((name.clone(), Binding::Value(item)));
                     self.block(body, &mut repeat)?;
                     self.vars.pop();
@@ -619,18 +679,29 @@ impl<'a> Lower<'a> {
         dst: Option<Slot>,
         name: &str,
         args: &[Expr],
+        result: &Ty,
         out: &mut Block,
     ) -> Result<()> {
+        // Direct functions have immutable parameters. A scalar result
+        // cannot carry a reference to one back into the calling scope.
+        let borrow =
+            self.runtime.enabled && matches!(result, Ty::Int | Ty::Float | Ty::Bool | Ty::Unit);
         let values = args
             .iter()
-            .map(|v| self.value(v, out))
+            .map(|v| {
+                if borrow {
+                    self.inspect(v, out)
+                } else {
+                    self.value(v, out)
+                }
+            })
             .collect::<Result<Vec<_>>>()?;
         out.push(Step::Call(dst, self.indices[name], values));
         Ok(())
     }
     fn action(&mut self, e: &Expr, out: &mut Block) -> Result<()> {
         match &e.kind {
-            Kind::Call(n, _, args) => self.call(None, n, args, out)?,
+            Kind::Call(n, _, args) => self.call(None, n, args, &e.ty, out)?,
             Kind::Op(Op::Print, args) => {
                 self.print(&args[0], out)?;
                 self.text("\n", out);
@@ -661,34 +732,34 @@ impl<'a> Lower<'a> {
         dst: Option<Slot>,
         out: &mut Block,
     ) -> Result<()> {
-        let sum =
-            subject.ty.as_named("Option").is_some() || subject.ty.as_named("Result").is_some();
-        if subject.ty != Ty::Bool && !(sum && self.runtime.enabled) {
+        if subject.ty != Ty::Bool && !self.runtime.enabled {
             return Err(unsupported(subject.at, "this match subject"));
         }
         let subject_slot = self.value(subject, out)?;
-        let test = if sum {
-            self.builder(out).word(subject_slot, 0)
-        } else {
+        let tag = if subject.ty == Ty::Bool {
             subject_slot
+        } else {
+            self.builder(out).word(subject_slot, 0)
         };
-        let mut lower_arm = |value: bool| -> Result<Block> {
-            let arm = arms
-                .iter()
-                .find(|arm| {
-                    matches!(arm.pattern, Pattern::Wildcard)
-                        || matches!(arm.pattern,Pattern::Bool(v) if v==value)
-                        || matches!(&arm.pattern,Pattern::Variant(tag,_) if matches!(tag.as_str(),"Some"|"Ok")==value)
-                })
-                .expect("exhaustive match");
+        // Every variant is checked by the front-end. Evaluate the subject
+        // once, test each tag and only then touch its payload words.
+        let mut cases = Vec::with_capacity(arms.len());
+        for arm in arms {
             let mut body = vec![];
             let saved = self.vars.len();
-            if let Pattern::Variant(_, bindings) = &arm.pattern {
-                if let Some(name) = bindings.first().filter(|n| n.as_str() != "_") {
-                    let item = self.builder(&mut body).word(subject_slot, 1);
-                    self.vars.push((name.clone(), Binding::Value(item)));
+            let expected = match &arm.pattern {
+                Pattern::Wildcard => None,
+                Pattern::Bool(v) => Some(i64::from(*v)),
+                Pattern::Variant(name, bindings) => {
+                    for (i, binding) in bindings.iter().enumerate() {
+                        if binding != "_" {
+                            let item = self.builder(&mut body).word(subject_slot, i + 1);
+                            self.vars.push((binding.clone(), Binding::Value(item)));
+                        }
+                    }
+                    Some(values::tag(self.types, &subject.ty, name))
                 }
-            }
+            };
             match &arm.body {
                 ArmBody::Block(b, _) => self.block(b, &mut body)?,
                 ArmBody::Value(v) => {
@@ -701,13 +772,21 @@ impl<'a> Lower<'a> {
                 }
             }
             self.vars.truncate(saved);
-            Ok(body)
-        };
-        if arms.len() == 1 {
-            out.extend(lower_arm(true)?);
-        } else {
-            out.push(Step::If(test, lower_arm(true)?, lower_arm(false)?));
+            cases.push((expected, body));
         }
+        let (_, mut rest) = cases.pop().expect("exhaustive match");
+        for (expected, body) in cases.into_iter().rev() {
+            let value = expected.expect("wildcard must be last");
+            if value == 0 {
+                rest = vec![Step::If(tag, rest, body)];
+            } else {
+                let mut check = vec![];
+                let cond = self.equals_index(value as usize, tag, &mut check);
+                check.push(Step::If(cond, body, rest));
+                rest = check;
+            }
+        }
+        out.extend(rest);
         Ok(())
     }
     fn value(&mut self, e: &Expr, out: &mut Block) -> Result<Slot> {
@@ -803,7 +882,7 @@ impl<'a> Lower<'a> {
                 let right = self.value(r, out)?;
                 out.push(Step::Calc(dst, op.clone(), left, right));
             }
-            Kind::Call(name, _, args) => self.call(Some(dst), name, args, out)?,
+            Kind::Call(name, _, args) => self.call(Some(dst), name, args, &e.ty, out)?,
             Kind::Match(subject, arms) => self.branch(subject, arms, Some(dst), out)?,
             _ => return Err(unsupported(e.at, "this expression")),
         }

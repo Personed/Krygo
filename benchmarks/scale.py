@@ -1,5 +1,6 @@
 """Run large-project, runtime, trace and persistent HTTP comparisons on a PR."""
 import argparse
+from contextlib import ExitStack
 import hashlib
 import json
 import os
@@ -102,28 +103,33 @@ def project(work, compilers, data, count):
     for case in ("check", "unchanged", "edited"):
         paired(data, f"{name}-{case}", check)
 
-    # There was no persistent mode in 1.2. Record it separately.
-    with subprocess.Popen([compilers["after"], "check-server"], cwd=root,
-                          stdin=subprocess.PIPE, stdout=subprocess.PIPE) as server:
-        try:
-            info["server_edits_ns"] = []
-            for i in range(14):
-                leaf.write_bytes(edited if i % 2 else original)
-                start = perf_counter_ns()
-                server.stdin.write(b"check\n")
-                server.stdin.flush()
-                result = json.loads(server.stdout.readline())
-                elapsed = perf_counter_ns() - start
-                if not result["ok"] or i and result["bodies"] != 1:
-                    raise ValueError(f"Unexpected invalidation: {result}")
-                if i >= 2:
-                    info["server_edits_ns"].append(elapsed)
-            server.stdin.close()
-            if server.wait(timeout=30):
+    # Start each compiler once on the same graph. Alternate request order
+    # while keeping each process's own sequence of previous edits identical.
+    with ExitStack() as stack:
+        servers = {}
+        for label, cli in compilers.items():
+            proc = stack.enter_context(subprocess.Popen([cli, "check-server"], cwd=root,
+                stdin=subprocess.PIPE, stdout=subprocess.PIPE))
+            stack.callback(proc.kill)
+            servers[label] = proc
+
+        def edit(label, i):
+            proc = servers[label]
+            leaf.write_bytes(edited if i % 2 else original)
+            start = perf_counter_ns()
+            proc.stdin.write(b"check\n")
+            proc.stdin.flush()
+            result = json.loads(proc.stdout.readline())
+            elapsed = perf_counter_ns() - start
+            if not result["ok"] or i and result["bodies"] != 1:
+                raise ValueError(f"Unexpected {label} invalidation: {result}")
+            return {"elapsed_ns": elapsed}
+
+        paired(data, f"{name}-server-edit", edit, 12)
+        for proc in servers.values():
+            proc.stdin.close()
+            if proc.wait(timeout=30):
                 raise ValueError("Compiler server failed")
-        finally:
-            if server.poll() is None:
-                server.kill()
 
 
 def heap(work, compilers, data):
@@ -190,6 +196,21 @@ fn main() uses Console {
         return {"elapsed_ns": elapsed}
 
     paired(data, "native-lists", native, 12)
+    # 1.3 uses the C fallback, 1.4 emits machine code. Verify the same
+    # application result on each run and measure build and execution apart.
+    source = Path(__file__).parent / "host" / "map.kg"
+    def ordered_maps(label, _):
+        path = work / ("ordered-" + label + EXT)
+        path.unlink(missing_ok=True)
+        start = perf_counter_ns()
+        execute(compilers[label], "build", source, "--target", "native", "-o", path)
+        compiled = perf_counter_ns()
+        result = execute(path)
+        end = perf_counter_ns()
+        if result.stdout.strip() != b"81995244":
+            raise ValueError("Incorrect ordered map snapshot or total")
+        return {"build_ns": compiled-start, "run_ns": end-compiled}
+    paired(data, "native-maps", ordered_maps)
 
 
 def replay(work, compilers, data, n):

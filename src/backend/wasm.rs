@@ -80,7 +80,7 @@ pub(super) fn module(unit: &Unit, cache: &mut dyn CodeCache) -> Vec<u8> {
         }
         let key = cache
             .enabled()
-            .then(|| format!("wasm2:{base}:{has_text}:{arena}:{f:?}"));
+            .then(|| format!("wasm3:{base}:{has_text}:{arena}:{f:?}"));
         let body = key
             .as_ref()
             .and_then(|k| cache.read(k.as_bytes()))
@@ -113,9 +113,19 @@ pub(super) fn module(unit: &Unit, cache: &mut dyn CodeCache) -> Vec<u8> {
     }
     section(&mut output, 3, &decls);
     if !unit.text.is_empty() || unit.arena {
-        let mut memory = vec![1, 0];
-        let size = arena + if unit.arena { ARENA_SIZE } else { 0 };
+        // Allocate only the literal segment and the arena header up front.
+        // The allocator grows in 64 KiB pages up to the requested bound.
+        let mut memory = vec![1, u8::from(unit.arena)];
+        let size = arena
+            + if unit.arena {
+                unit.header() as usize
+            } else {
+                0
+            };
         unsigned(&mut memory, size.div_ceil(65536));
+        if unit.arena {
+            unsigned(&mut memory, (arena + unit.reservation()).div_ceil(65536));
+        }
         section(&mut output, 5, &memory);
     }
     section(&mut output, 7, &exports);
@@ -155,6 +165,51 @@ impl Encoder {
         self.b.extend([0x04, 0x40, 0x00, 0x0b]);
     }
     fn calc(&mut self, d: Slot, op: &str, a: Slot, b: Slot) {
+        if op == "reserve" {
+            // Required pages = ceil((arena + header + next) / 65536).
+            // The allocator has already verified the byte limit.
+            self.get(a);
+            self.get(b);
+            self.b.push(0x7c);
+            self.number((self.arena + 65535) as i64);
+            self.b.push(0x7c);
+            self.number(16);
+            self.b.push(0x88); // i64.shr_u
+            self.set(d);
+            self.get(d);
+            self.b.extend([0xa7, 0x3f, 0, 0x4b, 0x04, 0x40]); // if required > memory.size
+            self.get(d);
+            self.b
+                .extend([0xa7, 0x3f, 0, 0x6b, 0x40, 0, 0x41, 0x7f, 0x46]); // memory.grow(delta) == -1
+            self.trap_if();
+            self.b.push(0x0b);
+            return;
+        }
+        if op.starts_with('f') {
+            self.get(a);
+            self.b.push(0xbf); // f64.reinterpret_i64
+            if op != "fneg" {
+                self.get(b);
+                self.b.push(0xbf);
+            }
+            let ins = match op {
+                "fneg" => 0x9a,
+                "f+" => 0xa0,
+                "f-" => 0xa1,
+                "f*" => 0xa2,
+                "f/" => 0xa3,
+                "f==" => 0x61,
+                "f!=" => 0x62,
+                "f<" => 0x63,
+                "f>" => 0x64,
+                "f<=" => 0x65,
+                "f>=" => 0x66,
+                _ => unreachable!(),
+            };
+            self.b.extend([ins, if ins < 0x70 { 0xad } else { 0xbd }]);
+            self.set(d);
+            return;
+        }
         if op == "normalize" {
             self.test(a);
             self.b.push(0xad);

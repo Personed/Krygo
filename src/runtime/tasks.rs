@@ -60,8 +60,27 @@ enum Work<T> {
     Running(JoinHandle<T>),
     Ready(T),
 }
-// A request belongs to one invocation, even for nested inline work.
-type CancelToken = Arc<std::sync::atomic::AtomicBool>;
+// Cancellation follows the spawn tree down, never from a child to a
+// sibling. Keep a strong reference so a returned task retains its ancestry.
+type CancelToken = Arc<TaskCancellation>;
+struct TaskCancellation {
+    requested: std::sync::atomic::AtomicBool,
+    parent: Option<CancelToken>,
+}
+impl TaskCancellation {
+    fn cancelled(&self) -> bool {
+        let mut token = self;
+        loop {
+            if token.requested.load(Ordering::Acquire) {
+                return true;
+            }
+            match token.parent.as_deref() {
+                Some(parent) => token = parent,
+                None => return false,
+            }
+        }
+    }
+}
 thread_local! {static CANCELLATION:RefCell<Option<CancelToken>>=const{RefCell::new(None)};}
 struct TaskState<T> {
     cancel: CancelToken,
@@ -113,17 +132,23 @@ impl<T> Work<T> {
         }
     }
 }
+fn task_scope<T>(signal: Option<CancelToken>, work: impl FnOnce() -> T) -> T {
+    // A nested task can run inline when the process budget is exhausted.
+    let previous = CANCELLATION.replace(signal);
+    let result = work();
+    CANCELLATION.set(previous);
+    result
+}
+
 fn spawn_task<T: Send + 'static>(
     work: impl FnOnce(&Runtime) -> T + Send + 'static,
 ) -> Data_Task<T> {
-    let cancel = CancelToken::default();
-    let signal = cancel.clone();
-    let result = schedule(move || {
-        let previous = CANCELLATION.replace(Some(signal));
-        let value = work(&Runtime::live());
-        CANCELLATION.set(previous);
-        value
+    let cancel = Arc::new(TaskCancellation {
+        requested: Default::default(),
+        parent: CANCELLATION.with_borrow(Clone::clone),
     });
+    let signal = cancel.clone();
+    let result = schedule(move || task_scope(Some(signal), || work(&Runtime::live())));
     Data_Task(Arc::new(TaskState {
         cancel,
         work: Mutex::new(Some(result)),
@@ -131,13 +156,34 @@ fn spawn_task<T: Send + 'static>(
 }
 impl Runtime {
     fn task_cancel<T>(&self, task: Data_Task<T>) {
-        task.0.cancel.store(true, Ordering::Release);
+        task.0.cancel.requested.store(true, Ordering::Release);
     }
     fn task_cancelled(&self) -> bool {
         if let Some(deadline) = self.deadline {
             return deadline.expired(self, "task.cancelled");
         }
-        CANCELLATION.with_borrow(|flag| flag.as_ref().is_some_and(|x| x.load(Ordering::Acquire)))
+        CANCELLATION.with_borrow(|flag| flag.as_ref().is_some_and(|x| x.cancelled()))
+    }
+
+    fn sync_cancel_all<T>(&self, tasks: Vec<Data_Task<T>>) {
+        // Signal the whole group before dropping even the first handle.
+        for task in &tasks {
+            task.0.cancel.requested.store(true, Ordering::Release);
+        }
+    }
+    fn sync_join_all<T: Clone>(&self, tasks: Vec<Data_Task<T>>) -> Vec<T> {
+        tasks.into_iter().map(|task| self.task_join(task)).collect()
+    }
+    fn sync_cancel_and_join<T: Clone>(&self, tasks: Vec<Data_Task<T>>) -> Vec<T> {
+        self.sync_cancel_all(tasks.clone());
+        self.sync_join_all(tasks)
+    }
+
+    fn testing_cases(&self, results: Vec<bool>) -> Result<i64, String> {
+        match results.iter().position(|ok| !ok) {
+            Some(index) => Err(format!("case {} failed", index + 1)),
+            None => Ok(results.len() as i64),
+        }
     }
     fn task_join<T: Clone>(&self, task: Data_Task<T>) -> T {
         let mut slot = task.0.work.lock().unwrap();
@@ -315,8 +361,9 @@ impl Runtime {
             let mut jobs = Vec::with_capacity(width.min(input.len()));
             for item in input.by_ref().take(width) {
                 let child = self.batch_worker(deadline);
+                let signal = CANCELLATION.with_borrow(Clone::clone);
                 let job = schedule(move || {
-                    let value = worker(&child, item);
+                    let value = task_scope(signal, || worker(&child, item));
                     (value, child.worker_log())
                 });
                 // A step includes the worker and all its nested replay checks.

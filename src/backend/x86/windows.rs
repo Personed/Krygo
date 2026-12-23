@@ -103,16 +103,16 @@ pub(super) fn link(mut c: Code, unit: &Unit, layout: &[(usize, usize)]) -> Resul
         };
         c.patch(at, target);
     }
-    Ok(image(&c.b, TEXT + imports, unit.arena))
+    Ok(image(&c.b, TEXT + imports, unit.reservation()))
 }
 
 fn put(buf: &mut [u8], at: usize, value: usize) {
     buf[at..at + 4].copy_from_slice(&(value as u32).to_le_bytes());
 }
 
-fn image(code: &[u8], idata: usize, arena: bool) -> Vec<u8> {
+fn image(code: &[u8], idata: usize, zero_fill: usize) -> Vec<u8> {
+    let arena = zero_fill > 0;
     let start = if arena { 1024 } else { 512 };
-    let zero_fill = if arena { ARENA_SIZE } else { 0 };
     let reloc = idata + 4096;
     let raw = code.len().next_multiple_of(512);
     let mut out = vec![0; start + raw + 1024];

@@ -81,6 +81,8 @@ fn direct_formats_and_subset_diagnostics_are_stable() {
         build("fn main() uses Console{print(\"a\"==\"b\")}", backend).unwrap();
         for managed in [
             "fn main(){let v=[1,2,3]}",
+            "fn main(){let v=[1.0,2.0,3.0]}",
+            "fn main(){let pi=3.14}",
             r#"fn main(){var s="x" s=s+"y"}"#,
         ] {
             if backend == Backend::Object {
@@ -90,10 +92,9 @@ fn direct_formats_and_subset_diagnostics_are_stable() {
             }
         }
         for unsupported in [
-            "fn main(){let v=[1.0,2.0,3.0]}",
+            "struct Pair<A,B>{a:A,b:B} struct Node<T>{kids:List<Node<Pair<T,T>>>} fn inspect(n:Node<Int>){} fn main(){}",
             "fn main() uses Clock{let n=now_ms()}",
             "fn main() uses Console{print(input())}",
-            "fn main(){let pi=3.14}",
             "fn main() uses Console{print(input()==\"b\")}",
         ] {
             assert_eq!(build(unsupported, backend).unwrap_err().code, "E101");
@@ -124,7 +125,7 @@ fn library_exports_and_import_diagnostics_use_real_positions() {
         &[],
         |key| {
             assert_eq!(key, "lib");
-            Ok("pub fn square(n:Int)->Int{\nlet a=[3.14]\nreturn n*n}".into())
+            Ok("pub fn square(n:Int)->Int{\nlet a=str(3.14)\nreturn n*n}".into())
         },
         &mut (),
     )

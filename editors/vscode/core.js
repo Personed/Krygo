@@ -5,7 +5,14 @@ const { execFile } = require('node:child_process');
 
 const modules = {
     task: ['spawn', 'join', 'map', 'batch', 'try_map', 'batch_timeout', 'batch_until', 'cancel', 'cancelled'],
-    http: ['get', 'post', 'serve', 'serve_keep_alive', 'serve_stream', 'json', 'html', 'text',
+    random: ['next', 'range'],
+    regex: ['is_match', 'find'],
+    csv: ['parse', 'stringify'],
+    url: ['encode', 'decode', 'origin', 'path', 'query'],
+    uuid: ['from_seed', 'parse'],
+    testing: ['cases'],
+    sync: ['join_all', 'cancel_all', 'cancel_and_join'],
+    http: ['get', 'post', 'serve', 'serve_parallel', 'serve_keep_alive', 'serve_stream', 'json', 'html', 'text',
         'route', 'bearer', 'cancelled', 'shutdown'],
     env: ['get'],
     time: ['now_ms', 'sleep_ms', 'seconds', 'minutes', 'iso8601'],

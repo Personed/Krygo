@@ -2,10 +2,16 @@
 
 Krygo's goal is to keep effects visible as programs grow. For a proposed feature, consider how it reads, how failures are diagnosed and what a recording must contain to replay it. Future milestones are proposals without release dates.
 
+## 1.4.0 candidate
+
+- [Run the Vértice command rules without an external compiler](native14.md) and inspect arena usage.
+- [Debug a recording, test coverage and retain typed functions](1.4.md).
+- [Use the new standard modules](services14.md), dispatch pure requests in parallel and inspect service metrics.
+
 ## Implemented in 1.3.0
 
 - [Try the compiler server, replay controls, bounded HTTP workers and standard modules](1.3.md).
-- Build dynamic text and typed lists with direct encoders. Dynamic maps and more general memory reclamation remain future work.
+- Build dynamic text and typed lists with direct encoders.
 - [Compare the same workloads on three operating systems](../benchmarks/results/v1.3.0/final-check/README.md), including idle peers, sustained memory use and large recordings.
 
 ## Implemented in 1.2.0
@@ -107,11 +113,11 @@ The previous alpha introduced native executables, typed bindings, effect declara
 ## Tools and performance
 
 - Reduce the size and cold-start cost of persistent semantic caches.
-- Extend direct code generation to dynamic collections and general string allocation. Explore more shared replay operations across runtimes.
+- Reclaim more loop-carried collections and support direct Float formatting. Explore more shared replay operations across runtimes.
 - Extend service comparisons to authenticated and streaming workloads as backend coverage grows.
 
 ## Research
 
-- Evaluate cancellation of task batches and finer network permissions.
-- Explore replay checkpoints, sanitizing a recording for sharing and source-level debugging.
+- Measure cancellation latency in mixed task trees and under sustained HTTP load.
+- Explore state snapshots for faster seeking and redaction of replayable recordings.
 - Try the same core library in a service and a graphical application before committing to a UI toolkit.

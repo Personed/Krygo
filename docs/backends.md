@@ -97,18 +97,23 @@ The PE writer emits a console image with separate executable code and writable i
 - `Bool` supports comparisons, `!`, short-circuit `&&` and `||`, and boolean `match`. Direct x86-64 and ARM64 calls have up to six parameters.
 - Local `let` and `var` bindings, reassignment, lexical shadowing, recursion, `if`, `while`, half-open integer ranges, module imports and tests are available.
 - Console output supports integers, booleans and UTF-8 strings. Use `assert` and `assert_eq` in tests and programs. Equality compares the contents of supported aggregates.
-- ELF, PE, Mach-O and Wasm support the values below in local bindings and internal function signatures. Wasm exports keep their numeric and boolean ABI. Relocatable objects retain the [1.2 scalar subset](1.2.md#compile-a-driver-without-a-toolchain) and the C ABI below.
-- Use `host` or `rust` for floats, maps, user-defined generics, general enums, clocks, input, files and [portable replay](1.2.md). Use `rust` for networking, threads and TLS. All function definitions in imported modules must fit the selected backend. Unsupported constructs produce `E101`. `check` alone only validates language rules.
+- ELF, PE, Mach-O and Wasm support the values below in local bindings and internal function signatures. Wasm exports accept `Int` and `Bool` arguments and return `Int`, `Bool` or `Unit`. Relocatable objects retain the [1.2 scalar subset](1.2.md#compile-a-driver-without-a-toolchain) and the C ABI below.
+- Use `host` or `rust` for float formatting, clocks, input, JSON, files and [portable replay](1.2.md). Use `rust` for networking, threads and TLS. All function definitions in imported modules must fit the selected backend. Unsupported constructs produce `E101`. `check` alone only validates language rules.
 
 ### Direct strings and collections
 
 | Value | Operations |
 | --- | --- |
-| `String` | Runtime concatenation, interpolation, `str`, comparison, `len` in Unicode scalar values and checked `parse_int` |
+| `Float` | Binary64 arithmetic, remainder, negation and IEEE comparisons. Convert to text with the host or Rust backend. |
+| `String` | Concatenation, interpolation, `str` for integers and booleans, comparison, Unicode scalar `len`, `trim`, `split` and checked `parse_int` |
 | `List<Int>`, `List<String>` and lists of other supported values | Literals, `push`, `set`, `contains`, `len`, iteration, `get` and indexing |
 | Fixed arrays | Literals, repetition, `set`, `contains`, `len`, iteration and checked lookup |
-| Non-generic records | Named construction, nested fields, assignment and structural equality |
+| `Map<K, V>` | Sorted iteration over `Int`, `Bool` or `String` keys, lookup, `contains`, `put`, `remove`, `keys`, `values`, `len` and equality |
+| Records and generic records | Named construction, nested fields, assignment and structural equality |
+| Enums and generic enums | Constructors with zero or more payloads, exhaustive `match`, wildcards and structural equality |
 | `Option` and `Result` | Constructors, `match`, `?`, `is_some`, `is_ok` and `unwrap_or` |
+
+The compiler specializes generic functions for each concrete type combination. See [the 1.4 direct guide](native14.md) to exercise the championship rules with the system compilers disabled.
 
 Run the [lap adjustment example](../benchmarks/host/list.kg) to verify that updating a list preserves the original snapshot. It prints `737130486`.
 
@@ -119,15 +124,19 @@ krygo test benchmarks/host/list.kg --target wasm
 
 The compiler keeps simple [literal text, flat records and small arrays](1.2.md#compile-a-driver-without-a-toolchain) in scalar slots when the entire program fits. For dynamic values it emits the [runtime routines](../src/backend/lower/runtime.rs) used by the program. Type expansion for this representation is bounded at 64 levels and 1,024 nodes per value. A negative or out-of-range index yields `None`. The fallback to `unwrap_or` is evaluated even on success.
 
+An ordered map stores sorted key-value pairs. Lookups use binary search. Insertion and removal may move the tail. Reassigning `m = put(m, k, v)` or `m = remove(m, k)` can reuse the same storage once the map is private. Publishing a snapshot or iterating over a map protects the old view.
+
 A list view keeps its logical length. Appending can extend unused space beyond that length without changing a saved view. Updating `xs = set(xs, i, value).unwrap_or(xs)` first copies the buffer and then reuses the private copy until another binding, function argument or iteration shares it. Strings keep separate byte and scalar counts, so an embedded NUL does not truncate a string.
 
-Dynamic storage uses a checked 64 MiB arena. Native executables reserve zero-filled, read/write pages separately from executable code. Wasm instantiates linear memory and keeps it private for modules without console output. The arena reclaims temporaries on return from functions producing `Int`, `Bool` or `Unit`, and between loop iterations that keep no new references in outer bindings. Other allocations remain until an enclosing scope reclaims them or the program exits. Programs that retain large collections or repeatedly replace long-lived values can exhaust the arena. Native executables report `direct memory limit exceeded` and exit with status 1. Wasm traps. Choose `--target host` or `--target rust` for larger workloads.
+Dynamic storage uses a checked arena of 64 MiB by default. Set `KRYGO_DIRECT_ARENA_MIB` to an integer from 1 through 1024 when compiling a managed program. Native images reserve zero-filled writable pages separately from code. Wasm grows in 64 KiB pages on demand and keeps memory private for modules without console output. [Instrument the program to measure arena usage](native14.md#measure-the-arena) with `KRYGO_DIRECT_STATS=1`.
+
+The compiler reclaims temporaries on return from functions producing `Int`, `Float`, `Bool` or `Unit` and between iterations that keep no new references in outer bindings. It can also rewind on entry to a new iteration when every changed outer reference is overwritten before use. The final values stay available after the loop. When only strings escape an iteration, the allocator can also compact surviving values into the loop region and reclaim discarded text. Other allocations can remain until an enclosing scope reclaims them or the program exits. Native executables report `direct memory limit exceeded` and exit with status 1 on exhaustion. Wasm traps. The `host` and `rust` targets support workloads that require more general reclamation.
 
 ### Direct optimizations
 
-The scalar optimizer propagates constants and merges agreement across branches. It preserves checked arithmetic traps and discards variable assumptions at loop boundaries. It inlines small straight-line scalar helpers in loop tests and bodies, with a budget of 128 extra slots per caller. A final call to the same function immediately followed by returning its result becomes a loop. Argument snapshots preserve evaluation order and parameter swaps. Other recursive calls still use the stack. Loop conditions joined by `&&` exit at the first false test. When branches only adjust the same integer by a constant, the compiler can select the amount and perform a single checked addition. Nested tests are eligible for eager evaluation only when they compare integer variables or literals.
+The compiler removes functions outside the call graph of exported, entry and foreign symbols, along with their private literals. It computes that graph before inlining. The scalar optimizer propagates constants and merges agreement across branches. It preserves checked arithmetic traps and discards variable assumptions at loop boundaries. It inlines small straight-line scalar helpers in loop tests and bodies, with a budget of 128 extra slots per caller. A final call to the same function immediately followed by returning its result becomes a loop. Argument snapshots preserve evaluation order and parameter swaps. Other recursive calls still use the stack. Loop conditions joined by `&&` exit at the first false test. When branches only adjust the same integer by a constant, the compiler can select the amount and perform a single checked addition. Nested tests are eligible for eager evaluation only when they compare integer variables or literals.
 
-The machine encoders rank slots by read frequency, weighting loops more heavily. Slots whose live intervals do not overlap can reuse a register. Values that stay entirely between calls can use volatile registers even in functions that call other functions. A whole loop counts as one interval to protect loop-carried values. Up to five callee-saved registers on x86-64 and ten on ARM64 can carry values across calls. ARM64 arithmetic operates directly on these registers. Compact branches reach a shared trap at the end of the function, with longer branches for functions at least 1 MiB in size.
+The machine encoders rank slots by read frequency, weighting loops more heavily. Slots whose live intervals do not overlap can reuse a register. Values that stay entirely between calls can use volatile registers even in functions that call other functions. Loop-carried values stay live across the back edge. Temporaries within a single iteration can reuse registers as their intervals end. Up to five callee-saved registers on x86-64 and ten on ARM64 can carry values across calls. ARM64 arithmetic operates directly on these registers. Compact branches reach a shared trap at the end of the function, with longer branches for functions at least 1 MiB in size.
 
 The x86-64 and ARM64 encoders use immediate operands for single-definition literals. An adjacent branch can consume comparison flags directly. A result used once by the next operation can stay in RAX or x0. A leading comparison that returns the first argument unchanged can return before allocating the stack frame. Division keeps its zero and overflow guards unless the divisor is a safe literal or a positive counter whose only updates are checked nonnegative increments.
 
@@ -135,7 +144,7 @@ The native encoders write to standard output through Linux system calls, Windows
 
 ## WebAssembly
 
-A library exports public functions declared in its root module. Private functions and imported helpers stay internal. Applications export `main`, which the host invokes explicitly. Numeric values cross the boundary as `i64`, represented by JavaScript `BigInt`. Boolean inputs treat zero as false and other values as true. Outputs use `0n` and `1n`.
+A library exports public functions declared in its root module. Private functions and imported helpers stay internal. Applications export `main`, which the host invokes explicitly. Integer and boolean values cross the boundary as `i64`, represented by JavaScript `BigInt`. Boolean inputs treat zero as false and other values as true. Outputs use `0n` and `1n`.
 
 ```sh
 krygo build examples/native/cup.kg --target wasm
@@ -151,7 +160,7 @@ const { instance } = await WebAssembly.instantiate(await response.arrayBuffer())
 console.log(instance.exports.cup_total(1n, 2n, 1n))
 ```
 
-Console modules use [a small host interface](../support/wasm/run.cjs). `krygo.write(offset: i32, length: i32)` reads a UTF-8 span from the exported `memory`. `krygo.integer(value: i64)` writes one decimal number. The module emits its own newlines. Each import is present only when needed. The console ABI is specific to Krygo and does not require WASI.
+Console modules use [a small host interface](../support/wasm/run.cjs). `krygo.write(offset: i32, length: i32)` reads a UTF-8 span from the exported `memory`. `krygo.integer(value: i64)` writes one decimal number. The module emits its own newlines. Each import is present only when needed. Read `memory.buffer` at each write, as growth can invalidate an earlier view. The console ABI is specific to Krygo and does not require WASI.
 
 ## Calling C and exporting Krygo
 

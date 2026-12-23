@@ -3,7 +3,8 @@
 use crate::ir::{Effect, Ty};
 
 pub const MODULES: &[&str] = &[
-    "text", "math", "json", "fs", "http", "task", "time", "env", "path", "bytes", "encoding", "log",
+    "random", "regex", "csv", "url", "uuid", "testing", "sync", "text", "math", "json", "fs",
+    "http", "task", "time", "env", "path", "bytes", "encoding", "log",
 ];
 pub struct Function {
     pub symbol: &'static str,
@@ -16,10 +17,29 @@ pub fn function(path: &str) -> Option<Function> {
     let json = || Named("Json".into(), vec![]);
     let request = || Named("HttpRequest".into(), vec![]);
     let bytes = || List(Box::new(Int));
+    let rows = || List(Box::new(List(Box::new(Text))));
     let fields = || Ty::Map(Box::new(Text), Box::new(Text));
     let response = || Named("HttpResponse".into(), vec![]);
     let result = |t| Ty::result(t, Text);
     let (symbol, params, result, effect) = match path {
+        "random::next" => ("random_next", vec![Int], Int, None),
+        "random::range" => ("random_range", vec![Int, Int, Int], result(Int), None),
+        "uuid::from_seed" => ("uuid_from_seed", vec![Int], Text, None),
+        "uuid::parse" => ("uuid_parse", vec![Text], result(Text), None),
+        "csv::parse" => ("csv_parse", vec![Text], result(rows()), None),
+        "csv::stringify" => ("csv_stringify", vec![rows()], result(Text), None),
+        "url::encode" => ("url_encode", vec![Text], Text, None),
+        "url::decode" => ("url_decode", vec![Text], result(Text), None),
+        "url::origin" => ("url_origin", vec![Text], result(Text), None),
+        "url::path" => ("url_path", vec![Text], result(Text), None),
+        "url::query" => ("url_query", vec![Text], result(Text), None),
+        "regex::is_match" => ("regex_is_match", vec![Text, Text], result(Bool), None),
+        "regex::find" => (
+            "regex_find",
+            vec![Text, Text],
+            result(Ty::option(Text)),
+            None,
+        ),
         "env::get" => ("env_get", vec![Text], result(Text), Some(Effect::Env)),
         "time::now_ms" => ("now_ms", vec![], Int, Some(Effect::Clock)),
         "time::seconds" => ("time_seconds", vec![Int], Ty::option(Int), None),

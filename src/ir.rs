@@ -3,7 +3,7 @@
 use crate::Pos;
 use std::fmt;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Ty {
     Int,
     Float,
@@ -132,6 +132,7 @@ impl Effect {
         }
     }
 }
+#[derive(Clone)]
 pub struct Function {
     pub at: Pos,
     pub exported: bool,
@@ -140,6 +141,7 @@ pub struct Function {
     pub body: Block,
 }
 pub type Block = Vec<Stmt>;
+#[derive(Clone)]
 pub enum Stmt {
     Let(String, bool, Expr),
     Set(String, Expr),
@@ -149,17 +151,20 @@ pub enum Stmt {
     For(String, Expr, Option<Expr>, Block),
     Eval(Expr),
 }
+#[derive(Clone)]
 pub struct Expr {
     pub at: Pos,
     pub ty: Ty,
     pub kind: Kind,
 }
+#[derive(Clone)]
 pub enum BatchMode {
     All,
     TryMap,
     Until,
     Timeout(Box<Expr>),
 }
+#[derive(Clone)]
 pub enum Kind {
     Int(i64),
     Float(f64),
@@ -209,15 +214,18 @@ pub enum Op {
     Trim,
     Split,
 }
+#[derive(Clone)]
 pub struct Arm {
     pub pattern: Pattern,
     pub body: ArmBody,
 }
+#[derive(Clone)]
 pub enum Pattern {
     Wildcard,
     Bool(bool),
     Variant(String, Vec<String>),
 }
+#[derive(Clone)]
 pub enum ArmBody {
     Value(Expr),
     Block(Block, bool),

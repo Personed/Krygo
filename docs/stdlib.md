@@ -2,10 +2,14 @@
 
 Use `import std::text` and call `text::upper("Krygo")`. A module can have a local alias, as in `import std::fs as files`. Each source file declares its own imports. The compiler checks arity, types and transitive effects before generating native code.
 
+## New in 1.4
+
+[Services and standard modules](services14.md) covers deterministic samples and identifiers with `std::random` and `std::uuid`, text processing with `std::regex`, `std::csv` and `std::url`, parameterized tests with `std::testing` and task groups with `std::sync`.
+
 ## Parallel work and HTTP services
 
 - [`std::task`](concurrency.md) provides `spawn`, `cancel`, `cancelled`, `join`, ordered parallel `map` and the effect-aware `batch`, `try_map`, `batch_until` and `batch_timeout` operations. `Task<T>` values represent computations that return `T`.
-- [`std::http` as a server](server.md) provides `serve`, `serve_keep_alive` and `serve_stream` plus `text`, `html` and `json` response builders. Inbound sockets require `Listen` and `--allow-listen IP:PORT`. See [the client section](#http) for outbound requests.
+- [`std::http` as a server](server.md) provides `serve`, `serve_keep_alive`, `serve_parallel` and `serve_stream` plus `text`, `html` and `json` response builders. Inbound sockets require `Listen` and `--allow-listen IP:PORT`. See [the client section](#http) for outbound requests.
 
 The 1.3 additions below run on the default Rust backend. Try the [standard library example](../examples/standard.kg) with `krygo test examples/standard.kg`. Pure operations work inside tests.
 
@@ -168,6 +172,6 @@ krygo run examples/http.kg --allow-net http://127.0.0.1:8000 --record title.ktr
 
 Enter `http://127.0.0.1:8000/title.json`. The program prints `COPA NOTURNA`. Stop the server, then run `krygo replay examples/http.kg title.ktr`.
 
-- Each `--allow-net` grants one exact origin, including the scheme, host spelling and any explicit port. Omit the path and trailing slash. Repeat the option for additional origins. Only HTTP and HTTPS with ASCII DNS names or IPv4 are supported.
+- Use `--allow-net-get ORIGIN` or `--allow-net-post ORIGIN` to permit one method. `--allow-net ORIGIN` permits both. Grants are additive and apply to batch workers too. Each option grants one exact origin, including the scheme, host spelling and any explicit port. Omit the path and trailing slash. Repeat the option for additional origins. Only HTTP and HTTPS with ASCII DNS names or IPv4 are supported.
 - Live transfers require the system `curl` executable. The runtime disables curl configuration, URL globbing and proxies, leaves certificate verification enabled and does not follow redirects. Connect and total timeouts are 5 and 15 seconds. The URL limit is 8,192 bytes. Each UTF-8 body is limited to 1 MiB.
 - [Replay](replay.md) checks the method, URL and POST body and reuses the recorded result without launching curl. Recordings contain cleartext request and response data. Use fictional data and keep traces private.

@@ -40,7 +40,7 @@ For a large graph the incremental checker parses independent leaf modules on up 
 
 ## Persistent compiler
 
-Use `krygo check-server [PATH]` for a sequence of checks or WebAssembly builds against one file or project. The default path is the current directory. The server uses stdin and stdout, opens no listening socket and never executes the program. It keeps one successful project in memory, including its source texts, symbols and typed functions. Close stdin to release the session.
+Use `krygo check-server [PATH] [--incremental DIR]` for a sequence of checks or WebAssembly builds against one file or project. The default path is the current directory. The server uses stdin and stdout, opens no listening socket and never executes the program. It keeps one successful project in memory, including its source texts, symbols and typed functions. Close stdin to release the session. With an explicit private cache, a clean end of input also saves typed functions for the next session. [See cache lifetime and privacy](1.4.md#check-edit-and-test).
 
 | Request | Result |
 | --- | --- |

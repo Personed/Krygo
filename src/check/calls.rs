@@ -137,7 +137,12 @@ impl Context<'_> {
                     | "task::try_map"
                     | "task::batch_until"
                     | "task::batch_timeout"
+                    | "sync::join_all"
+                    | "sync::cancel_all"
+                    | "sync::cancel_and_join"
+                    | "testing::cases"
                     | "http::serve"
+                    | "http::serve_parallel"
                     | "http::serve_keep_alive"
                     | "http::serve_stream"
             ) {

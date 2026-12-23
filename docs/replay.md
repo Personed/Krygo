@@ -19,6 +19,8 @@ krygo build examples/session.kg -o session
 ./session --replay session.ktr
 ```
 
+The [1.4 replay debugger](1.4.md#inspect-a-replay) supports breakpoints, stack and variable inspection, validated position checkpoints and launching at the first difference between two recordings.
+
 ## Reading an event number
 
 For the session example, a successful trace contains the following operations.
